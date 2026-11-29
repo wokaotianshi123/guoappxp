@@ -452,10 +452,14 @@ class LocalStore extends ChangeNotifier {
   /// 用户没有显式开关过的站源按内容分级决定默认值：限制级站源（内置的成人
   /// 模块）默认关闭，其余默认开启。用户手动开关一次之后以开关记录为准，
   /// 升级新增的限制级模块也不会把已开启的翻回关闭。
+  ///
+  /// 模块源例外：它是用户主动从在线仓库安装到本机的「谁用谁配」内容，装好就
+  /// 说明用户想用它，不应再因为清单写了 adult 而默认关闭——否则装完点进去只会
+  /// 看到「当前用户无权访问」，还得自己去「自定义模块」里找开关。
   bool sourceEnabled(String source) => switch (_settings['sourceSwitches']) {
     final Map switches when switches[source] is bool =>
       switches[source] as bool,
-    _ => !SourceSite.isAdult(source),
+    _ => SourceSite.isModule(source) || !SourceSite.isAdult(source),
   };
 
   Future<void> setSourceEnabled(String source, bool enabled) {

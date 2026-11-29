@@ -164,6 +164,10 @@ func nativeModuleSource(id string) bool {
 	return loadedModules.ids[id]
 }
 
+// ModuleSource 是 nativeModuleSource 的导出版本，供本地服务版判断某个站源
+// 是不是由模块提供（模块源属于「谁用谁配」的本机内容）。
+func ModuleSource(id string) bool { return nativeModuleSource(id) }
+
 func readModule(directory string) (*jsModule, error) {
 	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
 	if err != nil {
