@@ -27,7 +27,8 @@ var moduleInvoker = goja.MustCompile("module-invoker", `(function(exports) {
 		var target = exports[name];
 		if (typeof target !== "function") throw new Error("模块未导出函数 " + name);
 		var result = target.apply(exports, JSON.parse(encoded));
-		if (result instanceof Promise) throw new Error("模块函数 " + name + " 不能是异步函数");
+		// Promise 由 Go 侧解析（见 jsProvider.invokeModule），这里原样返回。
+		if (result instanceof Promise) return result;
 		return JSON.stringify(result === undefined ? null : result);
 	};
 })`, true)
@@ -90,22 +91,22 @@ type jsInstance struct {
 }
 
 type jsFetchRequest struct {
-	Method          string            `json:"method"`
-	URL             string            `json:"url"`
-	Headers         map[string]string `json:"headers"`
-	Body            any               `json:"body"`
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Body    any               `json:"body"`
 	// BodyBase64 是「请求体以 base64 传二进制」的写法。黄豆等模块把加密后的
 	// 字节直接 base64 塞进来，宿主只认 Body 的话请求体就是空的，接口必然报错。
-	BodyBase64      string            `json:"bodyBase64"`
-	Binary          bool              `json:"binary"`
-	TimeoutMS       int64             `json:"timeoutMs"`
-	Limit           int64             `json:"limit"`
-	FollowRedirects bool              `json:"followRedirects"`
-	AnyStatus       bool              `json:"anyStatus"`
-	AcceptStatus    []int             `json:"acceptStatus"`
-	Ticket          uint64            `json:"ticket"`
-	Background      bool              `json:"background"`
-	Direct          bool              `json:"direct"`
+	BodyBase64      string `json:"bodyBase64"`
+	Binary          bool   `json:"binary"`
+	TimeoutMS       int64  `json:"timeoutMs"`
+	Limit           int64  `json:"limit"`
+	FollowRedirects bool   `json:"followRedirects"`
+	AnyStatus       bool   `json:"anyStatus"`
+	AcceptStatus    []int  `json:"acceptStatus"`
+	Ticket          uint64 `json:"ticket"`
+	Background      bool   `json:"background"`
+	Direct          bool   `json:"direct"`
 }
 
 type jsFetchResponse struct {
@@ -400,6 +401,27 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return moduleError(ctx, err)
 	}
+	// iDuanJu 插件的桥接函数是 async，返回 Promise。goja 在同步调用返回时
+	// 已把 Promise 跑到终态（含嵌套 await），这里直接取结果。
+	if promise, ok := value.Export().(*goja.Promise); ok {
+		switch promise.State() {
+		case goja.PromiseStateFulfilled:
+			settled := promise.Result()
+			// async 函数没写 return 时结果是 undefined，等价于 null。
+			if settled == nil || goja.IsUndefined(settled) || goja.IsNull(settled) {
+				return json.Unmarshal([]byte("null"), result)
+			}
+			return instance.decode(settled, result)
+		case goja.PromiseStateRejected:
+			rejection := promise.Result()
+			if rejection != nil && !goja.IsUndefined(rejection) && !goja.IsNull(rejection) {
+				return errors.New(rejection.String())
+			}
+			return errors.New("模块执行失败")
+		default:
+			return errors.New("模块函数 " + function + " 不能是异步函数")
+		}
+	}
 	return json.Unmarshal([]byte(value.String()), result)
 }
 
@@ -494,7 +516,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		// 脚本里。缺了这两个成员，脚本一执行就报
 		// "object has no member 'manifest'"。
 		"manifest": func() any { return p.module.manifestData() },
-		"baseUrl": func() string { return p.module.manifest.effectiveBaseURL() },
+		"baseUrl":  func() string { return p.module.manifest.effectiveBaseURL() },
 		"fetch": func(request jsFetchRequest) jsFetchResponse {
 			var body []byte
 			switch {

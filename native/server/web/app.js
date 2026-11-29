@@ -3073,7 +3073,7 @@ function openRepositoryManager(config) {
   return new Promise(function (resolve) {
     var repos = [];
     ((config && config.items) || []).forEach(function (repo) {
-      repos.push({ name: repo.name || '', url: repo.url || '' });
+      repos.push({ name: repo.name || '', url: repo.url || '', builtin: repo.builtin === true });
     });
     if (!repos.length) repos.push({ name: '默认仓库', url: '' });
     var active = config && typeof config.active === 'number' ? config.active : 0;
@@ -3089,7 +3089,7 @@ function openRepositoryManager(config) {
           '<div style="min-width:0;flex:1">' +
           '<div style="font-weight:600">' + (repo.name ? escapeHTML(repo.name) : '未命名仓库') + '</div>' +
           '<div style="font-size:12px;opacity:0.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-          (repo.url ? escapeHTML(repo.url) : '未填写地址') + '</div></div>' +
+          (repo.builtin ? '内置仓库' : (repo.url ? escapeHTML(repo.url) : '未填写地址')) + '</div></div>' +
           '<button type="button" class="btn" data-repo-edit="' + index + '" style="font-size:12px;padding:4px 10px">编辑</button>' +
           '<button type="button" class="btn danger" data-repo-remove="' + index + '" style="font-size:12px;padding:4px 10px">删除</button>' +
           '</div>';
@@ -3536,7 +3536,7 @@ function renderModules() {
           '<div style="min-width:0;flex:1">' +
           '<div style="font-weight:600">' + escapeHTML(repo.name || '未命名仓库') + '</div>' +
           '<div style="font-size:12px;opacity:0.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-          escapeHTML(repo.url || '') + '</div>' +
+          (repo.builtin ? '内置仓库' : escapeHTML(repo.url || '')) + '</div>' +
           '</div>' +
           '<div style="display:flex;gap:6px;flex:none">' +
           '<button type="button" class="btn" data-repo-edit="' + index + '">编辑</button>' +

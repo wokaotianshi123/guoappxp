@@ -1,0 +1,226 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// iDuanJu 插件的函数名到本站模块接口的映射。
+//
+// idj1 用 home / category / search / detail / play，返回结构与本站的
+// categories / catalogPage / search / detail / resolveMedia 都不同，
+// 需要在 JS 侧包一层转换。
+//
+// 转换脚本被追加到适配后的插件脚本末尾：它读取插件导出的 idj 函数，
+// 再导出本站要求的同步接口。所有 await 都在 goja 里同步完成（见
+// module_async_probe_test.go 的验证），所以外层仍可保持同步。
+
+const idjBridgeSource = `
+(function(){
+	var __idj = module.exports || {};
+	function __has(name) { return typeof __idj[name] === 'function'; }
+	function __text(value) {
+		return value == null ? '' : String(value);
+	}
+	function __item(raw) {
+		raw = raw || {};
+		var id = __text(raw.id);
+		return {
+			id: id,
+			sourceId: id,
+			title: __text(raw.title || raw.name),
+			cover: __text(raw.cover || raw.pic),
+			desc: __text(raw.desc || raw.description),
+			badge: __text(raw.remarks),
+			episodes: Number(raw.total || raw.episodes || 0) || undefined
+		};
+	}
+	var __routes = {};
+	var __bridge = {
+		categories: async function () {
+			var home = __has('home') ? (await __idj.home({})) || {} : {};
+			var categories = [];
+			var seen = {};
+			var list = home.categories || [];
+			for (var i = 0; i < list.length; i++) {
+				var category = list[i] || {};
+				var id = __text(category.id);
+				var name = __text(category.name);
+				if (!id || !name || seen[id]) continue;
+				seen[id] = true;
+				categories.push({ id: id, name: name });
+			}
+			return categories;
+		},
+		catalogPage: async function (page, category) {
+			if (!__has('category')) {
+				return { items: [], hasMore: false };
+			}
+			var result = (await __idj.category({ id: __text(category), page: Number(page) || 1, filters: {} })) || {};
+			var items = [];
+			var raw = result.items || [];
+			for (var i = 0; i < raw.length; i++) {
+				var drama = __item(raw[i]);
+				if (!drama.id) continue;
+				items.push(drama);
+			}
+			return { items: items, hasMore: result.hasMore === true };
+		},
+		search: async function (page, query) {
+			if (!__has('search')) {
+				return { items: [], hasMore: false };
+			}
+			var result = (await __idj.search({ keyword: __text(query), page: Number(page) || 1 })) || {};
+			var items = [];
+			var raw = result.items || [];
+			for (var i = 0; i < raw.length; i++) {
+				var drama = __item(raw[i]);
+				if (!drama.id) continue;
+				items.push(drama);
+			}
+			return { items: items, hasMore: result.hasMore === true };
+		},
+		detail: async function (sourceId) {
+			if (!__has('detail')) {
+				throw new Error('插件没有提供详情');
+			}
+			var result = (await __idj.detail({ id: __text(sourceId) })) || {};
+			var lines = result.lines || [];
+			var chapters = [];
+			var index = 0;
+			for (var i = 0; i < lines.length; i++) {
+				var line = lines[i] || {};
+				var lineName = __text(line.name);
+				var episodes = line.episodes || [];
+				for (var j = 0; j < episodes.length; j++) {
+					var episode = episodes[j] || {};
+					index++;
+					var episodeId = __text(episode.id);
+					var key = lineName + '\u0001' + episodeId;
+					__routes[key] = { line: lineName, episodeId: episodeId };
+					var episodeName = __text(episode.name) || ('第 ' + index + ' 集');
+					chapters.push({
+						id: __text(sourceId) + '#' + index,
+						title: lineName && lines.length > 1 ? lineName + ' · ' + episodeName : episodeName,
+						videoUrl: 'idj:' + encodeURIComponent(key),
+						currentEpisode: index
+					});
+				}
+			}
+			return {
+				drama: {
+					id: __text(sourceId),
+					sourceId: __text(sourceId),
+					title: __text(result.title) || __text(sourceId),
+					cover: __text(result.cover),
+					desc: __text(result.desc),
+					category: __text(result.category)
+				},
+				chapters: chapters
+			};
+		},
+		resolveMedia: async function (task) {
+			if (!__has('play')) {
+				throw new Error('插件没有提供播放');
+			}
+			var videoUrl = task && task.chapter ? __text(task.chapter.videoUrl) : '';
+			if (videoUrl.indexOf('idj:') !== 0) {
+				throw new Error('该集缺少播放标识');
+			}
+			var key = decodeURIComponent(videoUrl.substring(4));
+			var route = __routes[key] || { line: '', episodeId: '' };
+			var result = (await __idj.play({ line: route.line, episodeId: route.episodeId, id: route.episodeId })) || {};
+			var streams = result.streams || [];
+			if (!streams.length) {
+				throw new Error('插件没有返回播放地址');
+			}
+			var stream = streams[0] || {};
+			var headers = stream.headers || {};
+			var referer = '';
+			var userAgent = '';
+			var cookie = '';
+			for (var name in headers) {
+				var lower = String(name).toLowerCase();
+				if (lower === 'referer') referer = __text(headers[name]);
+				else if (lower === 'user-agent') userAgent = __text(headers[name]);
+				else if (lower === 'cookie') cookie = __text(headers[name]);
+			}
+			return {
+				url: __text(stream.url),
+				referer: referer,
+				credentials: {
+					referer: referer,
+					userAgent: userAgent,
+					cookie: cookie
+				}
+			};
+		}
+	};
+	module.exports = __bridge;
+})();
+`
+
+// idjProviderScript 返回完整的、可直接交给 parseModule 的脚本：
+// 适配后的插件源码 + 名称映射桥。
+func idjProviderScript(code []byte) ([]byte, error) {
+	adapted, err := idjAdaptedSource(code)
+	if err != nil {
+		return nil, err
+	}
+	var builder strings.Builder
+	builder.Write(adapted)
+	builder.WriteString("\n")
+	builder.WriteString(idjBridgeSource)
+	return []byte(builder.String()), nil
+}
+
+// idjIsProvider 判断某个已安装模块是否来自 iDuanJu 插件。
+// 依据是清单里的 idjType 字段（由 idjModuleManifest 写入）。
+func idjIsProvider(manifest ModuleManifest) bool {
+	return strings.TrimSpace(manifest.IDJType) != ""
+}
+
+// idjManifest 反序列化出原始 idj 清单字段（type 等）。
+func idjManifestFromRaw(raw []byte) (map[string]any, error) {
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, errors.New("插件清单无法解析")
+	}
+	return decoded, nil
+}
+
+// idjModuleDescription 生成带类型标注的简介。
+func idjModuleDescription(idj map[string]any, fallback string) string {
+	label := idjTypeLabel(idjManifestField(idj, "type"))
+	desc := strings.TrimSpace(fallback)
+	switch {
+	case label == "":
+		return desc
+	case desc == "":
+		return "iDuanJu 插件（" + label + "）"
+	default:
+		return desc + "（" + label + "）"
+	}
+}
+
+// idjUnsupported 判断该类型插件本站是否支持。
+// 漫画插件暂不支持（本站没有漫画阅读器）。
+func idjUnsupported(idjType string) error {
+	if strings.EqualFold(strings.TrimSpace(idjType), "comic") {
+		return errors.New("漫画插件暂不支持")
+	}
+	return nil
+}
+
+// idjCheckContext 保证转换过程能响应取消。
+func idjCheckContext(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("插件下载已取消")
+	default:
+		return nil
+	}
+}

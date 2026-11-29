@@ -148,8 +148,13 @@ module.exports = {
 	if _, err := p.Categories(context.Background(), false); err != nil {
 		t.Fatalf("instance unusable after interrupt: %v", err)
 	}
-	if _, _, err := p.Detail(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "异步") {
+	// async 函数不再一律拒绝：iDuanJu 插件的桥接函数是 async，goja 在同步
+	// 调用返回时已把 Promise 跑到终态，可以正常取结果。这里 detail 没有写
+	// return，结果等价于 null，应正常返回空详情而不是报错。
+	if drama, chapters, err := p.Detail(context.Background(), "x"); err != nil {
 		t.Fatalf("async function error = %v", err)
+	} else if len(chapters) != 0 || drama.Title != "" {
+		t.Fatalf("空 async 详情应返回零值，得到 %+v / %+v", drama, chapters)
 	}
 	if _, _, err := p.CatalogPage(context.Background(), 1, ""); err == nil || !strings.Contains(err.Error(), "未导出") {
 		t.Fatalf("missing export error = %v", err)

@@ -1410,19 +1410,33 @@ class _RepositoriesDialogState extends State<_RepositoriesDialog> {
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         const SizedBox(height: 2),
-                                        Text(
-                                          _items[i].url.isEmpty
-                                              ? '未填写地址'
-                                              : _items[i].url,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: _items[i].url.isEmpty
-                                                ? colors.error
-                                                : colors.onSurfaceVariant,
+                                        // 内置仓库不显示具体地址，只标「内置仓库」，
+                                        // 避免把出厂地址铺在设置页上；点「编辑」仍能
+                                        // 看到并修改原地址。
+                                        if (_items[i].builtin)
+                                          Text(
+                                            '内置仓库',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                          )
+                                        else
+                                          Text(
+                                            _items[i].url.isEmpty
+                                                ? '未填写地址'
+                                                : _items[i].url,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: _items[i].url.isEmpty
+                                                  ? colors.error
+                                                  : colors.onSurfaceVariant,
+                                            ),
                                           ),
-                                        ),
                                       ],
                                     ),
                                   ),

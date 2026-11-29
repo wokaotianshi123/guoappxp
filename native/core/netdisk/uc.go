@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -23,7 +24,7 @@ const (
 )
 
 var (
-	ucShareIDPattern = regexp.MustCompile(`drive\.uc\.cn/s/([A-Za-z0-9]+)`)
+	ucShareIDPattern  = regexp.MustCompile(`drive\.uc\.cn/s/([A-Za-z0-9]+)`)
 	ucPasscodePattern = regexp.MustCompile(`(?:pwd=|passcode=|提取码[：:\s]*)([A-Za-z0-9]{4})`)
 )
 
@@ -187,6 +188,11 @@ func (u *UC) Share(ctx context.Context, raw string) (*ShareInfo, error) {
 	if err := u.walk(ctx, shareID, stoken, "0", 0, &files); err != nil {
 		return nil, err
 	}
+	// 递归遍历时根目录的文件会先于子目录入列，顺序与文件名不一致。
+	// 按文件名排序，让「第 1 集」排在「第 2 集」前面。
+	sort.SliceStable(files, func(i, j int) bool {
+		return naturalLess(files[i].FileName, files[j].FileName)
+	})
 	info := &ShareInfo{Provider: "uc", ShareID: shareID, LoggedIn: u.creds != nil}
 	for _, f := range files {
 		info.Episodes = append(info.Episodes, Episode{

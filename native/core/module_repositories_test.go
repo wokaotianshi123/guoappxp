@@ -190,7 +190,7 @@ func TestRepositoriesViewJSON(t *testing.T) {
 }
 
 // TestModuleRepositoriesUpgradeOfficialDefault 校验老默认配置（只有官方镜像）
-// 会自动换成出厂内置的真果鉴 / jqk4388 两家商店；用户自己配过的不动。
+// 会自动换成出厂内置的爱短剧 / jqk4388 两家商店；用户自己配过的不动。
 func TestModuleRepositoriesUpgradeOfficialDefault(t *testing.T) {
 	directory := t.TempDir()
 	old := moduleRepositoriesConfig{Repositories: []nativeModuleRepository{
@@ -211,7 +211,7 @@ func TestModuleRepositoriesUpgradeOfficialDefault(t *testing.T) {
 		names = append(names, repo.Name)
 	}
 	if len(names) != len(moduleBuiltinRepositories) || names[0] != "官方仓库" ||
-		names[1] != "真果鉴" || names[2] != "jqk4388" {
+		names[1] != "爱短剧" || names[2] != "jqk4388" {
 		t.Fatalf("repositories = %v", names)
 	}
 	if got := engine.activeModuleRepositoryURL(); got != moduleBuiltinRepositories[0].URL {
@@ -225,5 +225,32 @@ func TestModuleRepositoriesUpgradeOfficialDefault(t *testing.T) {
 	}}
 	if got := upgradeRepositories(mixed); len(got.Repositories) != 2 || got.Repositories[1].Name != "我的镜像" {
 		t.Fatalf("mixed upgraded = %+v", got.Repositories)
+	}
+}
+
+// TestRepositoriesViewMarksBuiltin 锁住「内置仓库不显示网址」的实现基础：
+// 视图项要带 builtin=true，同时地址照常返回（编辑框要能预填）。
+func TestRepositoriesViewMarksBuiltin(t *testing.T) {
+	engine := &nativeEngine{
+		repositories: moduleRepositoriesConfig{Repositories: []nativeModuleRepository{
+			{Name: "爱短剧", URL: "https://xduo.bbroot.com/idj/duanju.json"},
+			{Name: "我的镜像", URL: "https://mirror.example.com/index.json"},
+		}},
+	}
+	view := engine.repositoriesView()
+	items, _ := view["items"].([]map[string]any)
+	if len(items) != 2 {
+		t.Fatalf("items = %+v", items)
+	}
+	// 内置仓库：标 builtin，但 url 必须保留（编辑时预填）。
+	if items[0]["builtin"] != true {
+		t.Error("爱短剧应标记为内置仓库")
+	}
+	if items[0]["url"] != "https://xduo.bbroot.com/idj/duanju.json" {
+		t.Errorf("内置仓库的地址不能丢（编辑框要预填），实际 %v", items[0]["url"])
+	}
+	// 用户自加仓库：不标 builtin。
+	if items[1]["builtin"] != false {
+		t.Error("用户自加仓库不应标记为内置")
 	}
 }

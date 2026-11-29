@@ -114,6 +114,10 @@ type ModuleManifest struct {
 
 	Rankings       []ModuleRanking `json:"rankings"`
 	MediaAuthPaths []string        `json:"mediaAuthPaths"`
+
+	// IDJType 标出模块来自 iDuanJu 插件（video/shortdrama/comic/live）。
+	// 本站自己的模块清单不写这个字段，值为空表示普通模块。
+	IDJType string `json:"idjType,omitempty"`
 }
 
 type jsModule struct {

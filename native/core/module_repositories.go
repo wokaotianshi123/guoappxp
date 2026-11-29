@@ -36,10 +36,9 @@ type moduleRepositoriesConfig struct {
 // 后两家是社区合集，用户可在「在线仓库」里随时切换。
 var moduleBuiltinRepositories = []nativeModuleRepository{
 	{Name: "官方仓库", URL: "https://raw.githubusercontent.com/guoapp-modules/index/main/index.json"},
-	// 真果鉴官方仓库：现在直接下发明文 index.json，与 GitHub 那两家一样按普通
-	// 索引解析；老版本它用 AES-256-GCM 加密下发，历史密文仍能由
-	// decryptModuleIndex 解出来。
-	{Name: "真果鉴", URL: "https://guoapp.dpdns.org/modules/index.json"},
+	// 爱短剧（iDuanJu）订阅：顶层是 plugins 而不是 modules，条目只给 manifest
+	// 地址，由 module_idj.go 转换成模块条目（见 looksLikeIDJSubscription）。
+	{Name: "爱短剧", URL: "https://xduo.bbroot.com/idj/duanju.json"},
 	{Name: "jqk4388", URL: "https://raw.githubusercontent.com/jqk4388/guoapp-modules-private/refs/heads/main/index.json"},
 }
 
@@ -103,6 +102,9 @@ func sameRepositoryList(left, right []nativeModuleRepository) bool {
 // 顺利换成当前列表；用户自己加的仓库不在其中，不会被误判。
 var legacyBuiltinRepositoryURLs = []string{
 	"https://raw.githubusercontent.com/guocheng1378/guoapp-modules/refs/heads/main/index.json",
+	// 曾经内置、后来被「爱短剧」替换掉的真果鉴仓库。留在这里，老用户的全默认
+	// 配置才能在升级时被换成当前列表。
+	"https://guoapp.dpdns.org/modules/index.json",
 }
 
 // isBuiltinRepositoryURL 判断某个地址是否属于出厂自带的仓库（含官方镜像与被替换的旧地址）。
@@ -202,17 +204,29 @@ func (engine *nativeEngine) loadModuleRepositories() {
 }
 
 // repositoriesView 供 UI 展示：带上当前启用项与可能的告警文案。
+//
+// 内置仓库额外标 builtin=true：界面列表里不显示它们的地址（避免把出厂地址
+// 铺在设置页上），但地址照常返回，点「编辑」时能预填、能改。
 func (engine *nativeEngine) repositoriesView() map[string]any {
 	engine.repositoriesMu.Lock()
 	defer engine.repositoriesMu.Unlock()
 	items := make([]map[string]any, 0, len(engine.repositories.Repositories))
 	for _, repo := range engine.repositories.Repositories {
-		items = append(items, map[string]any{"name": repo.Name, "url": repo.URL})
+		items = append(items, repositoryViewItem(repo))
 	}
 	return map[string]any{
 		"items":   items,
 		"active":  engine.repositories.Active,
 		"warning": engine.repositoriesWarning,
+	}
+}
+
+// repositoryViewItem 是单个仓库的展示结构。
+func repositoryViewItem(repo nativeModuleRepository) map[string]any {
+	return map[string]any{
+		"name":    repo.Name,
+		"url":     repo.URL,
+		"builtin": isBuiltinRepositoryURL(repo.URL),
 	}
 }
 
@@ -242,7 +256,7 @@ func (engine *nativeEngine) saveModuleRepositories(config moduleRepositoriesConf
 func repositoriesAsMap(repos []nativeModuleRepository) []map[string]any {
 	items := make([]map[string]any, 0, len(repos))
 	for _, repo := range repos {
-		items = append(items, map[string]any{"name": repo.Name, "url": repo.URL})
+		items = append(items, repositoryViewItem(repo))
 	}
 	return items
 }

@@ -71,9 +71,22 @@ type moduleIndexEntry struct {
 	SHA256 map[string]string `json:"sha256"`
 	// Bundled 标出「安装包内自带」的条目，它们不从仓库下载。
 	Bundled bool `json:"bundled,omitempty"`
+
+	// ManifestURL / IDJType 是 iDuanJu 订阅条目的专有字段（见 module_idj.go）。
+	//
+	// iDuanJu 的订阅没有 repo/tag/sha256，只给一个 manifest 地址，所以这类
+	// 条目改走 ManifestURL 下载，usable() 也按另一套规则校验。本站自己的
+	// index.json 不会填这两个字段，行为完全不变。
+	ManifestURL string `json:"manifest,omitempty"`
+	IDJType     string `json:"idjType,omitempty"`
 }
 
 func (entry moduleIndexEntry) usable() bool {
+	// iDuanJu 条目：没有 repo/tag/sha256，只校验标识、名称与清单地址。
+	if isIDJEntry(entry) {
+		return moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
+			strings.TrimSpace(entry.ManifestURL) != ""
+	}
 	return entry.API == moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) && entry.safePath() &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
@@ -97,6 +110,17 @@ func (entry moduleIndexEntry) safePath() bool {
 }
 
 func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
+	return parseModuleIndexWithBase(raw, "")
+}
+
+// parseModuleIndexWithBase 与 parseModuleIndex 相同，额外带上索引地址，
+// 用于把 iDuanJu 订阅里相对的 manifest 路径补成绝对地址。
+func parseModuleIndexWithBase(raw []byte, baseURL string) ([]moduleIndexEntry, error) {
+	// iDuanJu 订阅（顶层 plugins 数组、没有 modules）先走专用解析，
+	// 它没有 repo/tag/sha256，按本站规则会被整批过滤光。
+	if looksLikeIDJSubscription(raw) {
+		return idjModuleIndexEntries(raw, baseURL)
+	}
 	var index struct {
 		Format  int                `json:"format"`
 		Modules []moduleIndexEntry `json:"modules"`
@@ -304,7 +328,8 @@ func (engine *nativeEngine) fetchIndexList(ctx context.Context, address string) 
 	if err != nil {
 		return nil, err
 	}
-	return parseModuleIndex(plain)
+	// 带上索引地址：iDuanJu 订阅里的 manifest 可能是相对路径，需要按它补全。
+	return parseModuleIndexWithBase(plain, address)
 }
 
 // fetchRepositoryIndex 用 GitHub contents 接口读仓库里的索引，作为镜像全灭时
@@ -355,6 +380,10 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 		if entry.ID != id {
 			continue
 		}
+		// iDuanJu 插件走专用下载：清单在 ManifestURL，入口脚本与它同目录。
+		if isIDJEntry(entry) {
+			return engine.fetchIDJModulePackage(ctx, entry)
+		}
 		manifest, err := engine.fetchIndexedFile(ctx, entry, moduleManifest, moduleManifestBytes)
 		if err != nil {
 			return nil, err
@@ -366,6 +395,64 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 		return zipModuleFiles(manifest, code)
 	}
 	return nil, fmt.Errorf("模块索引里没有 %s", id)
+}
+
+// fetchIDJModulePackage 下载 iDuanJu 插件并转换成本站模块包。
+//
+// 步骤：取 idj 清单 → 读 entry 脚本（与清单同目录）→ 把清单翻译成
+// ModuleManifest → 打成 manifest.json + main.js 的模块包。
+func (engine *nativeEngine) fetchIDJModulePackage(ctx context.Context, entry moduleIndexEntry) ([]byte, error) {
+	manifestURL := idjManifestURLOf(entry)
+	if manifestURL == "" {
+		return nil, errors.New("插件清单地址为空")
+	}
+	rawManifest, err := engine.fetchModuleResource(ctx, manifestURL, moduleManifestBytes)
+	if err != nil {
+		return nil, idjWrap("下载插件清单失败", err)
+	}
+	var idjManifest map[string]any
+	if err := json.Unmarshal(rawManifest, &idjManifest); err != nil {
+		return nil, errors.New("插件清单不是有效的 JSON")
+	}
+	// 清单里的 id 与订阅条目可能不一致（订阅被改过），以订阅为准做冲突检查，
+	// 但清单里的 id 也要校验形态，避免拿到一份无关文件。
+	if declared := idjManifestField(idjManifest, "id"); declared != "" && !idjIDPattern.MatchString(declared) {
+		return nil, errors.New("插件清单的标识无效")
+	}
+	script := idjEntryScript(idjManifest)
+	scriptURL, err := url.Parse(script)
+	if err != nil {
+		return nil, errors.New("插件入口脚本地址无效")
+	}
+	base, err := url.Parse(idjManifestBase(manifestURL))
+	if err != nil {
+		return nil, errors.New("插件清单地址无效")
+	}
+	codeURL := base.ResolveReference(scriptURL)
+	if codeURL.Scheme != "http" && codeURL.Scheme != "https" {
+		return nil, errors.New("插件入口脚本只支持 http(s) 地址")
+	}
+	code, err := engine.fetchModuleResource(ctx, codeURL.String(), moduleEntryBytes)
+	if err != nil {
+		return nil, idjWrap("下载插件入口脚本失败", err)
+	}
+	if err := idjCheckContext(ctx); err != nil {
+		return nil, err
+	}
+	if err := idjUnsupported(idjManifestField(idjManifest, "type")); err != nil {
+		return nil, err
+	}
+	manifest, err := idjModuleManifest(idjManifest, entry.ID)
+	if err != nil {
+		return nil, err
+	}
+	// 把 idj 插件源码改写成本站模块脚本（export default → module.exports，
+	// 再补一层函数名映射桥）。转换失败就直接报错，不装一个跑不起来的模块。
+	adapted, err := idjProviderScript(code)
+	if err != nil {
+		return nil, idjWrap("插件脚本转换失败", err)
+	}
+	return zipModuleFiles(manifest, adapted)
 }
 
 // fetchIndexedFile 依次试 jsDelivr、fastly、raw 下载模块文件，逐个核对

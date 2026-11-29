@@ -122,19 +122,32 @@ func TestParseEncryptedModuleIndex(t *testing.T) {
 	}
 }
 
-// TestBuiltinRepositoriesIncludeZhenguojianStore 锁住内置仓库列表：
-// guocheng1378 已换成真果鉴的仓库地址（明文 index.json）。
-func TestBuiltinRepositoriesIncludeZhenguojianStore(t *testing.T) {
+// TestBuiltinRepositoriesIncludeIDJStore 锁住内置仓库列表：
+// 真果鉴已换成爱短剧（iDuanJu）订阅，旧地址归入历史内置地址。
+func TestBuiltinRepositoriesIncludeIDJStore(t *testing.T) {
 	var found bool
 	for _, repo := range moduleBuiltinRepositories {
-		if repo.URL == "https://guoapp.dpdns.org/modules/index.json" {
+		if repo.URL == "https://xduo.bbroot.com/idj/duanju.json" {
 			found = true
+		}
+		if repo.URL == "https://guoapp.dpdns.org/modules/index.json" {
+			t.Fatal("真果鉴地址应已被爱短剧替换")
 		}
 		if repo.URL == "https://raw.githubusercontent.com/guocheng1378/guoapp-modules/refs/heads/main/index.json" {
 			t.Fatal("旧的 guocheng1378 地址应已被替换")
 		}
 	}
 	if !found {
-		t.Fatalf("内置仓库缺少真果鉴仓库：%+v", moduleBuiltinRepositories)
+		t.Fatalf("内置仓库缺少爱短剧订阅：%+v", moduleBuiltinRepositories)
+	}
+	// 旧的真果鉴地址要算历史内置，否则老用户的全默认配置升级不掉。
+	var legacy bool
+	for _, address := range legacyBuiltinRepositoryURLs {
+		if address == "https://guoapp.dpdns.org/modules/index.json" {
+			legacy = true
+		}
+	}
+	if !legacy {
+		t.Fatal("真果鉴地址应归入历史内置地址，供老配置升级")
 	}
 }

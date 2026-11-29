@@ -97,14 +97,22 @@ class ModuleStore {
 
 /// 在线仓库：一个仓库名对应一个 index.json 地址。
 class ModuleRepository {
-  const ModuleRepository({required this.name, required this.url});
+  const ModuleRepository({
+    required this.name,
+    required this.url,
+    this.builtin = false,
+  });
   factory ModuleRepository.fromJson(Map<String, dynamic> json) =>
       ModuleRepository(
         name: json['name'] as String? ?? '',
         url: json['url'] as String? ?? '',
+        builtin: json['builtin'] == true,
       );
   final String name;
   final String url;
+
+  /// 是否出厂内置仓库。内置仓库在列表里不显示具体地址，但编辑框仍可预填与修改。
+  final bool builtin;
   Map<String, dynamic> toJson() => {'name': name, 'url': url};
 }
 

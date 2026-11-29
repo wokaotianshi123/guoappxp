@@ -239,13 +239,16 @@ func TestStoreModulesReal(t *testing.T) {
 	t.Logf("全部 %d 个模块通过", len(outcomes))
 }
 
-// TestZhenguojianStoreIndexPlain 验证真果鉴仓库现在下发的是明文索引：
-// 抓一次线上 index.json，走与 App 相同的清洗 + 解析路径，确认能读出模块。
+// TestLegacyZhenguojianStoreIndex 验证真果鉴仓库（已从内置列表移除，仅作历史
+// 兼容）仍能被解析：抓一次线上 index.json，走与 App 相同的清洗 + 解析路径。
+//
+// 保留这个测试是为了确保 decryptModuleIndex / parseModuleIndex 对老仓库的
+// 兼容能力不退化——用户自己把这个地址加回「在线仓库」时仍然能读。
 //
 // 与上面的商店测试一样默认跳过（要联网）：
 //
-//	GUOAPP_STORE_TEST=1 go test ./core/ -run TestZhenguojianStoreIndexPlain -v
-func TestZhenguojianStoreIndexPlain(t *testing.T) {
+//	GUOAPP_STORE_TEST=1 go test ./core/ -run TestLegacyZhenguojianStoreIndex -v
+func TestLegacyZhenguojianStoreIndex(t *testing.T) {
 	if os.Getenv("GUOAPP_STORE_TEST") != "1" {
 		t.Skip("设置 GUOAPP_STORE_TEST=1 才会联网验证真果鉴仓库")
 	}
@@ -268,6 +271,58 @@ func TestZhenguojianStoreIndexPlain(t *testing.T) {
 		t.Fatal("真果鉴索引解析后没有任何可用模块")
 	}
 	t.Logf("真果鉴索引共 %d 个可用模块，首个为 %s %s", len(entries), entries[0].ID, entries[0].Version)
+}
+
+// TestBuiltinIDJRepository 验证内置的「爱短剧」订阅能被读出插件，并且第一条
+// 能完整走完安装链路（下载清单 + 脚本 + 转换）。
+//
+// 默认跳过（要联网）：
+//
+//	GUOAPP_STORE_TEST=1 go test ./core/ -run TestBuiltinIDJRepository -v
+func TestBuiltinIDJRepository(t *testing.T) {
+	if os.Getenv("GUOAPP_STORE_TEST") != "1" {
+		t.Skip("设置 GUOAPP_STORE_TEST=1 才会联网验证爱短剧订阅")
+	}
+	var address string
+	for _, repo := range moduleBuiltinRepositories {
+		if repo.Name == "爱短剧" {
+			address = repo.URL
+		}
+	}
+	if address == "" {
+		t.Fatal("内置仓库缺少爱短剧")
+	}
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: storeTestClient()}}
+	entries, err := engine.fetchIndexList(context.Background(), address)
+	if err != nil {
+		t.Fatalf("读取爱短剧订阅失败: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("爱短剧订阅解析后没有任何插件")
+	}
+	t.Logf("爱短剧订阅共 %d 个插件，首个为 %s", len(entries), entries[0].Name)
+
+	// 装第一个非漫画插件，确认整条链路能跑通。
+	for _, entry := range entries {
+		if entry.IDJType == "comic" {
+			continue
+		}
+		packed, err := engine.fetchIDJModulePackage(context.Background(), entry)
+		if err != nil {
+			t.Fatalf("%s 安装失败: %v", entry.Name, err)
+		}
+		manifest, code, err := modulePackageFiles(packed)
+		if err != nil {
+			t.Fatalf("%s 包结构错误: %v", entry.Name, err)
+		}
+		module, err := parseModule(manifest, code)
+		if err != nil {
+			t.Fatalf("%s 模块解析失败: %v", entry.Name, err)
+		}
+		t.Logf("%s 安装成功：category=%s hosts=%d", entry.Name, module.descriptor().Category, len(module.descriptor().Hosts))
+		return
+	}
+	t.Fatal("没有可安装的插件")
 }
 
 // moduleFileURL 按商店的 tag 结构拼出模块文件地址（文件在标签根目录）。
