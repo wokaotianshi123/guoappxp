@@ -158,13 +158,6 @@ func hiddenLocked(source string) bool {
 		return true
 	}
 	// 限制级模块默认不出现在首页；用户手动开关过之后以显式选择为准。
-	//
-	// 但「用户自己从在线仓库装进来的模块」例外：装好就说明他想用，不应因为
-	// 清单写了 adult 而默认隐藏——否则点进去只会看到「无权访问」，还得自己
-	// 去站源管理里找开关。内置的成人源仍然默认隐藏（那是包自带的，用户没选过）。
-	if core.ModuleSource(source) {
-		return false
-	}
 	return !visibilityExplicit[source] && adultModuleSources()[source]
 }
 

@@ -6,11 +6,7 @@ import (
 	"duanjuapp/native/core"
 )
 
-// 限制级模块源的可见性：用户从在线仓库装进来的模块默认可见，
-// 内置的成人源仍然默认隐藏。
-//
-// 这条规则对应 App 端「当前用户无权访问」的修复：成人模块装完就该能用，
-// 不该再要求用户自己去开关。
+// 限制级模块源的可见性：内置成人源默认隐藏，用户手动开关后才可见。
 func TestAdultModuleSourceVisibleByDefault(t *testing.T) {
 	// 重置可见性状态，避免受本机已有配置影响。
 	visibilityMu.Lock()
@@ -30,7 +26,7 @@ func TestAdultModuleSourceVisibleByDefault(t *testing.T) {
 
 	visibilityMu.Lock()
 	defer visibilityMu.Unlock()
-	// 内置成人源默认隐藏。
+	// 内置成人源默认隐藏——这是本次要守住的关键点。
 	if builtinAdult != "" && !hiddenLocked(builtinAdult) {
 		t.Errorf("内置成人源 %s 应默认隐藏", builtinAdult)
 	}

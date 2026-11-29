@@ -307,6 +307,10 @@ func (p *jsProvider) CatalogPage(ctx context.Context, page int, category string)
 	if err := p.call(ctx, "catalogPage", &result, page, category); err != nil {
 		return nil, false, err
 	}
+	// 模块常漏写 source / id 前缀，补全后再交给上层，避免「无权访问」。
+	for index := range result.Items {
+		normalizeModuleDrama(p.module.manifest.ID, &result.Items[index])
+	}
 	if result.Warning != "" {
 		return result.Items, result.HasMore, errors.New(result.Warning)
 	}
@@ -321,12 +325,21 @@ func (p *jsProvider) Search(ctx context.Context, page int, query string) ([]Dram
 func (p *jsProvider) SearchWithWarning(ctx context.Context, page int, query string) ([]Drama, bool, string, error) {
 	var result jsDramaPage
 	err := p.call(ctx, "search", &result, page, query)
+	for index := range result.Items {
+		normalizeModuleDrama(p.module.manifest.ID, &result.Items[index])
+	}
 	return result.Items, result.HasMore, result.Warning, err
 }
 
 func (p *jsProvider) Detail(ctx context.Context, sourceID string) (Drama, []Chapter, error) {
 	var result jsDetail
 	err := p.call(ctx, "detail", &result, sourceID)
+	// 详情与分集同样补全：详情页的权限判断只看 drama.source。
+	normalizeModuleDrama(p.module.manifest.ID, &result.Drama)
+	if result.Drama.SourceID == "" {
+		result.Drama.SourceID = strings.TrimSpace(sourceID)
+	}
+	normalizeModuleChapters(p.module.manifest.ID, result.Drama.SourceID, result.Chapters)
 	return result.Drama, result.Chapters, err
 }
 

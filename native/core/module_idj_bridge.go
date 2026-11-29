@@ -25,12 +25,19 @@ const idjBridgeSource = `
 	function __text(value) {
 		return value == null ? '' : String(value);
 	}
+	// 本模块的站源标识。本站约定 Drama.id / Chapter.id 都带「模块ID:」前缀，
+	// Drama.source / Chapter.source 必须是模块 ID 本身——详情页用 drama.source
+	// 判断当前用户有没有这个源的权限，留空会被判成「当前用户无权访问」。
+	var __source = host.source;
+	function __dramaId(sourceId) { return host.dramaId(sourceId); }
+	function __chapterId(sourceId, key) { return host.chapterId(sourceId, key); }
 	function __item(raw) {
 		raw = raw || {};
-		var id = __text(raw.id);
+		var sourceId = __text(raw.id);
 		return {
-			id: id,
-			sourceId: id,
+			id: __dramaId(sourceId),
+			source: __source,
+			sourceId: sourceId,
 			title: __text(raw.title || raw.name),
 			cover: __text(raw.cover || raw.pic),
 			desc: __text(raw.desc || raw.description),
@@ -103,7 +110,8 @@ const idjBridgeSource = `
 					__routes[key] = { line: lineName, episodeId: episodeId };
 					var episodeName = __text(episode.name) || ('第 ' + index + ' 集');
 					chapters.push({
-						id: __text(sourceId) + '#' + index,
+						id: __chapterId(__text(sourceId), String(index)),
+						source: __source,
 						title: lineName && lines.length > 1 ? lineName + ' · ' + episodeName : episodeName,
 						videoUrl: 'idj:' + encodeURIComponent(key),
 						currentEpisode: index
@@ -112,7 +120,8 @@ const idjBridgeSource = `
 			}
 			return {
 				drama: {
-					id: __text(sourceId),
+					id: __dramaId(__text(sourceId)),
+					source: __source,
 					sourceId: __text(sourceId),
 					title: __text(result.title) || __text(sourceId),
 					cover: __text(result.cover),
