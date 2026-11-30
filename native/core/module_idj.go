@@ -91,6 +91,11 @@ func parseIDJSubscription(raw []byte, baseURL string) ([]moduleIndexEntry, error
 	entries := make([]moduleIndexEntry, 0, len(subscription.Plugins))
 	seen := map[string]bool{}
 	for _, plugin := range subscription.Plugins {
+		// 订阅里写明 music / comic / live 的直接跳过：本站只有视频类站源，
+		// 装进来也只会得到空详情（QQ 音乐那张截图就是这个原因）。
+		if idjUnsupportedType(plugin.Type) {
+			continue
+		}
 		entry, ok := idjModuleEntry(plugin, base)
 		if !ok || seen[entry.ID] {
 			continue
@@ -229,16 +234,22 @@ func idjManifestBase(manifestURL string) string {
 	return parsed.String()
 }
 
-// idjEntryScript 从 idj 清单里取入口脚本文件名，缺省 main.js。
+// idjEntryScript 从 idj 清单里取入口脚本路径，缺省 main.js。
+//
+// 允许子目录（如 js/main.js），但不接受绝对路径、查询串与 `..` 越界写法。
 func idjEntryScript(manifest map[string]any) string {
 	entry, _ := manifest["entry"].(string)
 	entry = strings.TrimSpace(entry)
 	if entry == "" {
 		return "main.js"
 	}
-	// 只接受同目录文件名，挡掉 ../ 之类的越界写法。
-	if strings.ContainsAny(entry, `/\?#`) {
+	if strings.ContainsAny(entry, `\?#`) || strings.HasPrefix(entry, "/") {
 		return "main.js"
+	}
+	for _, segment := range strings.Split(entry, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return "main.js"
+		}
 	}
 	return entry
 }
@@ -387,6 +398,8 @@ func idjTypeLabel(idjType string) string {
 		return "视频"
 	case "comic":
 		return "漫画"
+	case "music":
+		return "音乐"
 	case "live":
 		return "直播"
 	default:
@@ -394,11 +407,23 @@ func idjTypeLabel(idjType string) string {
 	}
 }
 
+// idjUnsupportedReason 返回本站无法承载的插件类型说明；支持的类型返回空。
 func idjUnsupportedReason(idjType string) string {
-	if strings.EqualFold(strings.TrimSpace(idjType), "comic") {
+	switch strings.ToLower(strings.TrimSpace(idjType)) {
+	case "comic":
 		return "漫画插件暂不支持"
+	case "music":
+		return "音乐插件暂不支持"
+	case "live":
+		return "直播插件暂不支持"
 	}
 	return ""
+}
+
+// idjUnsupportedType 供订阅解析阶段过滤：订阅里就写明了不支持的类型，
+// 不必等安装时才报错。类型为空要放行：有些条目把 type 写在清单里。
+func idjUnsupportedType(idjType string) bool {
+	return idjUnsupportedReason(idjType) != ""
 }
 
 func idjDescribe(entry moduleIndexEntry) string {

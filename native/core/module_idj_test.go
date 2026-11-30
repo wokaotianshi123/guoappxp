@@ -194,15 +194,19 @@ export default {
 	}
 }
 
-// 已经是 module.exports 写法的脚本原样通过。
+// 已经是 module.exports 写法的脚本：语法不改正，但仍要带上兼容垫片。
 func TestIDJAdaptedSourceKeepsModuleExports(t *testing.T) {
 	code := []byte(`module.exports = { categories() { return []; } };`)
 	adapted, err := idjAdaptedSource(code)
 	if err != nil {
 		t.Fatalf("转换失败: %v", err)
 	}
-	if string(adapted) != string(code) {
-		t.Error("已是 module.exports 的脚本不应被改动")
+	text := string(adapted)
+	if !strings.HasSuffix(text, string(code)) {
+		t.Error("已是 module.exports 的脚本正文不应被改动")
+	}
+	if !strings.Contains(text, "H.html") {
+		t.Error("CommonJS 插件也必须注入兼容垫片")
 	}
 }
 
@@ -289,5 +293,49 @@ func TestIDJManifestIsValidJSON(t *testing.T) {
 	}
 	if decoded["id"] != "test-id" {
 		t.Errorf("id = %v", decoded["id"])
+	}
+}
+
+// 音乐/漫画/直播插件都不支持；订阅里写明了类型的应该在解析阶段就过滤掉。
+func TestIDJUnsupportedTypesAndFilter(t *testing.T) {
+	for _, kind := range []string{"music", "comic", "live"} {
+		if err := idjUnsupported(kind); err == nil {
+			t.Errorf("%s 插件应被拒绝", kind)
+		}
+	}
+	if err := idjUnsupported("video"); err != nil {
+		t.Errorf("视频插件不应被拒绝: %v", err)
+	}
+	if err := idjUnsupported("shortdrama"); err != nil {
+		t.Errorf("短剧插件不应被拒绝: %v", err)
+	}
+
+	raw := []byte(`{"name":"混合订阅","plugins":[
+		{"id":"com.idj.bundled.nuomi","name":"糯米短剧","manifest":"nuomi-manifest.json","type":"video","version":"1.0.1"},
+		{"id":"com.iduanju.music.qq","name":"QQ 音乐","manifest":"music-qq-manifest.json","type":"music","version":"1.0.0"},
+		{"id":"com.idj.bundled.57duanju","name":"57短剧","manifest":"57duanju-manifest.json","type":"video","version":"1.0.11"}
+	],"cms":[]}`)
+	entries, err := parseIDJSubscription(raw, "https://example.com/sub.json")
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("音乐插件应被过滤，实际 %d 条: %+v", len(entries), entries)
+	}
+	for _, entry := range entries {
+		if entry.Name == "QQ 音乐" {
+			t.Fatalf("音乐插件不应出现在索引里: %+v", entry)
+		}
+	}
+}
+
+// 兼容垫片必须提供 idj1 的宿主能力，否则插件加载即报 `xxx of undefined`。
+func TestIDJShimHostCapabilities(t *testing.T) {
+	for _, needle := range []string{
+		"H.html", "H.crypto", "H.codec", "H.m3u8", "H.http", "aesRun", "md5Bytes", "console",
+	} {
+		if !strings.Contains(idjShimSource, needle) {
+			t.Errorf("兼容垫片缺少 %q", needle)
+		}
 	}
 }

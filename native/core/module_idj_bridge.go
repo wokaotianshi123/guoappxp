@@ -216,10 +216,11 @@ func idjModuleDescription(idj map[string]any, fallback string) string {
 }
 
 // idjUnsupported 判断该类型插件本站是否支持。
-// 漫画插件暂不支持（本站没有漫画阅读器）。
+// 漫画 / 音乐 / 直播插件暂不支持：本站没有对应的阅读器与播放管线，
+// 强行装成视频源只会得到空详情（QQ 音乐那条「站源暂未返回剧集」）。
 func idjUnsupported(idjType string) error {
-	if strings.EqualFold(strings.TrimSpace(idjType), "comic") {
-		return errors.New("漫画插件暂不支持")
+	if reason := idjUnsupportedReason(idjType); reason != "" {
+		return errors.New(reason)
 	}
 	return nil
 }
