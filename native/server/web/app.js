@@ -2445,6 +2445,9 @@ function mountVideo(url, resumeAt, plan) {
   var isPlaylist = videoIsPlaylist(url, plan);
   var mediaRecoveries = 0;
   if (isPlaylist && window.Hls && window.Hls.isSupported()) {
+    // 服务端转码（红果等加密片源）首次出清单可能要十几秒，服务端会先长轮询；
+    // 这里再放宽重试，避免转码稍慢就被判成 manifestLoadError。
+    var retryCount = plan && plan.transcoding ? 8 : 3;
     hlsInstance = new window.Hls({
       enableWorker: true,
       manifestLoadPolicy: {
@@ -2452,8 +2455,8 @@ function mountVideo(url, resumeAt, plan) {
           maxTimeToFirstByteMs: 60000,
           maxLoadTimeMs: 120000,
           // 清单加载先自行重试几轮，抗住瞬时抖动；连续失败到顶才判死换线。
-          timeoutRetry: { maxNumRetry: 3, retryDelayMs: 1000, maxRetryDelayMs: 4000, backoff: 'linear' },
-          errorRetry: { maxNumRetry: 3, retryDelayMs: 1000, maxRetryDelayMs: 4000, backoff: 'linear' },
+          timeoutRetry: { maxNumRetry: retryCount, retryDelayMs: 1000, maxRetryDelayMs: 4000, backoff: 'linear' },
+          errorRetry: { maxNumRetry: retryCount, retryDelayMs: 1000, maxRetryDelayMs: 4000, backoff: 'linear' },
         },
       },
     });
