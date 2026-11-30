@@ -479,6 +479,10 @@ func handlePlay(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, map[string]any{"ok": true, "data": answer})
 }
 
+// livePlaylistWait 是 /api/live 清单请求最多等转码产出的时长。播放器
+// （hls.js）只请求一次就会判死，这里替它等，等不到再报错。
+var livePlaylistWait = 45 * time.Second
+
 func handleLive(writer http.ResponseWriter, request *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(request.URL.Path, "/api/live/"), "/")
 	parts := strings.SplitN(rest, "/", 2)
@@ -490,6 +494,23 @@ func handleLive(writer http.ResponseWriter, request *http.Request) {
 	if job == nil {
 		http.NotFound(writer, request)
 		return
+	}
+	// 转码刚启动时清单还没写出来：长轮询等一会儿再回，别让 hls.js 拿到
+	// 404（manifestLoadError）或空清单（levelEmptyError）。红果这类加密片源
+	// 首包常要一两秒，播放器一次拿不到内容就判播放失败。
+	if strings.HasSuffix(strings.ToLower(parts[1]), ".m3u8") {
+		deadline := time.Now().Add(livePlaylistWait)
+		for !job.ready() && !job.isFinished() && time.Now().Before(deadline) {
+			time.Sleep(250 * time.Millisecond)
+		}
+		if !job.ready() {
+			if job.isFinished() {
+				http.Error(writer, "转码失败", http.StatusBadGateway)
+			} else {
+				http.Error(writer, "转码未就绪", http.StatusGatewayTimeout)
+			}
+			return
+		}
 	}
 	target := filepath.Clean(filepath.Join(job.dir, filepath.FromSlash(parts[1])))
 	if target != job.dir && !strings.HasPrefix(target, job.dir+string(filepath.Separator)) {
