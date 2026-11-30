@@ -1,5 +1,19 @@
 # 更新日志
 
+## 2.1.23+151
+
+修复 iDuanJu 插件转换后的兼容性：补齐 `host.html` / `host.crypto` / `host.codec` 等宿主能力，音乐类插件不再被装成空站源。（开发快照，需实机验证）
+
+- **补齐 idj1 宿主能力**：此前垫片只补了 `host.http.request`，插件一调 `host.html.parse` / `host.crypto.md5` / `host.crypto.aes` 就报 `Cannot read property 'parse' of undefined`（57 短剧）、`'md5' of undefined`（糯米短剧）、`'aes' of undefined`（黄瓜短剧）。现在垫片实现了：
+  - `host.html.parse(text, baseUrl)`：返回 `select` / `selectFirst` / `text` / `attr` / `html` / `outerHtml`，支持标签、`#id`、`.class`、`[attr]` / `[attr=v]` / `^= $= *= ~= |= !=`、后代 / `>` / `+` / `~` 组合符、逗号分组、`:first-child` / `:last-child` / `:nth-child()` / `:not()` / `:contains()`；`text()` 按 libxml 口径折叠空白。
+  - `host.crypto`：md5 / sha1 / sha256 / hmac / aes（cbc / ecb / ctr，pkcs7，utf8 / hex / base64 互转）/ randomHex；GCM 与 RSA 暂不支持时抛出可读错误。
+  - `host.codec`：base64 / hex 互转、`base64Encode` / `base64Decode` / `hexEncode` / `unpackPacker`；`host.m3u8.parse`、`host.url.resolve` / `encodeForm`、`host.cookie` 兜底；`console.*` 归到 `host.log`。
+  - `host.storage` 改走模块持久状态（`loadState` / `saveState`），糯米这类要缓存 token 的插件重启后不用重新握手。
+- **音乐 / 漫画 / 直播插件不再装成空站源**：订阅解析阶段直接过滤 `type` 为 music / comic / live 的条目，安装时也会按清单 `type` 再挡一次，避免再出现「QQ 音乐 → 站源暂未返回剧集」。
+- **CommonJS 写法的插件也注入兼容垫片**：此前 `module.exports` 风格脚本原样返回，不补 `host.html` 等成员，装了也跑不起来。
+- **入口脚本支持子目录**：`entry` 为 `js/main.js` 这类相对路径时不再退回 `main.js`；仍拦截绝对路径与 `..` 越界。
+- 新增单元测试：不支持类型过滤、垫片能力存在性、CommonJS 插件注入垫片。
+
 ## 2.1.22+150
 
 在线仓库新增 iDuanJu（i短剧）订阅兼容，现有 index.json 仓库不受影响。（开发快照，需在对应平台实机验证）
