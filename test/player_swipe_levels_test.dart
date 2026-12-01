@@ -17,6 +17,7 @@ class _Repository extends FakeRepository {
     int quality = 0,
     bool adBlock = true,
     int routeIndex = -1,
+    bool force = false,
   }) async => const PlaybackPlan(
     url: 'https://media.test/a.m3u8',
     session: 's1',

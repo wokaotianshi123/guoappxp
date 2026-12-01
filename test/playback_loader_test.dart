@@ -26,6 +26,7 @@ class _LoaderRepository extends FakeRepository {
     int quality = 0,
     bool adBlock = true,
     int routeIndex = -1,
+    bool force = false,
   }) async {
     final index = resolves++;
     if (!started.isCompleted) started.complete();
