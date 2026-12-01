@@ -201,6 +201,16 @@ class SettingsSection extends StatelessWidget {
               preferences.copyWith(televisionDecoder: decoder),
             ),
           ),
+          ValueTile<PlaybackEngine>(
+            title: '播放管线',
+            subtitle: '兼容管线沿用 iDuanJu 的恢复次序，反复取流失败时更稳；原生为原来的流程',
+            options: {
+              for (final engine in PlaybackEngine.values) engine: engine.label,
+            },
+            value: preferences.playbackEngine,
+            onChanged: (engine) =>
+                savePreferences(preferences.copyWith(playbackEngine: engine)),
+          ),
           SwitchTile(
             title: '去广告',
             subtitle: '剔除播放列表里插播的广告分片；整段贴片无法与正片区分，不做处理',
