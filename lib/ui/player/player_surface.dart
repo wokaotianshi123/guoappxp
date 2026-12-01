@@ -8,8 +8,10 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../../models.dart';
 import '../../source_account.dart';
 import '../app_scope.dart';
+import '../modules/idj_account_dialog.dart';
 import '../settings/source_account_view.dart';
 import '../settings/settings_page.dart';
 import '../theme/motion.dart';
@@ -1351,18 +1353,28 @@ class PlaybackFailure extends StatelessWidget {
                 runSpacing: 8,
                 alignment: WrapAlignment.center,
                 children: [
-                  if (session.loginRequired &&
-                      sourceAccountAvailable(session.detail.drama.source))
+                  if (session.loginRequired)
                     FilledButton(
                       focusNode: retryFocus,
                       onPressed: () async {
-                        if (await showSourceAccountLogin(
-                              context,
-                              source: session.detail.drama.source,
-                            ) !=
-                            null) {
-                          await session.retry();
+                        final source = session.detail.drama.source;
+                        var signedIn = false;
+                        if (sourceAccountAvailable(source)) {
+                          final account = await showSourceAccountLogin(
+                            context,
+                            source: source,
+                          );
+                          signedIn = account != null;
+                        } else {
+                          final name = SourceSite.byId(source).name;
+                          final changed = await showIdjAccountDialog(
+                            context,
+                            source: source,
+                            sourceName: name.isEmpty ? source : name,
+                          );
+                          signedIn = changed == true;
                         }
+                        if (signedIn) await session.retry();
                       },
                       child: const Text('去登录'),
                     )
