@@ -41,12 +41,17 @@ type nativeModuleInfo struct {
 	Previous  string `json:"previous,omitempty"`
 	Token     string `json:"token,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// idj 插件的账号信息：有登录入口的模块在列表里显示「登录账号」。
+	IDJLogin        bool     `json:"idjLogin,omitempty"`
+	IDJLoginURL     string   `json:"idjLoginUrl,omitempty"`
+	IDJCapabilities []string `json:"idjCapabilities,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 	return nativeModuleInfo{ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Description: manifest.Description,
 		Hosts: manifest.Hosts, Capabilities: manifest.Capabilities, Adult: *manifest.Adult,
-		Group: manifest.Group, GroupName: manifest.GroupName, Category: manifest.sourceClass()}
+		Group: manifest.Group, GroupName: manifest.GroupName, Category: manifest.sourceClass(),
+		IDJLogin: manifest.IDJLogin, IDJLoginURL: manifest.IDJLoginURL, IDJCapabilities: manifest.IDJCapabilities}
 }
 
 func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
@@ -169,6 +174,10 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 	}(); err != nil {
 		return nil, err
 	}
+	// 卸载后顺手清掉插件登录态，避免重装时继承旧账号。
+	moduleCookieStores.Delete(name)
+	_ = d.SaveState(moduleStatePrefix+name+"-cookies", nil)
+	_ = d.SaveState(moduleStatePrefix+name+"-account", nil)
 	return map[string]any{"sources": engine.sourceList()}, nil
 }
 

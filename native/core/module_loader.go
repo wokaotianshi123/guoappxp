@@ -118,6 +118,21 @@ type ModuleManifest struct {
 	// IDJType 标出模块来自 iDuanJu 插件（video/shortdrama/comic/live）。
 	// 本站自己的模块清单不写这个字段，值为空表示普通模块。
 	IDJType string `json:"idjType,omitempty"`
+
+	// 以下是 iDuanJu 账号能力的存量字段：由 idj 的 permissions.login /
+	// loginUrl / cookieShare 与 capabilities 翻译而来，本站模块不写。
+	IDJLogin        bool             `json:"idjLogin,omitempty"`
+	IDJLoginURL     string           `json:"idjLoginUrl,omitempty"`
+	IDJCapabilities []string         `json:"idjCapabilities,omitempty"`
+	IDJCookieShare  []IDJCookieShare `json:"idjCookieShare,omitempty"`
+}
+
+// IDJCookieShare 对应 iDuanJu 清单里的 permissions.cookieShare 规则：
+// 把 from 域名下的指定 Cookie 共享给 to 里的域名（播放 API 需要登录态）。
+type IDJCookieShare struct {
+	From  string   `json:"from"`
+	To    []string `json:"to"`
+	Names []string `json:"names"`
 }
 
 type jsModule struct {

@@ -36,6 +36,26 @@ const idjBridgeSource = `
 	function __text(value) {
 		return value == null ? '' : String(value);
 	}
+	// iDuanJu 插件的 CENC 流用十六进制给密钥，本站模块接口收 Base64。
+	function __hexBytes(hex) {
+		var out = [];
+		for (var i = 0; i + 1 < hex.length; i += 2) out.push(parseInt(hex.substr(i, 2), 16));
+		return out;
+	}
+	function __base64Bytes(bytes) {
+		var table = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+		var out = '';
+		for (var i = 0; i < bytes.length; i += 3) {
+			var b0 = bytes[i] || 0;
+			var b1 = bytes[i + 1];
+			var b2 = bytes[i + 2];
+			out += table[b0 >> 2];
+			out += table[((b0 & 3) << 4) | ((b1 === undefined ? 0 : b1) >> 4)];
+			out += b1 === undefined ? '=' : table[((b1 & 15) << 2) | ((b2 === undefined ? 0 : b2) >> 6)];
+			out += b2 === undefined ? '=' : table[b2 & 63];
+		}
+		return out;
+	}
 	// 本模块的站源标识。本站约定 Drama.id / Chapter.id 都带「模块ID:」前缀，
 	// Drama.source / Chapter.source 必须是模块 ID 本身——详情页用 drama.source
 	// 判断当前用户有没有这个源的权限，留空会被判成「当前用户无权访问」。
@@ -192,31 +212,72 @@ const idjBridgeSource = `
 			// 之前把 episodeId 当 id 传，插件按剧 id 查不到就报「短视频不存在」。
 			var result = (await __idj.play({ line: route.line, episodeId: route.episodeId, id: route.seriesId || route.episodeId })) || {};
 			var streams = result.streams || [];
-			if (!streams.length) {
+			var mapped = [], seen = {};
+			for (var i = 0; i < streams.length; i++) {
+				var stream = streams[i] || {};
+				var address = __text(stream.url);
+				if (!address || seen[address]) continue;
+				seen[address] = 1;
+				var headers = stream.headers || {};
+				var referer = '', userAgent = '', cookie = '';
+				for (var name in headers) {
+					var lower = String(name).toLowerCase();
+					if (lower === 'referer') referer = __text(headers[name]);
+					else if (lower === 'user-agent') userAgent = __text(headers[name]);
+					else if (lower === 'cookie') cookie = __text(headers[name]);
+				}
+				// 红果的流是 CENC AES-CTR 的 mp4，key 是十六进制内容密钥。
+				// 丢掉它就会「能取到地址但放不出来」，恢复流程再反复取流。
+				var rawKey = __text(stream.key || (stream.proxy && stream.proxy.drm && stream.proxy.drm.key) || '');
+				var cencKey = /^[0-9a-fA-F]{32}$/.test(rawKey) ? __base64Bytes(__hexBytes(rawKey)) : '';
+				var quality = Number(stream.height) || parseInt(String(stream.name || ''), 10) || 0;
+				var format = __text(stream.format) || (/\.m3u8/i.test(address) ? 'hls' : 'mp4');
+				var item = {
+					url: address, referer: referer, quality: quality, cencKey: cencKey,
+					credentials: { referer: referer, userAgent: userAgent, cookie: cookie }
+				};
+				if (format === 'hls') {
+					if (stream.hlsManifest) item.playlist = __text(stream.hlsManifest);
+					else if (stream.hls && stream.hls.manifest) item.playlist = __text(stream.hls.manifest);
+					// HLS 的 AES-128 密钥：插件通常用 hls.keys 给出 Base64。
+					var keys = stream.hls && stream.hls.keys;
+					if (keys && typeof keys === 'object') {
+						for (var name in keys) {
+							var value = __text(keys[name]);
+							if (/^[A-Za-z0-9+/=]{16,}$/.test(value)) { item.hlsKey = value; break; }
+						}
+					}
+				}
+				mapped.push(item);
+			}
+			if (!mapped.length) {
 				throw new Error('插件没有返回播放地址');
 			}
-			var stream = streams[0] || {};
-			var headers = stream.headers || {};
-			var referer = '';
-			var userAgent = '';
-			var cookie = '';
-			for (var name in headers) {
-				var lower = String(name).toLowerCase();
-				if (lower === 'referer') referer = __text(headers[name]);
-				else if (lower === 'user-agent') userAgent = __text(headers[name]);
-				else if (lower === 'cookie') cookie = __text(headers[name]);
-			}
+			mapped.sort(function (a, b) { return (b.quality || 0) - (a.quality || 0); });
+			var first = mapped[0];
+			var variants = mapped.slice(1);
 			return {
-				url: __text(stream.url),
-				referer: referer,
-				credentials: {
-					referer: referer,
-					userAgent: userAgent,
-					cookie: cookie
-				}
+				url: first.url, referer: first.referer, quality: first.quality,
+				cencKey: first.cencKey, credentials: first.credentials, variants: variants
 			};
 		}
 	};
+	// iDuanJu 插件把账号能力做成导出的函数（authQrStart / authQrPoll /
+	// accountProfile / accountLogout），宿主负责调用并把结果交给界面。
+	function __idjAccount(command, payload) {
+		var name = __text(command);
+		if (name === 'profile') name = 'accountProfile';
+		else if (name === 'logout') name = 'accountLogout';
+		else if (name === 'qrStart') name = 'authQrStart';
+		else if (name === 'qrPoll') name = 'authQrPoll';
+		else if (name === 'history') name = 'accountHistory';
+		else if (name === 'reportProgress') name = 'accountReportProgress';
+		else if (name === 'favorites') name = 'accountFavorites';
+		else if (name === 'setFavorite') name = 'accountSetFavorite';
+		if (!__has(name)) throw new Error('插件没有账号能力：' + name);
+		return __idj[name](payload || {});
+	}
+	__bridge.account = async function (command, payload) { return __idjAccount(command, payload); };
 	module.exports = __bridge;
 })();
 `

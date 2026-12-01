@@ -102,10 +102,12 @@ type nativeInput struct {
 	Version  string          `json:"version"`
 	Since    string          `json:"since"`
 	Account  json.RawMessage `json:"account"`
-	Device   string          `json:"device"`
-	File     string          `json:"file"`
-	URL      string          `json:"url"`
-	Token    string          `json:"token"`
+	// Cookies 供 iDuanJu 插件登录页导入 WebView Cookie：`a=b; c=d`。
+	Cookies string `json:"cookies"`
+	Device  string `json:"device"`
+	File    string `json:"file"`
+	URL     string `json:"url"`
+	Token   string `json:"token"`
 	// Files / URLs 供批量安装模块使用：一次可提交多个本地安装包或下载地址。
 	Files []string `json:"files"`
 	URLs  []string `json:"urls"`
@@ -200,6 +202,10 @@ type nativeEngine struct {
 	// 跨源聚合搜索的进行中会话：searchStart 建会话，searchPoll 读快照。
 	searchMu sync.Mutex
 	searches map[string]*nativeSearchSession
+	// 取流结果短片缓存：同一集在预加载、起播、预打开之间复用，
+	// 避免每次换播放器又调一遍插件 play（签名地址会被反复签发）。
+	resolveMu sync.Mutex
+	resolves  map[string]*nativeResolveEntry
 }
 
 var nativeState struct {
@@ -469,6 +475,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":
 		return engine.sourceAccount(ctx, nativeActionSource(input), input.Command, input.Account)
+	case "idjAccountInfo":
+		return engine.nativeIDJAccountInfo(nativeActionSource(input))
+	case "idjAccountAction":
+		return engine.nativeIDJAccountAction(ctx, nativeActionSource(input), input.Command, input.Account)
+	case "idjImportCookies":
+		return engine.nativeIDJImportCookies(ctx, nativeActionSource(input), input.URL, input.Cookies)
 	case "rankingBoards":
 		boards := []RankingBoard{}
 		for _, board := range allRankingBoards() {
@@ -872,7 +884,9 @@ func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput
 		}
 	}
 	task := Task{DramaID: input.Drama.ID, DramaTitle: input.Drama.Title, Chapter: input.Chapter, Index: input.Index}
-	media, err := engine.downloader.resolveProviderMedia(ctx, task)
+	media, err := engine.nativeResolveCached(ctx, nativeResolveKey(input), input.Force, func() (ProviderMedia, error) {
+		return engine.downloader.resolveProviderMedia(ctx, task)
+	})
 	if err != nil {
 		// 需要浏览器验证时不算失败：把短链地址回给前端，由它走完验证再重新解析。
 		var verify BrowserVerifyError

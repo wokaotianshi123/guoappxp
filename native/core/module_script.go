@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"reflect"
 	"strings"
@@ -107,20 +106,12 @@ func installByteArrayHelpers(vm *goja.Runtime) error {
 	return err
 }
 
-// moduleCookieJars 保存每个模块自己的 Cookie 罐。
-//
+// moduleCookieJars 已经改成 module_cookies.go 的持久化存储：
 // iDuanJu 的 host.http 会自动带上本插件收到的 cookie（站点会话、游客 token
-// 都靠它），本站此前不带，表现为「短视频不存在 / 认证失败 / 未知列表」。
-// provider 可能被反复创建，所以罐挂在模块 id 上而不是 provider 上。
-var moduleCookieJars sync.Map // moduleID -> *cookiejar.Jar
+// 都靠它），登录态还需要跨进程保留。
 
-func moduleCookieJar(id string) *cookiejar.Jar {
-	if existing, ok := moduleCookieJars.Load(id); ok {
-		return existing.(*cookiejar.Jar)
-	}
-	jar, _ := cookiejar.New(nil)
-	actual, _ := moduleCookieJars.LoadOrStore(id, jar)
-	return actual.(*cookiejar.Jar)
+func (p *jsProvider) cookieStore() *moduleCookieStore {
+	return moduleCookies(p.module.manifest.ID, p.host)
 }
 
 type jsProvider struct {
@@ -489,6 +480,9 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 		case goja.PromiseStateRejected:
 			rejection := promise.Result()
 			if rejection != nil && !goja.IsUndefined(rejection) && !goja.IsNull(rejection) {
+				if mapped := moduleThrownValue(rejection); mapped != nil {
+					return mapped
+				}
 				return errors.New(rejection.String())
 			}
 			return errors.New("模块执行失败")
@@ -519,14 +513,36 @@ func moduleError(ctx context.Context, err error) error {
 		return cause
 	}
 	if thrown, ok := exception.Value().(*goja.Object); ok {
-		if message := thrown.Get("message"); message != nil && !goja.IsUndefined(message) {
-			if login := thrown.Get("loginRequired"); login != nil && login.ToBoolean() {
-				return SourceLoginError(message.String())
-			}
-			return errors.New(message.String())
+		if mapped := moduleThrownValue(thrown); mapped != nil {
+			return mapped
 		}
 	}
 	return errors.New(exception.Value().String())
+}
+
+// moduleThrownValue 把模块抛出的错误对象映射成本站错误。
+//
+// Promise 拒绝与同步 throw 走的是两条路径，但错误对象是同一个（iDuanJu 的
+// host.error 会给 Error 补 code），登录判断要在两处保持一致。
+func moduleThrownValue(value goja.Value) error {
+	thrown, ok := value.(*goja.Object)
+	if !ok {
+		return nil
+	}
+	message := thrown.Get("message")
+	if message == nil || goja.IsUndefined(message) {
+		return nil
+	}
+	if login := thrown.Get("loginRequired"); login != nil && login.ToBoolean() {
+		return SourceLoginError(message.String())
+	}
+	// iDuanJu 插件用 host.error('E_LOGIN_REQUIRED', …) 表达需要登录，
+	// 与本站的「站源需要登录」是同一件事：前端据此弹登录入口。
+	if code := thrown.Get("code"); code != nil && !goja.IsUndefined(code) &&
+		strings.EqualFold(strings.TrimSpace(code.String()), "E_LOGIN_REQUIRED") {
+		return SourceLoginError(message.String())
+	}
+	return errors.New(message.String())
 }
 
 func (p *jsProvider) acquire(ctx context.Context) (*jsInstance, error) {
@@ -607,7 +623,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 				if err != nil {
 					return ""
 				}
-				for _, cookie := range moduleCookieJar(id).Cookies(parsed) {
+				for _, cookie := range p.cookieStore().Cookies(parsed) {
 					if strings.EqualFold(cookie.Name, name) {
 						return cookie.Value
 					}
@@ -619,7 +635,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 				if err != nil || name == "" {
 					return
 				}
-				moduleCookieJar(id).SetCookies(parsed, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
+				p.cookieStore().SetCookies(parsed, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
 			},
 		},
 		"cookieGet": func(address, name string) string {
@@ -627,7 +643,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 			if err != nil {
 				return ""
 			}
-			for _, cookie := range moduleCookieJar(id).Cookies(parsed) {
+			for _, cookie := range p.cookieStore().Cookies(parsed) {
 				if strings.EqualFold(cookie.Name, name) {
 					return cookie.Value
 				}
@@ -639,7 +655,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 			if err != nil || name == "" {
 				return false
 			}
-			moduleCookieJar(id).SetCookies(parsed, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
+			p.cookieStore().SetCookies(parsed, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
 			return true
 		},
 		"fetch": func(request jsFetchRequest) jsFetchResponse {
@@ -659,18 +675,23 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 					body = instance.bytesOf(value)
 				}
 			}
-			jar := moduleCookieJar(id)
+			jar := p.cookieStore()
 			requestURL, urlErr := url.Parse(request.URL)
 			if urlErr == nil && request.URL != "" {
 				if request.Headers == nil {
 					request.Headers = map[string]string{}
 				}
 				if _, exists := request.Headers["Cookie"]; !exists {
-					if cookies := jar.Cookies(requestURL); len(cookies) > 0 {
-						parts := make([]string, 0, len(cookies))
-						for _, cookie := range cookies {
-							parts = append(parts, cookie.Name+"="+cookie.Value)
-						}
+					parts := []string{}
+					for _, cookie := range jar.Cookies(requestURL) {
+						parts = append(parts, cookie.Name+"="+cookie.Value)
+					}
+					// iDuanJu 的 cookieShare：登录站点（如 hongguoduanju.com）的
+					// Cookie 要跟随到播放/列表 API 的域名上。
+					if shared := jar.SharedHeader(p.module.manifest, requestURL); shared != "" {
+						parts = append(parts, shared)
+					}
+					if len(parts) > 0 {
 						request.Headers["Cookie"] = strings.Join(parts, "; ")
 					}
 				}

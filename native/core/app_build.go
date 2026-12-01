@@ -52,7 +52,7 @@ func nativeActionSource(input nativeInput) string {
 
 func nativeAuthorizeInput(input nativeInput) error {
 	switch input.Action {
-	case "recommendations", "cachedRecommendations", "suggestions", "soraniAccount", "sourceAccount":
+	case "recommendations", "cachedRecommendations", "suggestions", "soraniAccount", "sourceAccount", "idjAccountInfo", "idjAccountAction", "idjImportCookies":
 		if !nativeSourceAvailable(nativeActionSource(input)) {
 			return errNativeBuildSource
 		}

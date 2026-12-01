@@ -291,6 +291,23 @@ func idjModuleManifest(idj map[string]any, moduleID string) ([]byte, error) {
 		// idjType 标出来源，便于诊断与后续按类型做特殊处理。
 		"idjType": idjManifestField(idj, "type"),
 	}
+	// 账号能力：iDuanJu 插件把扫码登录、资料、退出都做成插件导出的函数，
+	// 本站需要在界面展示登录入口并在服务端调用它们，所以把这些清单字段
+	// 原样留下来（不进入本站的 capabilities 校验）。
+	if permissions, ok := idj["permissions"].(map[string]any); ok {
+		if permissions["login"] == true {
+			manifest["idjLogin"] = true
+		}
+		if rules := idjCookieShareRules(permissions["cookieShare"]); len(rules) > 0 {
+			manifest["idjCookieShare"] = rules
+		}
+	}
+	if loginURL := idjManifestField(idj, "loginUrl"); loginURL != "" {
+		manifest["idjLoginUrl"] = loginURL
+	}
+	if capabilities := idjStringList(idj["capabilities"]); len(capabilities) > 0 {
+		manifest["idjCapabilities"] = capabilities
+	}
 	// 入口名沿用 idj 的 entry，仅用于界面展示；实际入口脚本固定写 main.js。
 	if entry := idjManifestField(idj, "entry"); entry != "" {
 		manifest["entryName"] = entry
@@ -329,6 +346,38 @@ func idjHosts(idj map[string]any) []string {
 	appendHosts("http")
 	appendHosts("media")
 	return hosts
+}
+
+// idjStringList 把清单里的字符串数组转成 trim 过的列表。
+func idjStringList(value any) []string {
+	list, _ := value.([]any)
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		text, _ := item.(string)
+		if text = strings.TrimSpace(text); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// idjCookieShareRules 解析 permissions.cookieShare；格式不完整的规则直接丢弃，
+// 避免把空域名交给后续的 Cookie 共享逻辑。
+func idjCookieShareRules(value any) []IDJCookieShare {
+	list, _ := value.([]any)
+	rules := make([]IDJCookieShare, 0, len(list))
+	for _, item := range list {
+		entry, _ := item.(map[string]any)
+		from, _ := entry["from"].(string)
+		from = strings.ToLower(strings.TrimSpace(from))
+		to := idjStringList(entry["to"])
+		names := idjStringList(entry["names"])
+		if from == "" || len(to) == 0 || len(names) == 0 {
+			continue
+		}
+		rules = append(rules, IDJCookieShare{From: from, To: to, Names: names})
+	}
+	return rules
 }
 
 // idjCategory 把 idj 的 type 映射成本站的站源类目。
