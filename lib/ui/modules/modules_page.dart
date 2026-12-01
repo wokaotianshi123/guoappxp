@@ -14,6 +14,7 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import 'module_install.dart';
+import 'idj_account_dialog.dart';
 import '../settings/source_account_view.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
@@ -959,6 +960,15 @@ class _InstalledCard extends StatelessWidget {
       ),
       onTap: onDetails,
       leading: [
+        if (module.idjLogin)
+          IdjAccountButton(
+            key: ValueKey('idj-${module.id}'),
+            source: module.id,
+            sourceName: module.name,
+            admin: admin,
+            revision: revision,
+            style: _cardButton(colors),
+          ),
         if (sourceAccountAvailable(module.id))
           SourceAccountButton(
             key: ValueKey(module.id),
@@ -1145,6 +1155,12 @@ class _ModuleDialog extends StatelessWidget {
       ),
       actions: [
         // 模块声明了账号能力时，详情里也能直接登录 / 退出，不用回列表找按钮。
+        if (!install && module.idjLogin)
+          IdjAccountButton(
+            source: module.id,
+            sourceName: module.name,
+            admin: admin,
+          ),
         if (!install && sourceAccountAvailable(module.id))
           SourceAccountButton(
             source: module.id,
