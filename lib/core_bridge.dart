@@ -280,6 +280,23 @@ abstract class AppRepository {
 
   Future<SourceAccount> sourceAccountLogout(String source) async =>
       const SourceAccount();
+
+  /// iDuanJu 插件的账号入口信息（登录页、扫码能力、已保存的资料）。
+  Future<Map<String, dynamic>> idjAccountInfo(String source) async => const {};
+
+  /// 执行插件账号命令：profile / qrStart / qrPoll / logout。
+  Future<Map<String, dynamic>> idjAccountAction(
+    String source,
+    String command, [
+    Map<String, Object?> payload = const {},
+  ]) async => const {};
+
+  /// 把内嵌浏览器登录后的 Cookie 写入插件罐。
+  Future<Map<String, dynamic>> idjImportCookies(
+    String source,
+    String url,
+    String cookies,
+  ) async => const {};
   Future<void> initialize();
   Future<CatalogPage> catalog(
     String source, {
@@ -311,6 +328,7 @@ abstract class AppRepository {
     int quality = 0,
     bool adBlock = true,
     int routeIndex = -1,
+    bool force = false,
   });
   Future<PlaybackPlan> fallback(PlaybackPlan current);
 
@@ -1037,6 +1055,46 @@ class NativeRepository extends AppRepository {
     );
   }
 
+  @override
+  Future<Map<String, dynamic>> idjAccountInfo(String source) async =>
+      Map<String, dynamic>.from(
+        await _call({'action': 'idjAccountInfo', 'source': source}),
+      );
+
+  @override
+  Future<Map<String, dynamic>> idjAccountAction(
+    String source,
+    String command, [
+    Map<String, Object?> payload = const {},
+  ]) async {
+    _sourceAccountPermission();
+    return Map<String, dynamic>.from(
+      await _call({
+        'action': 'idjAccountAction',
+        'source': source,
+        'command': command,
+        'account': payload,
+      }),
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> idjImportCookies(
+    String source,
+    String url,
+    String cookies,
+  ) async {
+    _sourceAccountPermission();
+    return Map<String, dynamic>.from(
+      await _call({
+        'action': 'idjImportCookies',
+        'source': source,
+        'url': url,
+        'cookies': cookies,
+      }),
+    );
+  }
+
   Future<Map<String, dynamic>> _call(Map<String, dynamic> input) async {
     try {
       final action = input['action'] as String;
@@ -1067,6 +1125,9 @@ class NativeRepository extends AppRepository {
         'recommendations',
         'cachedRecommendations',
         'suggestions',
+        'idjAccountInfo',
+        'idjAccountAction',
+        'idjImportCookies',
       }.contains(action)) {
         _authorize(input['source'] as String);
       }
@@ -1690,6 +1751,7 @@ class NativeRepository extends AppRepository {
     int quality = 0,
     bool adBlock = true,
     int routeIndex = -1,
+    bool force = false,
   }) async {
     final sandbox = jsSandbox;
     if (sandbox != null && sandbox.handles(drama.source)) {
@@ -1719,6 +1781,7 @@ class NativeRepository extends AppRepository {
         'index': episode.number,
         'quality': quality,
         'adBlock': adBlock,
+        if (force) 'force': true,
         'sequence': ++_playbackSequence,
       }),
     );

@@ -16,6 +16,9 @@ class SourceModule {
     this.previous = '',
     this.token = '',
     this.error = '',
+    this.idjLogin = false,
+    this.idjLoginUrl = '',
+    this.idjCapabilities = const [],
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
@@ -32,6 +35,11 @@ class SourceModule {
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
     error: json['error'] as String? ?? '',
+    idjLogin: json['idjLogin'] == true,
+    idjLoginUrl: json['idjLoginUrl'] as String? ?? '',
+    idjCapabilities: (json['idjCapabilities'] as List? ?? const [])
+        .whereType<String>()
+        .toList(),
   );
   final String id;
   final String name;
@@ -48,6 +56,16 @@ class SourceModule {
   final String previous;
   final String token;
   final String error;
+
+  /// iDuanJu 插件是否提供账号登录，以及登录页与插件声明的账号能力。
+  final bool idjLogin;
+  final String idjLoginUrl;
+  final List<String> idjCapabilities;
+
+  bool get idjQrLogin =>
+      idjCapabilities.contains('authQrStart') &&
+      idjCapabilities.contains('authQrPoll');
+  bool get idjWebLogin => idjLoginUrl.trim().isNotEmpty;
 
   /// 类目：清单声明优先，没写的老模块按站源标识兜底——与站源菜单同一份判定
   /// （`sourceClassOf`），内置模块因此也能落进短剧类 / 视频类 / 成人类。

@@ -56,6 +56,7 @@ class PlaybackLoader {
     bool online = false,
     bool adBlock = true,
     int routeIndex = -1,
+    bool force = false,
   }) => _load(() async {
     if (online) {
       return _resolveWithVerify(
@@ -82,6 +83,7 @@ class PlaybackLoader {
         quality: quality,
         adBlock: adBlock,
         routeIndex: routeIndex,
+        force: force,
       ),
       await _verified(episode),
     );

@@ -738,6 +738,11 @@ class PlaybackSession extends ChangeNotifier {
       '[Play] 自动恢复 原因=$reason 处理=${action.name} 线路=${current.routeIndex + 1}/${current.routeCount}',
     );
     if (action != PlaybackRecoveryAction.stop) {
+      if (action == PlaybackRecoveryAction.reopen) {
+        _setRouteNotice('画面异常，正在重试当前地址…');
+        await _reopen(position);
+        return;
+      }
       if (action == PlaybackRecoveryAction.alternative) {
         _setRouteNotice(
           '当前线路异常，已自动切换至线路 ${current.routeIndex + 2}/'
@@ -779,6 +784,52 @@ class PlaybackSession extends ChangeNotifier {
               '国内站源请在站源面板长按设为「直连」，'
               '海外站源（如 Hanime1 / MissAV / 青空）请检查代理或设为「代理」。';
     _notify();
+  }
+
+  /// 兼容管线：用同一个播放计划重开一次，不重新向站源取流。
+  ///
+  /// iDuanJu 在播放器报错时先重开当前地址（闪断、首包丢失大多能自愈），
+  /// 失败才切线路；直接重新取流会换来一条新签名地址，旧会话反而更难恢复。
+  Future<void> _reopen(double position) async {
+    final plan = _plan;
+    if (_closed || plan == null || !_foreground) return;
+    final ticket = ++_generation;
+    _acceptErrors = false;
+    _pendingError = false;
+    _errorTimer?.cancel();
+    _loading = true;
+    _error = null;
+    _loadingMessage = '正在重试当前地址';
+    _notify();
+    try {
+      await _serialize(() async {
+        if (!_current(ticket)) return;
+        await player.stop();
+        await _configure(player, plan);
+        await _limitCache(player, !_engaged);
+        await player.open(
+          await _mediaOf(
+            plan,
+            start: position > 0
+                ? Duration(milliseconds: (position * 1000).round())
+                : null,
+          ),
+          play: _foreground && _playIntent,
+        );
+        if (!_current(ticket)) return;
+        _health.reset();
+        _acceptErrors = true;
+        _loading = false;
+        await _setRate(_rate);
+        _notify();
+      });
+    } catch (error) {
+      if (!_current(ticket)) return;
+      DiaryService.add('[Play] 重开当前地址失败：${_diagnostic(error)}');
+      _loading = false;
+      _acceptErrors = true;
+      _queueRecovery('open_exception');
+    }
   }
 
   Future<void> _release(String session) async {
@@ -880,7 +931,10 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer?.cancel();
     _health.reset();
     if (recovery == null) {
-      _recovery.reset();
+      _recovery
+        ..compat =
+            store.playbackPreferences.playbackEngine == PlaybackEngine.compat
+        ..reset();
       _playIntent = playWhenReady;
     }
     _resumePosition = position;
@@ -932,6 +986,7 @@ class PlaybackSession extends ChangeNotifier {
               online: _online,
               adBlock: store.playbackPreferences.adBlock,
               routeIndex: keepRoute,
+              force: recovery == PlaybackRecoveryAction.refresh,
             );
       if (prepared == null) return;
       final plan = prepared;

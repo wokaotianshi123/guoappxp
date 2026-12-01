@@ -15,6 +15,19 @@ const danmakuColors = [
 
 enum TelevisionDecoder { optimized, hardware, software, hardwareSwapUv }
 
+/// 播放管线：
+/// - [native]：guoappxp 原有播放器流程（遇到取流报错先换线路、再刷新一次）；
+/// - [compat]：移植 iDuanJu 的恢复次序——先用同一地址重开一次，再切线路/画质，
+///   配合核心的取流合并缓存，避免反复向插件要新地址。
+enum PlaybackEngine {
+  native('原生'),
+  compat('兼容（iDuanJu 管线）');
+
+  const PlaybackEngine(this.label);
+
+  final String label;
+}
+
 enum DanmakuCoverage {
   quarter(.25, '顶部四分之一'),
   half(.5, '顶部一半'),
@@ -94,6 +107,7 @@ class PlaybackPreferences {
     this.danmakuWords = const [],
     this.preload = true,
     this.televisionDecoder = TelevisionDecoder.optimized,
+    this.playbackEngine = PlaybackEngine.compat,
     this.preopen,
     this.doubleTapSeek = true,
     this.swipeLevels = true,
@@ -130,6 +144,7 @@ class PlaybackPreferences {
   final List<String> danmakuWords;
   final bool preload;
   final TelevisionDecoder televisionDecoder;
+  final PlaybackEngine playbackEngine;
   final bool? preopen;
   final bool doubleTapSeek;
   final bool swipeLevels;
@@ -165,6 +180,7 @@ class PlaybackPreferences {
     List<String>? danmakuWords,
     bool? preload,
     TelevisionDecoder? televisionDecoder,
+    PlaybackEngine? playbackEngine,
     bool? preopen,
     bool? doubleTapSeek,
     bool? swipeLevels,
@@ -197,6 +213,7 @@ class PlaybackPreferences {
     danmakuWords: danmakuWords ?? this.danmakuWords,
     preload: preload ?? this.preload,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
+    playbackEngine: playbackEngine ?? this.playbackEngine,
     preopen: preopen ?? this.preopen,
     doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
     swipeLevels: swipeLevels ?? this.swipeLevels,
@@ -231,6 +248,7 @@ class PlaybackPreferences {
     'danmakuWords': danmakuWords,
     'preload': preload,
     'televisionDecoder': televisionDecoder.name,
+    'playbackEngine': playbackEngine.name,
     if (preopen != null) 'preopen': preopen,
     'doubleTapSeek': doubleTapSeek,
     'swipeLevels': swipeLevels,
@@ -295,6 +313,9 @@ class PlaybackPreferences {
       televisionDecoder:
           TelevisionDecoder.values.asNameMap()[value['televisionDecoder']] ??
           TelevisionDecoder.optimized,
+      playbackEngine:
+          PlaybackEngine.values.asNameMap()[value['playbackEngine']] ??
+          PlaybackEngine.compat,
       preopen: value['preopen'] as bool?,
       doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
       swipeLevels: value['swipeLevels'] as bool? ?? true,

@@ -1,20 +1,32 @@
 import 'models.dart';
 
-enum PlaybackRecoveryAction { alternative, refresh, stop }
+enum PlaybackRecoveryAction { alternative, refresh, reopen, stop }
 
 class PlaybackRecovery {
+  PlaybackRecovery({this.compat = false});
+
   static const maxAttempts = 3;
   int _attempts = 0;
   bool _refreshed = false;
+  bool _reopened = false;
+
+  /// 兼容管线（iDuanJu）：第一次恢复先用同一地址重开，再考虑换线/刷新。
+  bool compat;
 
   void reset() {
     _attempts = 0;
     _refreshed = false;
+    _reopened = false;
   }
 
   PlaybackRecoveryAction next(PlaybackPlan plan) {
     if (_attempts >= maxAttempts) {
       return PlaybackRecoveryAction.stop;
+    }
+    if (compat && !_reopened) {
+      _reopened = true;
+      _attempts++;
+      return PlaybackRecoveryAction.reopen;
     }
     if (plan.hasAlternative) {
       _attempts++;
