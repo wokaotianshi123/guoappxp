@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"reflect"
 	"strings"
@@ -66,10 +68,59 @@ var moduleByteHelpers = goja.MustCompile("module-byte-helpers", `(function() {
 	});
 })();`, true)
 
+// moduleRuntimeGlobals 给每个模块 VM 装上最小的定时器实现。
+//
+// goja 没有事件循环，插件里的 `await new Promise(r => setTimeout(r, ms))`
+// 会一直挂着，外层只能看到「Promise 未完成」。这里把定时器做成同步执行：
+// 延迟被忽略，但回调会在本次调用内跑完，Promise 能正常结算。
+var moduleRuntimeGlobals = goja.MustCompile("module-runtime-globals", `(function () {
+	var G = (typeof globalThis !== "undefined") ? globalThis : this;
+	if (!G || typeof G.setTimeout === "function") return;
+	var seq = 0;
+	G.setTimeout = function (fn) {
+		var args = [];
+		for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);
+		if (typeof fn === "function") {
+			try { fn.apply(null, args); } catch (e) {}
+		}
+		return ++seq;
+	};
+	G.setInterval = function (fn) {
+		try { if (typeof fn === "function") fn(); } catch (e) {}
+		return ++seq;
+	};
+	G.clearTimeout = function () {};
+	G.clearInterval = function () {};
+	G.queueMicrotask = function (fn) {
+		try { if (typeof fn === "function") fn(); } catch (e) {}
+	};
+})();`, true)
+
+func installRuntimeGlobals(vm *goja.Runtime) error {
+	_, err := vm.RunProgram(moduleRuntimeGlobals)
+	return err
+}
+
 // installByteArrayHelpers 在每个新实例里装上字节数组补丁。
 func installByteArrayHelpers(vm *goja.Runtime) error {
 	_, err := vm.RunProgram(moduleByteHelpers)
 	return err
+}
+
+// moduleCookieJars 保存每个模块自己的 Cookie 罐。
+//
+// iDuanJu 的 host.http 会自动带上本插件收到的 cookie（站点会话、游客 token
+// 都靠它），本站此前不带，表现为「短视频不存在 / 认证失败 / 未知列表」。
+// provider 可能被反复创建，所以罐挂在模块 id 上而不是 provider 上。
+var moduleCookieJars sync.Map // moduleID -> *cookiejar.Jar
+
+func moduleCookieJar(id string) *cookiejar.Jar {
+	if existing, ok := moduleCookieJars.Load(id); ok {
+		return existing.(*cookiejar.Jar)
+	}
+	jar, _ := cookiejar.New(nil)
+	actual, _ := moduleCookieJars.LoadOrStore(id, jar)
+	return actual.(*cookiejar.Jar)
 }
 
 type jsProvider struct {
@@ -399,7 +450,12 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return err
 	}
-	defer func() { p.idle <- instance }()
+	reuseInstance := true
+	defer func() {
+		if reuseInstance {
+			p.idle <- instance
+		}
+	}()
 	instance.ctx = ctx
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
@@ -410,6 +466,11 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if !stop() {
 		<-interrupted
 		instance.vm.ClearInterrupt()
+	}
+	if err != nil || ctx.Err() != nil {
+		// 超时/中断过的实例不再复用：插件里缓存的初始化 Promise（device/token 之类）
+		// 会永远停在 pending，下次调用 await 它就表现为「不能是异步函数」。
+		reuseInstance = false
 	}
 	if err != nil {
 		return moduleError(ctx, err)
@@ -432,7 +493,14 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 			}
 			return errors.New("模块执行失败")
 		default:
-			return errors.New("模块函数 " + function + " 不能是异步函数")
+			// Promise 一直没结算：可能是插件在等一个本沙箱没有的异步源。
+			// 这个实例不再放回池里，避免后续调用继续拿到「中毒」的 VM；
+			// 超时导致的未结算要按真实原因报，别误报成异步函数问题。
+			reuseInstance = false
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("模块函数 " + function + " 无法完成（插件在等待不会返回的异步操作）")
 		}
 	}
 	return json.Unmarshal([]byte(value.String()), result)
@@ -492,6 +560,9 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 	if err := installByteArrayHelpers(vm); err != nil {
 		return nil, err
 	}
+	if err := installRuntimeGlobals(vm); err != nil {
+		return nil, err
+	}
 	wrapper, err := vm.RunProgram(p.module.program)
 	if err != nil {
 		return nil, moduleError(instance.ctx, err)
@@ -530,6 +601,47 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		// "object has no member 'manifest'"。
 		"manifest": func() any { return p.module.manifestData() },
 		"baseUrl":  func() string { return p.module.manifest.effectiveBaseURL() },
+		"cookie": map[string]any{
+			"get": func(address, name string) string {
+				parsed, err := url.Parse(address)
+				if err != nil {
+					return ""
+				}
+				for _, cookie := range moduleCookieJar(id).Cookies(parsed) {
+					if strings.EqualFold(cookie.Name, name) {
+						return cookie.Value
+					}
+				}
+				return ""
+			},
+			"set": func(address, name, value string) {
+				parsed, err := url.Parse(address)
+				if err != nil || name == "" {
+					return
+				}
+				moduleCookieJar(id).SetCookies(parsed, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
+			},
+		},
+		"cookieGet": func(address, name string) string {
+			parsed, err := url.Parse(address)
+			if err != nil {
+				return ""
+			}
+			for _, cookie := range moduleCookieJar(id).Cookies(parsed) {
+				if strings.EqualFold(cookie.Name, name) {
+					return cookie.Value
+				}
+			}
+			return ""
+		},
+		"cookieSet": func(address, name, value string) bool {
+			parsed, err := url.Parse(address)
+			if err != nil || name == "" {
+				return false
+			}
+			moduleCookieJar(id).SetCookies(parsed, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
+			return true
+		},
 		"fetch": func(request jsFetchRequest) jsFetchResponse {
 			var body []byte
 			switch {
@@ -547,7 +659,36 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 					body = instance.bytesOf(value)
 				}
 			}
+			jar := moduleCookieJar(id)
+			requestURL, urlErr := url.Parse(request.URL)
+			if urlErr == nil && request.URL != "" {
+				if request.Headers == nil {
+					request.Headers = map[string]string{}
+				}
+				if _, exists := request.Headers["Cookie"]; !exists {
+					if cookies := jar.Cookies(requestURL); len(cookies) > 0 {
+						parts := make([]string, 0, len(cookies))
+						for _, cookie := range cookies {
+							parts = append(parts, cookie.Name+"="+cookie.Value)
+						}
+						request.Headers["Cookie"] = strings.Join(parts, "; ")
+					}
+				}
+			}
 			fetched, err := p.fetch(instance.ctx, request, body)
+			if urlErr == nil && request.URL != "" {
+				if values := fetched.Headers["Set-Cookie"]; len(values) > 0 {
+					cookies := make([]*http.Cookie, 0, len(values))
+					for _, line := range values {
+						if cookie, parseErr := http.ParseSetCookie(line); parseErr == nil {
+							cookies = append(cookies, cookie)
+						}
+					}
+					if len(cookies) > 0 {
+						jar.SetCookies(requestURL, cookies)
+					}
+				}
+			}
 			result := jsFetchResponse{Status: fetched.Status, Headers: fetched.Headers,
 				Blocked: fetched.Blocked, Oversized: fetched.Oversized}
 			// 响应体默认按文本给（模块大多当字符串用）；请求声明 binary 时给真正的

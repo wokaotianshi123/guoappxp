@@ -18,9 +18,20 @@ import (
 // 再导出本站要求的同步接口。所有 await 都在 goja 里同步完成（见
 // module_async_probe_test.go 的验证），所以外层仍可保持同步。
 
+// idjBridgeMarker 用于判断安装包里是不是当前版本的桥接；旧包加载时自动升级。
+const idjBridgeMarker = "idj-bridge-2"
+
 const idjBridgeSource = `
+/* idj-bridge-2 */
 (function(){
 	var __idj = module.exports || {};
+	// 已经是本站模块格式（导出 categories/catalogPage 等）的包不要覆盖：
+	// 少数旧安装包被标了 idjType，但实际按本站接口写。
+	if (typeof __idj.home !== 'function' && typeof __idj.category !== 'function' &&
+		typeof __idj.search !== 'function' && typeof __idj.detail !== 'function' &&
+		typeof __idj.play !== 'function') {
+		return;
+	}
 	function __has(name) { return typeof __idj[name] === 'function'; }
 	function __text(value) {
 		return value == null ? '' : String(value);
@@ -63,10 +74,33 @@ const idjBridgeSource = `
 			return categories;
 		},
 		catalogPage: async function (page, category) {
-			if (!__has('category')) {
+			if (!__has('category') && !__has('home')) {
 				return { items: [], hasMore: false };
 			}
-			var result = (await __idj.category({ id: __text(category), page: Number(page) || 1, filters: {} })) || {};
+			var wanted = __text(category);
+			// 应用会自动插一条「全部」（分类 id 为空），iDuanJu 插件没有这个分类，
+			// 直接传空 id 会被判「未知列表」。第一页用首页 items 兜底，之后退回
+			// 插件的第一个分类，保证「全部」不会是一片错误。
+			if (!wanted && __has('home')) {
+				var home = (await __idj.home({})) || {};
+				if ((Number(page) || 1) <= 1) {
+					var homeItems = home.items || [];
+					var homeRows = [];
+					for (var h = 0; h < homeItems.length; h++) {
+						var homeDrama = __item(homeItems[h]);
+						if (homeDrama.id) homeRows.push(homeDrama);
+					}
+					if (homeRows.length) {
+						return { items: homeRows, hasMore: false };
+					}
+				}
+				var homeCategories = home.categories || [];
+				wanted = homeCategories.length ? __text(homeCategories[0].id) : '';
+			}
+			if (!wanted || !__has('category')) {
+				return { items: [], hasMore: false };
+			}
+			var result = (await __idj.category({ id: wanted, page: Number(page) || 1, filters: {} })) || {};
 			var items = [];
 			var raw = result.items || [];
 			for (var i = 0; i < raw.length; i++) {
@@ -90,6 +124,19 @@ const idjBridgeSource = `
 			}
 			return { items: items, hasMore: result.hasMore === true };
 		},
+		suggestions: async function (query) {
+			if (!__has('suggestions')) {
+				return [];
+			}
+			var result = (await __idj.suggestions({ keyword: __text(query), limit: 10 })) || {};
+			var rows = result.items || [];
+			var names = [];
+			for (var i = 0; i < rows.length; i++) {
+				var title = __text(rows[i] && (rows[i].title || rows[i].name));
+				if (title) names.push(title);
+			}
+			return names;
+		},
 		detail: async function (sourceId) {
 			if (!__has('detail')) {
 				throw new Error('插件没有提供详情');
@@ -107,7 +154,7 @@ const idjBridgeSource = `
 					index++;
 					var episodeId = __text(episode.id);
 					var key = lineName + '\u0001' + episodeId;
-					__routes[key] = { line: lineName, episodeId: episodeId };
+					__routes[key] = { line: lineName, episodeId: episodeId, seriesId: __text(sourceId) };
 					var episodeName = __text(episode.name) || ('第 ' + index + ' 集');
 					chapters.push({
 						id: __chapterId(__text(sourceId), String(index)),
@@ -140,8 +187,10 @@ const idjBridgeSource = `
 				throw new Error('该集缺少播放标识');
 			}
 			var key = decodeURIComponent(videoUrl.substring(4));
-			var route = __routes[key] || { line: '', episodeId: '' };
-			var result = (await __idj.play({ line: route.line, episodeId: route.episodeId, id: route.episodeId })) || {};
+			var route = __routes[key] || { line: '', episodeId: '', seriesId: '' };
+			// idj 的 play 签名是 {line, episodeId, id}，其中 id 是**剧集 id**；
+			// 之前把 episodeId 当 id 传，插件按剧 id 查不到就报「短视频不存在」。
+			var result = (await __idj.play({ line: route.line, episodeId: route.episodeId, id: route.seriesId || route.episodeId })) || {};
 			var streams = result.streams || [];
 			if (!streams.length) {
 				throw new Error('插件没有返回播放地址');

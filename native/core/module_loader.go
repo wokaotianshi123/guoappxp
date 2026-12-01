@@ -245,6 +245,27 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 	if len(code) > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
+	// iDuanJu 转来的模块：兼容垫片是安装时拼进 main.js 的。早先版本装的包只有
+	// host.http 垫片，升级后按 idjType 在加载时补一份新版（带 __idjCompat 标记，
+	// 幂等），用户不用卸载重装。
+	if strings.TrimSpace(manifest.IDJType) != "" {
+		text := string(code)
+		if !strings.Contains(text, idjBridgeMarker) {
+			// 旧安装包：去掉上一版桥接（从 `(function(){` 到 `var __idj = module.exports`
+			// 那段），保留插件本体，再补当前垫片与桥接。这样已装模块不用重装也能
+			// 拿到新的 play/category/cookie 映射。
+			if at := strings.Index(text, "var __idj = module.exports"); at >= 0 {
+				if cut := strings.LastIndex(text[:at], "(function"); cut >= 0 {
+					text = text[:cut]
+				}
+			}
+			if !strings.Contains(text, idjCompatMarker) {
+				text = idjShimSource + "\n" + text
+			}
+			text += "\n" + idjBridgeSource
+			code = []byte(text)
+		}
+	}
 	program, err := goja.Compile(manifest.ID+"/"+moduleEntry, "(function(module, exports, host) {"+string(code)+"\n})", true)
 	if err != nil {
 		return nil, err

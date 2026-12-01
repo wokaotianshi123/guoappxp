@@ -42,8 +42,14 @@ var idjExportDefaultPattern = regexp.MustCompile(`(?m)^\s*export\s+default\s+`)
 //  6. host.storage 走模块持久状态，host.error / host.log / console。
 //
 // 只补 idj 用到的成员，不改变本站原有 host 的行为。
+// idjCompatMarker 用于判断安装包里是否已经带新版垫片。
+const idjCompatMarker = "__idjCompat"
+
 const idjShimSource = `(function () {
   var H = host;
+  // 旧版安装包没有这行标记；加载时若检测到缺垫片会再补一份，这里保证幂等。
+  if (H.__idjCompat) return;
+  H.__idjCompat = true;
   var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   var HEXD = '0123456789abcdef';
 
@@ -1174,7 +1180,17 @@ const idjShimSource = `(function () {
     };
   }
 
-  if (!H.cookie) {
+  if (typeof H.cookieGet === 'function' && typeof H.cookieSet === 'function') {
+    // 用宿主按模块保存的 Cookie 罐：iDuanJu 的 host.http 会自动带本插件 cookie。
+    H.cookie = {
+      get: function (url, name) {
+        try { return H.cookieGet(String(url), String(name == null ? '' : name)) || ''; } catch (e) { return ''; }
+      },
+      set: function (url, name, value) {
+        try { H.cookieSet(String(url), String(name), String(value == null ? '' : value)); } catch (e) {}
+      }
+    };
+  } else if (!H.cookie) {
     H.cookie = { get: function () { return ''; }, set: function () {} };
   }
 
@@ -1190,6 +1206,31 @@ const idjShimSource = `(function () {
     return failure;
   };
   H.log = H.log || function () {};
+
+  // 沙箱没有事件循环：setTimeout 立即执行回调（延迟被忽略）。
+  // 这样 await new Promise(r => setTimeout(r, ms)) 能在本次调用内结算，
+  // 不会把 Promise 永远挂在 pending 上。
+  var G = (typeof globalThis !== 'undefined') ? globalThis : this;
+  if (G && typeof G.setTimeout !== 'function') {
+    var timerSeq = 0;
+    G.setTimeout = function (fn) {
+      var args = [];
+      for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);
+      if (typeof fn === 'function') {
+        try { fn.apply(null, args); } catch (e) {}
+      }
+      return ++timerSeq;
+    };
+    G.setInterval = function (fn) {
+      try { if (typeof fn === 'function') fn(); } catch (e) {}
+      return ++timerSeq;
+    };
+    G.clearTimeout = function () {};
+    G.clearInterval = function () {};
+    G.queueMicrotask = function (fn) {
+      try { if (typeof fn === 'function') fn(); } catch (e) {}
+    };
+  }
 
   var consoleApi = { log: H.log, info: H.log, warn: H.log, error: H.log };
   if (typeof globalThis !== 'undefined') globalThis.console = consoleApi;

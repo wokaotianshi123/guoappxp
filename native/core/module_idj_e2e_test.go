@@ -197,3 +197,87 @@ func TestIDJShimMapsHTTPRequest(t *testing.T) {
 		t.Fatalf("请求没有落到 host.fetch: %+v", host.requests)
 	}
 }
+
+// 兼容垫片要在 goja 里真正提供 host.html / host.crypto / host.codec：
+// 57 短剧用 html.parse、糯米用 md5+aes、黄瓜用 aes-cbc，缺一个就报
+// "Cannot read property 'xxx' of undefined"。
+func TestIDJShimProvidesHTMLAndCrypto(t *testing.T) {
+	code := []byte(`export default {
+  home() {
+    var doc = host.html.parse('<html><body><h1>标题甲</h1><div class="row"><a href="/d/1">第一条</a><span class="pic-text">全24集</span></div></body></html>');
+    var title = doc.selectFirst('h1').text();
+    var href = doc.selectFirst('.row > a').attr('href');
+    var md5 = host.crypto.md5('abc');
+    var sha = host.crypto.sha256('abc');
+    var aes = host.crypto.aes({op: 'encrypt', mode: 'ecb', key: '0123456789abcdef', data: 'hello', in: 'utf8', out: 'base64', padding: 'pkcs7'});
+    var back = host.crypto.aes({op: 'decrypt', mode: 'ecb', key: '0123456789abcdef', data: aes, in: 'base64', out: 'utf8', padding: 'pkcs7'});
+    var b64 = host.codec.base64Encode('hello');
+    var text = doc.selectFirst('.row').text();
+    return {categories: [{id: '1', name: [title, href, text, md5, sha, back, b64].join('|')}]};
+  }
+};`)
+	adapted, err := idjProviderScript(code)
+	if err != nil {
+		t.Fatalf("转换失败: %v", err)
+	}
+	module, err := parseModule([]byte(`{
+		"id":"shimhtml","name":"shim","runtime":"js","api":1,"adult":false,
+		"hosts":["api.example.com"]
+	}`), adapted)
+	if err != nil {
+		t.Fatalf("parseModule 失败: %v", err)
+	}
+	provider := module.provider(&moduleTestHost{})
+	categories, err := provider.Categories(context.Background(), false)
+	if err != nil {
+		t.Fatalf("categories 失败: %v", err)
+	}
+	if len(categories) != 1 {
+		t.Fatalf("categories = %+v", categories)
+	}
+	name := categories[0].Name
+	for _, want := range []string{
+		"标题甲",
+		"/d/1",
+		"第一条全24集",
+		"900150983cd24fb0d6963f7d28e17f72",
+		"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+		"hello",
+		"aGVsbG8=",
+	} {
+		if !strings.Contains(name, want) {
+			t.Fatalf("categories[0].Name = %q，缺少 %q", name, want)
+		}
+	}
+}
+
+// 2.1.22 及更早装下的 idj 模块只有 host.http 垫片；升级后加载时要自动补新版，
+// 用户不用卸载重装就能用 host.html / host.crypto。
+func TestIDJLegacyModuleGetsShimOnLoad(t *testing.T) {
+	code := []byte(`module.exports = {
+  categories: async function () {
+    var doc = host.html.parse('<html><body><h1>旧包也能解析</h1></body></html>');
+    var md5 = host.crypto.md5('abc');
+    return [{id: '1', name: doc.selectFirst('h1').text() + '|' + md5}];
+  }
+};`)
+	manifest := []byte(`{
+		"id":"legacyidj","name":"legacy","runtime":"js","api":1,"adult":false,
+		"hosts":["api.example.com"],"idjType":"video"
+	}`)
+	module, err := parseModule(manifest, code)
+	if err != nil {
+		t.Fatalf("parseModule 失败: %v", err)
+	}
+	provider := module.provider(&moduleTestHost{})
+	categories, err := provider.Categories(context.Background(), false)
+	if err != nil {
+		t.Fatalf("categories 失败: %v", err)
+	}
+	if len(categories) != 1 {
+		t.Fatalf("categories = %+v", categories)
+	}
+	if want := "旧包也能解析|900150983cd24fb0d6963f7d28e17f72"; categories[0].Name != want {
+		t.Fatalf("categories[0].Name = %q，期望 %q（旧包没补上垫片）", categories[0].Name, want)
+	}
+}
