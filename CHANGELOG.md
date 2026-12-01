@@ -1,5 +1,19 @@
 # 更新日志
 
+## 2.1.25+153
+
+继续补齐 iDuanJu 插件解析能力，修复「不能是异步函数 / 短视频不存在 / 未知列表」。（开发快照，需实机验证）
+
+- **修复「模块函数 resolveMedia/catalogPage 不能是异步函数」**：根因是模块调用超时（站点卡住 60 秒）后，同一个 VM 被放回实例池，插件作用域里缓存的初始化 Promise（device / token 之类）永远停在 pending；下一次调用 `await` 它就直接报异步函数错误。现在超时/中断过的实例直接丢弃，不再复用；真正不结算的 Promise 也会报「无法完成（插件在等待不会返回的异步操作）」，并丢弃该实例。
+- **idj 的 play 参数修正**：iDuanJu 的 `play({line, episodeId, id})` 里 `id` 是剧集 id，之前传成了 episodeId，插件按剧 id 查不到就报「短视频不存在」（韩国Pop / SOOP / SWAG / 肉短剧那一类）。桥接现在记录并回传剧集 id。
+- **「全部」分类兜底**：应用自动插入的「全部」分类 id 为空，直接传给插件会被判「未知列表」。现在第一页用插件 `home()` 的 items 兜底，之后退回插件的第一个分类。
+- **每模块 Cookie 罐**：iDuanJu 的 `host.http` 会自动带本插件收到的 cookie（游客 token、会话、CF clearance 都靠它），本站此前完全不带。现在按模块保存 Cookie 并自动附加、回写 `Set-Cookie`；同时提供 `host.cookie.get/set`。
+- **最小定时器**：沙箱没有事件循环，插件里的 `await new Promise(r => setTimeout(r, ms))` 会永远挂起。现在给每个模块 VM 装上同步执行的 `setTimeout/setInterval/clearTimeout/queueMicrotask`（延迟忽略），Promise 能在本次调用内结算。
+- **搜索联想**：桥接补上 `suggestions`，idj 的 `suggestions()` 映射到本站联想接口。
+- **已装模块免重装**：桥接加版本标记 `idj-bridge-2`，加载旧安装包时自动去掉旧桥接并补当前版本（幂等），已装的 idj 模块不用卸载就能拿到 play/category 新映射。
+- 新增单测：空分类兜底、play 传剧集 id、Cookie 罐、定时器结算、未决 Promise 报错、超时实例不复用。
+- 已知限制：汽水短剧的 `bootstrap HTTP 428` 是 Cloudflare 人机验证，本站手机端还没有给模块自动过 CF 的浏览器通道（JS 沙箱那套不能直接复用到模块），需要先人工过一次验证或换线路。
+
 ## 2.1.24+152
 
 修复本地服务版播放「官方免费短剧」（红果）时提示「播放失败：manifestLoadError（已尝试全部 1 条线路）」。（开发快照，需实机验证）
