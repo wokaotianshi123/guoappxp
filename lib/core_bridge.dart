@@ -19,7 +19,7 @@ import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'webview_bridge.dart';
-import 'sorani_account.dart';
+import 'source_account.dart';
 import 'source_modules.dart';
 import 'js_source/js_source_gateway.dart';
 import 'py_source/py_source_gateway.dart';
@@ -263,16 +263,23 @@ abstract class AppRepository {
   }) => resolve(drama, episode, quality: quality, adBlock: adBlock);
   Future<bool> sourceDevices(String source, {bool register = false}) async =>
       true;
-  Future<SoraniAccount> soraniAccount() async => const SoraniAccount();
-  Future<SoraniCaptcha> soraniCaptcha() async =>
-      throw AppFailure('当前版本不支持登录青空次元');
-  Future<SoraniAccount> soraniLogin({
-    required String identifier,
-    required String password,
-    required String captchaId,
-    required SoraniCaptchaTrack track,
-  }) async => throw AppFailure('当前版本不支持登录青空次元');
-  Future<SoraniAccount> soraniLogout() async => const SoraniAccount();
+
+  /// 站源账号：查询当前登录状态（顺带取回该源声明的表单字段、验证方式）。
+  Future<SourceAccount> sourceAccount(String source) async =>
+      const SourceAccount();
+
+  /// 取一张拼图滑块，供登录时提交轨迹。
+  Future<SliderCaptcha> sourceAccountCaptcha(String source) async =>
+      throw AppFailure('当前版本不支持登录此站源');
+
+  /// 提交登录。[payload] 由表单字段组成，验证码场景下还会带 captchaId 与 track。
+  Future<SourceAccount> sourceAccountLogin(
+    String source,
+    Map<String, Object?> payload,
+  ) async => throw AppFailure('当前版本不支持登录此站源');
+
+  Future<SourceAccount> sourceAccountLogout(String source) async =>
+      const SourceAccount();
   Future<void> initialize();
   Future<CatalogPage> catalog(
     String source, {
@@ -978,51 +985,55 @@ class NativeRepository extends AppRepository {
       }))['ready'] ==
       true;
 
-  void _soraniPermission() {
+  void _sourceAccountPermission() {
     if (access != null && (access!.locked || !access!.profile.admin)) {
-      throw AppFailure('仅管理员可登录或退出青空次元账号');
+      throw AppFailure('仅管理员可登录或退出站源账号');
     }
   }
 
   @override
-  Future<SoraniAccount> soraniAccount() async =>
-      SoraniAccount.fromJson(await _call({'action': 'soraniAccount'}));
+  Future<SourceAccount> sourceAccount(String source) async =>
+      SourceAccount.fromJson(
+        await _call({'action': 'sourceAccount', 'source': source}),
+      );
 
   @override
-  Future<SoraniCaptcha> soraniCaptcha() async {
-    _soraniPermission();
-    return SoraniCaptcha.fromJson(
-      await _call({'action': 'soraniAccount', 'command': 'captcha'}),
-    );
-  }
-
-  @override
-  Future<SoraniAccount> soraniLogin({
-    required String identifier,
-    required String password,
-    required String captchaId,
-    required SoraniCaptchaTrack track,
-  }) async {
-    _soraniPermission();
-    return SoraniAccount.fromJson(
+  Future<SliderCaptcha> sourceAccountCaptcha(String source) async {
+    _sourceAccountPermission();
+    return SliderCaptcha.fromJson(
       await _call({
-        'action': 'soraniAccount',
-        'command': 'login',
-        'account': {
-          'identifier': identifier,
-          'password': password,
-          'captchaId': captchaId,
-          'track': track.toJson(),
-        },
+        'action': 'sourceAccount',
+        'source': source,
+        'command': 'captcha',
       }),
     );
   }
 
   @override
-  Future<SoraniAccount> soraniLogout() async {
-    _soraniPermission();
-    return SoraniAccount.fromJson(
-      await _call({'action': 'soraniAccount', 'command': 'logout'}),
+  Future<SourceAccount> sourceAccountLogin(
+    String source,
+    Map<String, Object?> payload,
+  ) async {
+    _sourceAccountPermission();
+    return SourceAccount.fromJson(
+      await _call({
+        'action': 'sourceAccount',
+        'source': source,
+        'command': 'login',
+        'account': payload,
+      }),
+    );
+  }
+
+  @override
+  Future<SourceAccount> sourceAccountLogout(String source) async {
+    _sourceAccountPermission();
+    return SourceAccount.fromJson(
+      await _call({
+        'action': 'sourceAccount',
+        'source': source,
+        'command': 'logout',
+      }),
     );
   }
 
@@ -1482,13 +1493,7 @@ class NativeRepository extends AppRepository {
     }
     final py = pySandbox;
     if (py != null && py.handles(source)) {
-      return py.catalog(
-        source,
-        category,
-        page,
-        query: query,
-        force: force,
-      );
+      return py.catalog(source, category, page, query: query, force: force);
     }
     return CatalogPage.fromJson(
       await _read(
@@ -1721,7 +1726,8 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<PlaybackPlan> fallback(PlaybackPlan current) async {
-    if (isJsPlaybackSession(current.session) || current.session.startsWith('py:')) {
+    if (isJsPlaybackSession(current.session) ||
+        current.session.startsWith('py:')) {
       throw AppFailure('这个源只返回了一条线路', code: 'NO_ROUTE');
     }
     return PlaybackPlan.fromJson(

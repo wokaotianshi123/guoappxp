@@ -44,6 +44,7 @@ const _backupFlags = {
   'televisionRecommend',
   'searchAllSources',
   'historyTab',
+  'exploreBanner',
   'pureBlack',
   'slidePages',
   'blurCoversButton',
@@ -584,6 +585,10 @@ class LocalStore extends ChangeNotifier {
   /// 「全部源」搜索偏好：默认关闭，打开后搜索页并发查所有已开启的站源。
   bool get searchAllSources => _flag('searchAllSources', false);
   bool get historyTab => _flag('historyTab', true);
+
+  /// 发现页顶部的横幅卡片（继续观看 / 今日推荐）。关掉后这两张卡片不显示，
+  /// 内容直接进网格。
+  bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get slidePages => _flag('slidePages', true);
   bool get blurCoversButton => _flag('blurCoversButton', false);
@@ -747,6 +752,7 @@ class LocalStore extends ChangeNotifier {
   Future<void> setSearchAllSources(bool value) =>
       _setting('searchAllSources', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
+  Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setSlidePages(bool value) => _setting('slidePages', value);
   Future<void> setBlurCoversButton(bool value) =>
@@ -1173,6 +1179,7 @@ class LocalStore extends ChangeNotifier {
       'themeColor': themeColor.name,
       'pureBlack': pureBlack,
       'slidePages': slidePages,
+      'exploreBanner': exploreBanner,
       'blurCoversButton': blurCoversButton,
       'blurCoversLaunch': blurCoversLaunch,
       'blurAllCovers': blurAllCovers,

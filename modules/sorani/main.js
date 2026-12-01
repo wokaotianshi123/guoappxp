@@ -449,7 +449,8 @@ function renew(rejected) {
 
 function accountStatus() {
   const session = host.exclusive(loadSession);
-  return { loggedIn: session.refreshToken !== "", name: session.name };
+  // 登录必须带行为验证，声明出去客户端才知道要先取滑块。
+  return { loggedIn: session.refreshToken !== "", name: session.name, captcha: "slider" };
 }
 
 function captcha() {

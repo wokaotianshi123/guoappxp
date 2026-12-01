@@ -9,11 +9,12 @@ import 'package:path_provider/path_provider.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import 'module_install.dart';
-import '../settings/sorani_account_view.dart';
+import '../settings/source_account_view.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -73,6 +74,9 @@ class _ModulesPageState extends State<ModulesPage>
   ModuleRepositories? _repositories;
   bool _busy = false;
 
+  /// 每次重新拉列表就加一，让卡片里的登录按钮重新读一次账号状态。
+  var _revision = 0;
+
   LocalStore get _store => widget.store;
 
   AppRepository get _repository => AppScope.of(context).repository;
@@ -108,6 +112,7 @@ class _ModulesPageState extends State<ModulesPage>
         setState(() {
           _modules = modules;
           _error = null;
+          _revision++;
         });
       }
     } catch (failure) {
@@ -190,7 +195,11 @@ class _ModulesPageState extends State<ModulesPage>
     if (!mounted) return;
     final accepted = await showDialog<bool>(
       context: context,
-      builder: (_) => _ModuleDialog(module: module, install: true),
+      builder: (_) => _ModuleDialog(
+        module: module,
+        install: true,
+        admin: _store.profile.admin,
+      ),
     );
     if (accepted != true) return;
     _show(await _applyInstall(module) ?? '${module.name} 已安装');
@@ -428,7 +437,11 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
-    builder: (_) => _ModuleDialog(module: module, install: false),
+    builder: (_) => _ModuleDialog(
+      module: module,
+      install: false,
+      admin: _store.profile.admin,
+    ),
   );
 
   Widget _list(List<Widget> children) => ListView.separated(
@@ -498,6 +511,8 @@ class _ModulesPageState extends State<ModulesPage>
       module: module,
       update: _updateFor(module, latest[module.id]),
       enabled: _store.sourceEnabled(module.id),
+      admin: _store.profile.admin,
+      revision: _revision,
       onToggle: module.error.isEmpty && SourceSite.isAvailable(module.id)
           ? (value) => _toggle(module, value)
           : null,
@@ -898,6 +913,8 @@ class _InstalledCard extends StatelessWidget {
     required this.module,
     required this.update,
     required this.enabled,
+    required this.admin,
+    required this.revision,
     required this.onToggle,
     required this.onDetails,
     required this.onUpdate,
@@ -907,6 +924,8 @@ class _InstalledCard extends StatelessWidget {
   final SourceModule module;
   final ModuleIndexEntry? update;
   final bool enabled;
+  final bool admin;
+  final int revision;
   final ValueChanged<bool>? onToggle;
   final VoidCallback onDetails;
   final VoidCallback? onUpdate;
@@ -940,8 +959,15 @@ class _InstalledCard extends StatelessWidget {
       ),
       onTap: onDetails,
       leading: [
-        if (module.id == 'sorani' && soraniAccountAvailable())
-          SoraniAccountButton(style: _cardButton(colors)),
+        if (sourceAccountAvailable(module.id))
+          SourceAccountButton(
+            key: ValueKey(module.id),
+            source: module.id,
+            sourceName: module.name,
+            admin: admin,
+            revision: revision,
+            style: _cardButton(colors),
+          ),
       ],
       actions: [
         FocusRing(
@@ -1057,9 +1083,14 @@ class _ModuleTitle extends StatelessWidget {
 }
 
 class _ModuleDialog extends StatelessWidget {
-  const _ModuleDialog({required this.module, required this.install});
+  const _ModuleDialog({
+    required this.module,
+    required this.install,
+    required this.admin,
+  });
   final SourceModule module;
   final bool install;
+  final bool admin;
 
   @override
   Widget build(BuildContext context) {
@@ -1113,6 +1144,13 @@ class _ModuleDialog extends StatelessWidget {
         ),
       ),
       actions: [
+        // 模块声明了账号能力时，详情里也能直接登录 / 退出，不用回列表找按钮。
+        if (!install && sourceAccountAvailable(module.id))
+          SourceAccountButton(
+            source: module.id,
+            sourceName: module.name,
+            admin: admin,
+          ),
         if (install) ...[
           FocusRing(
             radius: 20,

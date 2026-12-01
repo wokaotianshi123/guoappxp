@@ -136,6 +136,24 @@ void main() {
     expect(explore.featured?.title, '推荐剧一');
   });
 
+  test('关掉横幅开关后不再显示继续观看与今日推荐', () async {
+    late LocalStore store;
+    final explore = await _open(FakeRepository(), (value) async {
+      store = value;
+      await store.saveWatch(watching(drama('w'), episode: 4));
+    });
+    expect(store.exploreBanner, isTrue);
+    expect(explore.resume?.episode, 4);
+    expect(explore.featured, isNull);
+
+    await store.setExploreBanner(false);
+    await pumpEventQueue();
+    expect(explore.resume, isNull);
+    expect(explore.featured, isNull);
+    // 横幅里的首条不再被摘出去，直接回到网格里。
+    expect(_titles(explore), ['推荐剧一', '推荐剧二', '推荐剧三']);
+  });
+
   test('loaded and updated dramas refresh saved records', () async {
     final repository = FakeRepository();
     late LocalStore store;
