@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'hongguo_guest_session.dart';
 import 'hongguo_account_session.dart';
 import 'hongguo_playback_profile.dart';
+import 'hpp_adapter.dart';
 import 'safe_jscore_runtime.dart';
 
 import 'js_source_diagnostics.dart';
@@ -213,7 +214,11 @@ class CatPawJsRuntime {
         ? SafeJavascriptCoreRuntime()
         : getJavascriptRuntime(xhr: false);
     _injectGlobals();
-    final result = _rt.evaluate(script);
+    // HGhub（HPP）插件在求值前过适配层：ES Module 导出改写 + `hg.*` 宿主 API。
+    // 普通脚本源不含 `export`，这里会原样返回。
+    final prepared = await HppSandboxAdapter.wrap(script);
+    if (_isDisposed) throw StateError('CatPawJsRuntime 已被释放');
+    final result = _rt.evaluate(prepared);
     if (result.isError) {
       throw Exception('JS 脚本加载失败: ${result.rawResult}');
     }

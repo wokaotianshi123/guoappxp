@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:duanju_app/js_source/hpp_adapter.dart';
 import 'package:duanju_app/js_source/js_source_models.dart';
+import 'package:duanju_app/js_source/js_source_presets.dart';
 import 'package:duanju_app/js_source/js_source_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,6 +17,27 @@ var spider = {
   },
   home: function () { return { class: [] }; },
 };
+''';
+
+/// HGhub 插件（HPP 1.0）的典型写法：ES Module 导出 meta 与能力工厂。
+const _hppScript = '''
+export const meta = {
+  id: 'demo-hpp',
+  name: '演示插件',
+  version: '1.0.3',
+  protocol: 1,
+  description: 'HPP 演示源',
+};
+
+export default function (hg) {
+  return {
+    media: {
+      async resolvePlayback() {
+        return { streams: [] };
+      },
+    },
+  };
+}
 ''';
 
 void main() {
@@ -223,5 +246,113 @@ void main() {
       'demo-source.js',
       'demo-source-2.js',
     ]);
+  });
+
+  group('HGhub 订阅与沙箱适配', () {
+    const rawBase =
+        'https://raw.githubusercontent.com/lionlee0724/hghub-plugin/'
+        'refs/heads/main/manifest.json';
+    const proxyBase =
+        'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+        'lionlee0724/hghub-plugin/refs/heads/main/manifest.json';
+
+    test('plugins 数组：每个插件都能解析出名字与地址', () {
+      final entries = JsSourceService.parseJsSubscription(
+        jsonEncode({
+          'name': 'hg',
+          'description': 'HGhub 插件合集',
+          'plugins': [
+            {
+              'id': 'apple',
+              'name': '小苹果',
+              'version': '1.0.2',
+              'url': 'plugins/apple.js',
+            },
+            {
+              'id': 'bfzy',
+              'name': '暴风资源',
+              'version': '1.0.4',
+              'url': 'https://cdn.example.com/bfzy.js',
+            },
+          ],
+        }),
+        base: Uri.parse(rawBase),
+      );
+      expect([for (final entry in entries) entry.name], ['小苹果', '暴风资源']);
+      expect(
+        entries[0].url,
+        'https://raw.githubusercontent.com/lionlee0724/hghub-plugin/'
+        'refs/heads/main/plugins/apple.js',
+      );
+      expect(entries[1].url, 'https://cdn.example.com/bfzy.js');
+    });
+
+    test('订阅走 cfkua 代理时，插件相对地址不会跳出代理前缀', () {
+      final entries = JsSourceService.parseJsSubscription(
+        jsonEncode({
+          'plugins': [
+            {'name': '小苹果', 'url': 'plugins/apple.js'},
+          ],
+        }),
+        base: Uri.parse(proxyBase),
+      );
+      expect(
+        entries.single.url,
+        'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+        'lionlee0724/hghub-plugin/refs/heads/main/plugins/apple.js',
+      );
+    });
+
+    test('内置 hg 订阅与小果订阅同样只预填地址', () {
+      final preset = findPresetSubscription('hg');
+      expect(preset, isNotNull);
+      expect(preset!.name, 'hg');
+      expect(preset.url, proxyBase);
+      // 原有 js 源订阅必须保留。
+      final xiaoguo = findPresetSubscription('xiaoguo');
+      expect(xiaoguo, isNotNull);
+      expect(xiaoguo!.name, '小果');
+    });
+
+    test('HPP 插件能被识别，普通脚本源不会误判', () {
+      expect(HppSandboxAdapter.looksLikeHpp(_hppScript), isTrue);
+      expect(HppSandboxAdapter.looksLikeHpp(_script), isFalse);
+    });
+
+    test('导出语法改写后只剩普通变量', () {
+      final stripped = HppSandboxAdapter.stripModuleSyntax(_hppScript);
+      expect(stripped, isNot(contains('export ')));
+      expect(stripped, contains('const meta = {'));
+      expect(stripped, contains('var __hppFactory = function (hg)'));
+    });
+
+    test('适配后的脚本挂出 spider 供沙箱取用', () {
+      final built = HppSandboxAdapter.build(_hppScript, 'var __hppMount = null;');
+      expect(
+        built,
+        contains('globalThis.spider = __hppMount(meta, __hppFactory);'),
+      );
+      expect(built, contains('var __hppMount = null;'));
+      // 行首不能再出现 export，否则整段在 JavascriptCore 里会直接语法报错。
+      expect(RegExp(r'^[ \t]*export\s', multiLine: true).hasMatch(built), isFalse);
+    });
+
+    test('HPP 插件的 meta 能被导入流程直接解析', () {
+      final meta = parseJsSourceMeta(_hppScript, 'demo-hpp.js');
+      expect(meta, isNotNull);
+      expect(meta!.id, 'demo-hpp');
+      expect(meta.name, '演示插件');
+      expect(meta.version, '1.0.3');
+      expect(meta.description, 'HPP 演示源');
+    });
+
+    test('适配层脚本随包发布，拼出来的整段没有模块语法', () async {
+      final prelude = await HppSandboxAdapter.loadPrelude();
+      expect(prelude, contains('var __hppMount'));
+      expect(prelude, contains('PluginError'));
+      final built = HppSandboxAdapter.build(_hppScript, prelude);
+      expect(RegExp(r'^[ \t]*export\s', multiLine: true).hasMatch(built), isFalse);
+      expect(built, contains('globalThis.spider = __hppMount(meta, __hppFactory);'));
+    });
   });
 }

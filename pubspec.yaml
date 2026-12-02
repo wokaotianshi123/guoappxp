@@ -70,3 +70,6 @@ flutter:
     # JS 沙箱的内置数据源。用户可在 我的 › JS 沙箱 里导入 / 替换。
     # hongguo.js 走官方 App 接口，签名参数在构建时注入。
     - assets/sources/hongguo.js
+    # HGhub（HPP 1.0）插件的沙箱适配层：把 hg.* 宿主 API 映射到沙箱能力，
+    # 并把插件导出的能力命名空间翻译成沙箱的 spider 契约。
+    - assets/sources/hpp_prelude.js

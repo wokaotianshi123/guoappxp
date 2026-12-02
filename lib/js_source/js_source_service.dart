@@ -905,7 +905,15 @@ class JsSourceService extends ChangeNotifier {
     if (decoded is List) {
       rows.addAll(decoded);
     } else if (decoded is Map) {
-      for (final key in const ['sources', 'js', 'scripts', 'list', 'data']) {
+      for (final key in const [
+        'sources',
+        'js',
+        'scripts',
+        'list',
+        'data',
+        // HGhub / HPP 订阅：{"name":…,"plugins":[{"id":…,"url":…}]}
+        'plugins',
+      ]) {
         final value = decoded[key];
         if (value is List) {
           rows.addAll(value);

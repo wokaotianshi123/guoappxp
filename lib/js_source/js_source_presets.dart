@@ -84,6 +84,14 @@ const List<PresetJsSubscription> kPresetJsSubscriptions = [
         'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
         'wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json',
   ),
+  PresetJsSubscription(
+    id: 'hg',
+    name: 'hg',
+    description: 'HGhub 插件源订阅（HPP 插件会在沙箱内就地适配）',
+    url:
+        'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+        'lionlee0724/hghub-plugin/refs/heads/main/manifest.json',
+  ),
 ];
 
 PresetJsSubscription? findPresetSubscription(String id) {
