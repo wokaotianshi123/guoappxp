@@ -545,17 +545,71 @@ class Episode {
 bool episodesNamed(List<Episode> episodes) =>
     episodes.where((episode) => episode.named).length * 2 > episodes.length;
 
+/// 演员卡片：详情页的「主演阵容」与演员作品页共用。
+///
+/// [source] 决定点开演员后由哪个 JS 源提供 `person(id)` 数据，
+/// 演员 id 是源内 id，跨源不可混用。
+class ActorInfo {
+  const ActorInfo({
+    required this.id,
+    required this.name,
+    this.avatar = '',
+    this.role = '',
+    this.intro = '',
+    this.source = '',
+  });
+  final String id;
+  final String name;
+  final String avatar;
+  final String role;
+  final String intro;
+  final String source;
+
+  factory ActorInfo.fromJson(Map<String, dynamic> json) => ActorInfo(
+    id: json['id']?.toString() ?? '',
+    name: json['name']?.toString() ?? '',
+    avatar: json['avatar']?.toString() ?? '',
+    role: json['role']?.toString() ?? '',
+    intro: json['intro']?.toString() ?? '',
+    source: json['source']?.toString() ?? '',
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'avatar': avatar,
+    'role': role,
+    'intro': intro,
+    'source': source,
+  };
+}
+
+class ActorProfile {
+  ActorProfile({
+    required this.person,
+    required this.related,
+    required this.works,
+    required this.total,
+  });
+  final ActorInfo person;
+  final List<ActorInfo> related;
+  final List<Drama> works;
+  final int total;
+}
+
 class DramaDetail {
   DramaDetail(
     this.drama,
     this.episodes, {
     this.warning = '',
     this.seasons = const [],
+    this.cast = const [],
   });
   final Drama drama;
   final List<Episode> episodes;
   final String warning;
   final List<DramaSeason> seasons;
+  final List<ActorInfo> cast;
 
   DramaSeason? get nextSeason {
     final index = seasons.indexWhere((season) => season.drama.id == drama.id);
@@ -571,6 +625,10 @@ class DramaDetail {
           Episode(Map<String, dynamic>.from(rows[i] as Map), i + 1),
       ],
       warning: json['warning'] as String? ?? '',
+      cast: [
+        for (final row in json['cast'] as List? ?? const [])
+          ActorInfo.fromJson(Map<String, dynamic>.from(row as Map)),
+      ],
     );
   }
 }

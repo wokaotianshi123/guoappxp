@@ -740,6 +740,10 @@ globalThis.__native_save_device = function(json) {
     return _toListOfMaps(result['list']);
   }
 
+  /// 演员资料与参演作品：`{person, related, works, total}`。
+  Future<Map<String, dynamic>> person(String id) =>
+      _discovery('person', [id]);
+
   Future<CatPawCategoryResult> feed(int page, String session) async {
     final result = await _discovery('feed', [page, session]);
     return CatPawCategoryResult(

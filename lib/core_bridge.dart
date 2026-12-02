@@ -114,6 +114,9 @@ abstract class AppRepository {
   Future<void> cancelRecommendations() async {}
   Future<Drama?> supplementMetadata(Drama drama) async => null;
   Future<List<DramaSeason>> seasons(Drama drama) async => const [];
+  /// 演员资料与参演作品，由脚本源的 `person(id)` 提供。
+  Future<ActorProfile> person(String source, String id) async =>
+      throw AppFailure('当前源不支持演员作品', code: 'person_unsupported');
   Future<Drama> followCheck(Drama drama) async => (await detail(drama)).drama;
   /// [lane] 只用来隔离读取会话，不会发给内核。
   ///
@@ -1742,6 +1745,15 @@ class NativeRepository extends AppRepository {
       for (final row in result['items'] as List? ?? const [])
         DramaSeason.fromJson(Map<String, dynamic>.from(row as Map)),
     ];
+  }
+
+  @override
+  Future<ActorProfile> person(String source, String id) async {
+    final sandbox = jsSandbox;
+    if (sandbox != null && sandbox.handles(source)) {
+      return sandbox.person(source, id);
+    }
+    throw AppFailure('当前源不支持演员作品', code: 'person_unsupported');
   }
 
   @override

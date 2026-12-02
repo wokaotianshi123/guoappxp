@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import 'actor_page.dart';
 import 'detail_routes.dart';
 import '../app_scope.dart';
 import '../downloads/download_picker_page.dart';
@@ -611,6 +612,13 @@ class _DetailPageState extends State<DetailPage> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
                   child: _seasonRow(details, m),
+                ),
+              ),
+            if (details.cast.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: _castRow(details.cast),
                 ),
               ),
             if (details.episodes.isEmpty)
@@ -1229,6 +1237,81 @@ class _DetailPageState extends State<DetailPage> {
     metrics: m,
     collapsed: AppScope.formFactorOf(context) == FormFactor.window,
     onSelected: (season) => unawaited(_selectSeason(season)),
+  );
+
+  Widget _castRow(List<ActorInfo> cast) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '本剧的演员',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 88,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: cast.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (context, index) {
+              final actor = cast[index];
+              return SizedBox(
+                width: 58,
+                child: GestureDetector(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ActorPage(
+                        store: widget.store,
+                        actor: actor,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      ClipOval(
+                        child: SizedBox(
+                          width: 54,
+                          height: 54,
+                          child: actor.avatar.startsWith('http')
+                              ? Image.network(
+                                  actor.avatar,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => _actorInitial(actor),
+                                )
+                              : _actorInitial(actor),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        actor.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _actorInitial(ActorInfo actor) => Container(
+    color: Colors.grey.shade300,
+    alignment: Alignment.center,
+    child: Text(
+      actor.name.isEmpty ? '演' : actor.name.substring(0, 1),
+      style: const TextStyle(
+          fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
+    ),
   );
 
   Future<void> _selectSeason(DramaSeason season) async {

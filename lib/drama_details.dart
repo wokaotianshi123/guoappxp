@@ -22,6 +22,7 @@ class DramaDetails extends ChangeNotifier {
   Drama _drama;
   List<Episode> _episodes = const [];
   List<DramaSeason> _seasons = const [];
+  List<ActorInfo> _cast = const [];
   String _warning = '';
   String? _error;
   bool _loading = false;
@@ -32,6 +33,7 @@ class DramaDetails extends ChangeNotifier {
   Drama get drama => _drama;
   List<Episode> get episodes => _episodes;
   List<DramaSeason> get seasons => _seasons;
+  List<ActorInfo> get cast => _cast;
   String get warning => _warning;
   String? get error => _error;
   bool get loading => _loading;
@@ -78,6 +80,7 @@ class DramaDetails extends ChangeNotifier {
       if (!_current(generation)) return;
       _drama = repository.catalogUpdates.current(_drama).merge(detail.drama);
       _episodes = detail.episodes;
+      _cast = detail.cast;
       _warning = detail.warning;
       _group = groupCount == 0 ? 0 : resumeIndex ~/ episodeGroupSize;
       _loading = false;

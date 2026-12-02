@@ -309,7 +309,7 @@ class JsSourceGateway {
       );
     }
 
-    return DramaDetail(rich, episodes);
+    return DramaDetail(rich, episodes, cast: _actorsOf(vod['cast'], source));
   });
 
   // ---------------------------------------------------------------- 播放
@@ -515,6 +515,67 @@ class JsSourceGateway {
       ..sort((a, b) => a.number.compareTo(b.number));
     return sorted;
   });
+
+  /// 演员资料与参演作品，脚本实现 `spider.person(id)` 时可用。
+  Future<ActorProfile> person(String source, String id) => _guard(() async {
+    final actorId = id.trim();
+    if (actorId.isEmpty) {
+      throw AppFailure('演员信息已失效，请重新打开详情', code: 'person_bad_id');
+    }
+    final runtime = await _runtime(source, 'person');
+    final raw = await runtime.person(actorId);
+    final personRaw = raw['person'] is Map
+        ? Map<String, dynamic>.from(raw['person'] as Map)
+        : raw;
+    personRaw.putIfAbsent('id', () => actorId);
+    final actors = _actorsOf([personRaw], source);
+    if (actors.isEmpty) {
+      throw AppFailure('演员信息无效', code: 'person_invalid');
+    }
+    final works = <Drama>[];
+    final seen = <String>{};
+    for (final row in raw['works'] is List ? raw['works'] as List : const []) {
+      if (row is! Map) continue;
+      final work = _dramaFromVod(
+        source,
+        Map<String, dynamic>.from(row),
+        '',
+      );
+      if (work.sourceId.isEmpty || !seen.add(work.sourceId)) continue;
+      works.add(work);
+    }
+    final total = intValue(raw['total']);
+    return ActorProfile(
+      person: actors.first,
+      related: _actorsOf(raw['related'], source),
+      works: works,
+      total: total > 0 ? total : works.length,
+    );
+  });
+
+  /// 详情里的 `cast` 与演员页的 `related` 共用同一套字段。
+  List<ActorInfo> _actorsOf(Object? rows, String source) {
+    if (rows is! List) return const [];
+    final out = <ActorInfo>[];
+    final seen = <String>{};
+    for (final row in rows) {
+      if (row is! Map) continue;
+      final id = row['id']?.toString().trim() ?? '';
+      final name = row['name']?.toString().trim() ?? '';
+      if (id.isEmpty || name.isEmpty || !seen.add('$id:$name')) continue;
+      out.add(
+        ActorInfo(
+          id: id,
+          name: name,
+          avatar: normalizeCover(row['avatar']?.toString() ?? ''),
+          role: row['role']?.toString().trim() ?? '',
+          intro: row['intro']?.toString().trim() ?? '',
+          source: source,
+        ),
+      );
+    }
+    return out;
+  }
 
   void dispose() {
     _pool.disposeAll();
