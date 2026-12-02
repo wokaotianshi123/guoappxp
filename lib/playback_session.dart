@@ -740,7 +740,7 @@ class PlaybackSession extends ChangeNotifier {
     if (action != PlaybackRecoveryAction.stop) {
       if (action == PlaybackRecoveryAction.reopen) {
         _setRouteNotice('画面异常，正在重试当前地址…');
-        await _reopen(position);
+        await _retryCurrentPlan(position);
         return;
       }
       if (action == PlaybackRecoveryAction.alternative) {
@@ -790,7 +790,7 @@ class PlaybackSession extends ChangeNotifier {
   ///
   /// iDuanJu 在播放器报错时先重开当前地址（闪断、首包丢失大多能自愈），
   /// 失败才切线路；直接重新取流会换来一条新签名地址，旧会话反而更难恢复。
-  Future<void> _reopen(double position) async {
+  Future<void> _retryCurrentPlan(double position) async {
     final plan = _plan;
     if (_closed || plan == null || !_foreground) return;
     final ticket = ++_generation;
