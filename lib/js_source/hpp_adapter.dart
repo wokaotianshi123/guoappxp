@@ -12,12 +12,14 @@ import 'package:flutter/services.dart';
 /// 这里在**求值前**做两件事，插件源码本身一字不改：
 ///
 /// 1. 把 ES Module 导出语法改成普通变量（`export const meta` → `const meta`，
-///    `export default` → `var __hppFactory =`）；
-/// 2. 前置 `assets/sources/hpp_prelude.js`，由它实现 `hg.*` 宿主 API，
+///    `export default` → `var __hppFactory =`）；工厂两种写法都支持——
+///    `export default function (hg)` 与 `export default hg =>`；
+/// 2. 前置 `assets/sources/hpp_prelude.js`，由它补上沙箱缺少的浏览器全局
+///    （`URL` / `URLSearchParams` / `atob` / 定时器），实现 `hg.*` 宿主 API，
 ///    并把插件的命名空间翻译成 `spider`。
 ///
-/// 普通脚本源（含内置的 `hongguo.js`）既没有 `export` 也没有 `hg.*`，
-/// [wrap] 会原样返回，行为完全不变。
+/// 普通脚本源（含内置的 `hongguo.js`）没有行首 `export`，[wrap] 会原样返回，
+/// 行为完全不变。
 class HppSandboxAdapter {
   HppSandboxAdapter._();
 
@@ -26,13 +28,8 @@ class HppSandboxAdapter {
 
   static String? _prelude;
 
-  static final RegExp _defaultFactory = RegExp(
-    r'(^|[\r\n])[ \t]*export\s+default\s+(?:async\s+)?(?:function|\()',
-  );
-
-  static final RegExp _hostApi = RegExp(
-    r'\bhg\.(?:http|html|crypto|codec|storage|endpoint|settings|env|'
-    r'PluginError|log|webview)\b',
+  static final RegExp _defaultExportHead = RegExp(
+    r'(^|[\r\n])[ \t]*export\s+default\b',
   );
 
   static final RegExp _metaExport = RegExp(
@@ -49,11 +46,13 @@ class HppSandboxAdapter {
 
   /// 判断脚本是否为 HPP 插件。
   ///
-  /// 必须同时具备两个特征，避免把普通脚本源误判：`export default` 导出的
-  /// 工厂函数，以及 `hg.*` 宿主 API（或 `export const meta`）。
+  /// 判据只有「行首 `export default`」或「行首 `export const meta`」：
+  /// 插件工厂的写法并不统一，`export default function (hg)` 与 `export default hg =>`
+  /// 各占一半（61 个插件里 14 个是后者）。以前要求 `default` 后面紧跟
+  /// `function`/`(`，箭头函数就被漏掉，脚本原样进沙箱直接报
+  /// `SyntaxError: unsupported keyword: export`。
   static bool looksLikeHpp(String script) {
-    if (!_defaultFactory.hasMatch(script)) return false;
-    return _hostApi.hasMatch(script) || _metaExport.hasMatch(script);
+    return _defaultExportHead.hasMatch(script) || _metaExport.hasMatch(script);
   }
 
   /// HPP 插件返回适配后的脚本，其它脚本原样返回。
@@ -99,7 +98,8 @@ class HppSandboxAdapter {
       "if (typeof __hppFactory !== 'function') {",
       "  throw new Error('HGhub 插件缺少 export default 能力工厂');",
       '}',
-      'globalThis.spider = __hppMount(meta, __hppFactory);',
+      'globalThis.spider = __hppMount('
+          "typeof meta === 'undefined' ? null : meta, __hppFactory);",
       '})();',
       '',
     ].join('\n');

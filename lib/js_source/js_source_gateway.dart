@@ -360,13 +360,16 @@ class JsSourceGateway {
     }
 
     var play = await runtime.play(flag, target, flags: flags);
-    if (play.url.isEmpty && sourceId.isNotEmpty) {
+    // HPP 插件的分集编号是打包过的 `hpp_<base64url>`，下面两种「按序号重试」的
+    // 兜底对它没有意义，只会把真正的失败原因（比如网页线路）覆盖成参数错误。
+    final packedTarget = target.startsWith('hpp_');
+    if (play.url.isEmpty && sourceId.isNotEmpty && !packedTarget) {
       final fallbackTarget = '${sourceId}_${episode.number}';
       if (fallbackTarget != target) {
         play = await runtime.play(flag, fallbackTarget, flags: flags);
       }
     }
-    if (play.url.isEmpty) {
+    if (play.url.isEmpty && !packedTarget) {
       // 分集地址可能是上一轮详情里拿到的旧编号：重新拉一次详情再试。
       final refreshed = await runtime.detail(sourceId);
       final chapters = _chaptersOf(

@@ -1,3 +1,598 @@
+  // ---------------------------------------------------------------- 沙箱缺失的浏览器全局
+  //
+  // JavascriptCore / QuickJS 只提供 ECMAScript 内建对象，插件里常用的 URL、
+  // URLSearchParams、atob/btoa、setTimeout 都不存在（26 个插件直接用 `new URL`）。
+  // 这里在**外层作用域**声明，插件源码因此能像在浏览器里一样直接引用。
+  //
+  // 写法统一为 `var X = 原生 || 垫片`：不能写 `if (!X) { var X = … }`，
+  // 因为 var 会提升，条件不成立时反而把原生值盖成 undefined。
+
+  var __hppUrlShim = (function () {
+    function isArray(value) {
+      return Object.prototype.toString.call(value) === '[object Array]';
+    }
+
+    function trim(text) {
+      return String(text).replace(/^[\s\u0000-\u001f]+/, '').replace(/[\s\u0000-\u001f]+$/, '');
+    }
+
+    function encodePart(value) {
+      return encodeURIComponent(String(value)).replace(/%20/g, '+');
+    }
+
+    function decodePart(value) {
+      var text = String(value).replace(/\+/g, ' ');
+      try {
+        return decodeURIComponent(text);
+      } catch (error) {
+        return text;
+      }
+    }
+
+    function Params(input) {
+      this._list = [];
+      this._onChange = null;
+      if (input == null) return;
+      if (input && input._list) {
+        for (var i = 0; i < input._list.length; i++) this._list.push([input._list[i][0], input._list[i][1]]);
+        return;
+      }
+      var text = String(input);
+      if (text.charAt(0) === '?') text = text.slice(1);
+      if (!text) return;
+      var parts = text.split('&');
+      for (var j = 0; j < parts.length; j++) {
+        if (!parts[j]) continue;
+        var index = parts[j].indexOf('=');
+        var name = index < 0 ? parts[j] : parts[j].slice(0, index);
+        var value = index < 0 ? '' : parts[j].slice(index + 1);
+        this._list.push([decodePart(name), decodePart(value)]);
+      }
+    }
+
+    Params.prototype._changed = function () {
+      if (typeof this._onChange === 'function') this._onChange();
+    };
+
+    Params.prototype.append = function (name, value) {
+      this._list.push([String(name), String(value)]);
+      this._changed();
+    };
+
+    Params.prototype.delete = function (name) {
+      var key = String(name);
+      var kept = [];
+      for (var i = 0; i < this._list.length; i++) {
+        if (this._list[i][0] !== key) kept.push(this._list[i]);
+      }
+      this._list = kept;
+      this._changed();
+    };
+
+    Params.prototype.get = function (name) {
+      var key = String(name);
+      for (var i = 0; i < this._list.length; i++) {
+        if (this._list[i][0] === key) return this._list[i][1];
+      }
+      return null;
+    };
+
+    Params.prototype.getAll = function (name) {
+      var key = String(name);
+      var out = [];
+      for (var i = 0; i < this._list.length; i++) {
+        if (this._list[i][0] === key) out.push(this._list[i][1]);
+      }
+      return out;
+    };
+
+    Params.prototype.has = function (name) {
+      return this.get(name) !== null;
+    };
+
+    Params.prototype.set = function (name, value) {
+      var key = String(name);
+      var text = String(value);
+      var updated = false;
+      var out = [];
+      for (var i = 0; i < this._list.length; i++) {
+        if (this._list[i][0] !== key) {
+          out.push(this._list[i]);
+        } else if (!updated) {
+          out.push([key, text]);
+          updated = true;
+        }
+      }
+      if (!updated) out.push([key, text]);
+      this._list = out;
+      this._changed();
+    };
+
+    Params.prototype.sort = function () {
+      this._list.sort(function (left, right) {
+        return left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0;
+      });
+      this._changed();
+    };
+
+    Params.prototype.forEach = function (callback, thisArg) {
+      for (var i = 0; i < this._list.length; i++) {
+        callback.call(thisArg, this._list[i][1], this._list[i][0], this);
+      }
+    };
+
+    Params.prototype.keys = function () {
+      var out = [];
+      for (var i = 0; i < this._list.length; i++) out.push(this._list[i][0]);
+      return out;
+    };
+
+    Params.prototype.values = function () {
+      var out = [];
+      for (var i = 0; i < this._list.length; i++) out.push(this._list[i][1]);
+      return out;
+    };
+
+    Params.prototype.entries = function () {
+      var out = [];
+      for (var i = 0; i < this._list.length; i++) out.push([this._list[i][0], this._list[i][1]]);
+      return out;
+    };
+
+    Params.prototype.toString = function () {
+      var out = [];
+      for (var i = 0; i < this._list.length; i++) {
+        out.push(encodePart(this._list[i][0]) + '=' + encodePart(this._list[i][1]));
+      }
+      return out.join('&');
+    };
+
+    var ABSOLUTE = /^([a-zA-Z][a-zA-Z0-9+.\-]*):(?:\/\/([^\/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#([\s\S]*))?$/;
+
+    function normalizePath(path) {
+      if (!path) return '';
+      // RFC 3986 5.2.4 remove_dot_segments：保留空段（`//x//y` 不能压成 `/x/y`）。
+      var input = path;
+      var output = '';
+      while (input.length) {
+        if (input.slice(0, 3) === '../') {
+          input = input.slice(3);
+        } else if (input.slice(0, 2) === './') {
+          input = input.slice(2);
+        } else if (input.slice(0, 3) === '/./') {
+          input = '/' + input.slice(3);
+        } else if (input === '/.') {
+          input = '/';
+        } else if (input.slice(0, 4) === '/../') {
+          input = '/' + input.slice(4);
+          output = output.replace(/\/?[^\/]*$/, '');
+        } else if (input === '/..') {
+          input = '/';
+          output = output.replace(/\/?[^\/]*$/, '');
+        } else if (input === '.' || input === '..') {
+          input = '';
+        } else {
+          var match = /^\/?[^\/]*/.exec(input);
+          output += match[0];
+          input = input.slice(match[0].length);
+        }
+      }
+      return output;
+    }
+
+    function splitAuthority(authority, parts) {
+      var text = authority || '';
+      var at = text.lastIndexOf('@');
+      if (at >= 0) {
+        var userinfo = text.slice(0, at);
+        text = text.slice(at + 1);
+        var colon = userinfo.indexOf(':');
+        parts.username = colon < 0 ? userinfo : userinfo.slice(0, colon);
+        parts.password = colon < 0 ? '' : userinfo.slice(colon + 1);
+      }
+      if (text.charAt(0) === '[') {
+        var close = text.indexOf(']');
+        parts.hostname = (close < 0 ? text : text.slice(0, close + 1)).toLowerCase();
+        var rest = close < 0 ? '' : text.slice(close + 1);
+        parts.port = rest.charAt(0) === ':' ? rest.slice(1) : '';
+        return;
+      }
+      var index = text.lastIndexOf(':');
+      parts.hostname = (index < 0 ? text : text.slice(0, index)).toLowerCase();
+      parts.port = index < 0 ? '' : text.slice(index + 1);
+    }
+
+    function parseAbsolute(text, parts) {
+      var match = ABSOLUTE.exec(text);
+      if (!match) return null;
+      parts.protocol = String(match[1]).toLowerCase();
+      parts.hasAuthority = match[2] != null;
+      if (parts.hasAuthority) splitAuthority(match[2], parts);
+      parts.pathname = normalizePath(match[3] || (parts.hasAuthority ? '/' : ''));
+      parts.search = match[4] == null ? '' : '?' + match[4];
+      parts.hash = match[5] == null ? '' : '#' + match[5];
+      return parts;
+    }
+
+    // RFC 3986 5.3：把相对引用拼到基准地址上。
+    function resolveReference(base, reference) {
+      var out = {};
+      if (reference === '') {
+        // 空引用是「同一文档」：保留查询串，丢掉片段。
+        var same = copy(base);
+        same.hash = '';
+        return same;
+      }
+      if (reference.charAt(0) === '#') {
+        out = copy(base);
+        out.hash = reference;
+        return out;
+      }
+      var ref = parseReference(reference);
+      if (ref.protocol) {
+        out = ref;
+        out.pathname = normalizePath(ref.pathname);
+        return out;
+      }
+      out = copy(base);
+      if (ref.hasAuthority) {
+        out.hasAuthority = true;
+        out.username = ref.username;
+        out.password = ref.password;
+        out.hostname = ref.hostname;
+        out.port = ref.port;
+        out.pathname = normalizePath(ref.pathname);
+        out.search = ref.search;
+        out.hash = ref.hash;
+        return out;
+      }
+      out.hash = ref.hash;
+      if (ref.pathname) {
+        out.pathname = ref.pathname.charAt(0) === '/'
+          ? normalizePath(ref.pathname)
+          : normalizePath(directoryOf(base.pathname) + ref.pathname);
+        out.search = ref.search;
+        return out;
+      }
+      out.search = ref.search ? ref.search : base.search;
+      return out;
+    }
+
+    function directoryOf(path) {
+      var index = path.lastIndexOf('/');
+      return index < 0 ? '' : path.slice(0, index + 1);
+    }
+
+    function mergePath(base, pathname) {
+      var out = copy(base);
+      out.pathname = pathname;
+      return out;
+    }
+
+    function copy(source) {
+      return {
+        protocol: source.protocol,
+        hasAuthority: source.hasAuthority,
+        username: source.username,
+        password: source.password,
+        hostname: source.hostname,
+        port: source.port,
+        pathname: source.pathname,
+        search: source.search,
+        hash: source.hash,
+      };
+    }
+
+    function parseReference(reference) {
+      var out = {
+        protocol: '',
+        hasAuthority: false,
+        username: '',
+        password: '',
+        hostname: '',
+        port: '',
+        pathname: '',
+        search: '',
+        hash: '',
+      };
+      var rest = reference;
+      var scheme = /^([a-zA-Z][a-zA-Z0-9+.\-]*):/.exec(rest);
+      if (scheme) {
+        out.protocol = String(scheme[1]).toLowerCase();
+        rest = rest.slice(scheme[0].length);
+      }
+      if (rest.slice(0, 2) === '//') {
+        out.hasAuthority = true;
+        rest = rest.slice(2);
+        var end = rest.search(/[\/?#]/);
+        var authority = end < 0 ? rest : rest.slice(0, end);
+        rest = end < 0 ? '' : rest.slice(end);
+        splitAuthority(authority, out);
+      }
+      var hash = rest.indexOf('#');
+      if (hash >= 0) {
+        out.hash = rest.slice(hash);
+        rest = rest.slice(0, hash);
+      }
+      var query = rest.indexOf('?');
+      if (query >= 0) {
+        out.search = rest.slice(query);
+        rest = rest.slice(0, query);
+      }
+      out.pathname = rest;
+      return out;
+    }
+
+    var DEFAULT_PORTS = { http: '80', https: '443', ws: '80', wss: '443' };
+
+    function Url(input, base) {
+      if (!(this instanceof Url)) return new Url(input, base);
+      if (input && input._parts) input = input.href;
+      var text = trim(input == null ? '' : input);
+      var parts = null;
+      var isAbsolute = /^[a-zA-Z][a-zA-Z0-9+.\-]*:/.test(text);
+      if (isAbsolute) {
+        parts = parseAbsolute(text, blankParts());
+      } else if (base != null) {
+        var baseUrl = base && base._parts ? base : new Url(base);
+        parts = parseAbsolute(baseUrl.href, blankParts());
+        if (!parts) throw new TypeError('Invalid base URL: ' + String(base));
+        var resolved = resolveReference(parts, text);
+        parts = parseAbsolute(formatParts(resolved), blankParts());
+      }
+      if (!parts) throw new TypeError('Invalid URL: ' + String(input));
+      if (parts.port && DEFAULT_PORTS[parts.protocol] === parts.port) parts.port = '';
+      this._parts = parts;
+      this._params = null;
+    }
+
+    function blankParts() {
+      return {
+        protocol: '',
+        hasAuthority: false,
+        username: '',
+        password: '',
+        hostname: '',
+        port: '',
+        pathname: '',
+        search: '',
+        hash: '',
+      };
+    }
+
+    function formatParts(parts) {
+      var out = parts.protocol + ':';
+      if (parts.hasAuthority) {
+        out += '//';
+        if (parts.username || parts.password) {
+          out += parts.username;
+          if (parts.password) out += ':' + parts.password;
+          out += '@';
+        }
+        out += parts.hostname;
+        if (parts.port) out += ':' + parts.port;
+      }
+      out += parts.pathname || (parts.hasAuthority ? '/' : '');
+      out += parts.search || '';
+      out += parts.hash || '';
+      return out;
+    }
+
+    function define(name, read, write) {
+      Object.defineProperty(Url.prototype, name, {
+        configurable: true,
+        enumerable: true,
+        get: read,
+        set: write,
+      });
+    }
+
+    define('href', function () {
+      return formatParts(this._parts);
+    }, function (value) {
+      var next = new Url(value);
+      this._parts = next._parts;
+      this._params = null;
+    });
+
+    define('protocol', function () {
+      return this._parts.protocol + ':';
+    }, function (value) {
+      this._parts.protocol = String(value).replace(/:$/, '').toLowerCase();
+    });
+
+    define('username', function () {
+      return this._parts.username;
+    }, function (value) {
+      this._parts.username = String(value);
+    });
+
+    define('password', function () {
+      return this._parts.password;
+    }, function (value) {
+      this._parts.password = String(value);
+    });
+
+    define('hostname', function () {
+      return this._parts.hostname;
+    }, function (value) {
+      this._parts.hostname = String(value);
+    });
+
+    define('port', function () {
+      return this._parts.port;
+    }, function (value) {
+      this._parts.port = String(value);
+    });
+
+    define('host', function () {
+      return this._parts.port ? this._parts.hostname + ':' + this._parts.port : this._parts.hostname;
+    }, function (value) {
+      splitAuthority(String(value), this._parts);
+    });
+
+    define('pathname', function () {
+      return this._parts.pathname;
+    }, function (value) {
+      this._parts.pathname = normalizePath(String(value));
+    });
+
+    define('search', function () {
+      // 与浏览器一致：只有 '?' 时 search 取空串，但 href 仍保留 '?'。
+      return this._parts.search === '?' ? '' : this._parts.search;
+    }, function (value) {
+      var text = String(value);
+      this._parts.search = !text || text === '?' ? '' : (text.charAt(0) === '?' ? text : '?' + text);
+      this._params = null;
+    });
+
+    define('hash', function () {
+      return this._parts.hash === '#' ? '' : this._parts.hash;
+    }, function (value) {
+      var text = String(value);
+      this._parts.hash = !text || text === '#' ? '' : (text.charAt(0) === '#' ? text : '#' + text);
+    });
+
+    define('origin', function () {
+      var parts = this._parts;
+      if (!parts.hasAuthority || (parts.protocol !== 'http' && parts.protocol !== 'https')) return 'null';
+      return parts.protocol + '://' + (parts.port ? parts.hostname + ':' + parts.port : parts.hostname);
+    }, function () {});
+
+    define('searchParams', function () {
+      var self = this;
+      if (!this._params) {
+        this._params = new Params(this._parts.search);
+        this._params._onChange = function () {
+          var text = self._params.toString();
+          self._parts.search = text ? '?' + text : '';
+        };
+      }
+      return this._params;
+    }, function () {});
+
+    Url.prototype.toString = function () {
+      return this.href;
+    };
+
+    Url.prototype.toJSON = function () {
+      return this.href;
+    };
+
+    var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+    function base64EncodeBytes(bytes) {
+      var out = '';
+      for (var i = 0; i < bytes.length; i += 3) {
+        var a = bytes[i] & 0xff;
+        var b = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0;
+        var c = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0;
+        out += B64.charAt(a >> 2);
+        out += B64.charAt(((a & 3) << 4) | (b >> 4));
+        out += i + 1 < bytes.length ? B64.charAt(((b & 15) << 2) | (c >> 6)) : '=';
+        out += i + 2 < bytes.length ? B64.charAt(c & 63) : '=';
+      }
+      return out;
+    }
+
+    function base64DecodeBytes(text) {
+      var clean = String(text).replace(/[^A-Za-z0-9+\/=]/g, '');
+      var out = [];
+      for (var i = 0; i < clean.length; i += 4) {
+        var n1 = B64.indexOf(clean.charAt(i));
+        var n2 = B64.indexOf(clean.charAt(i + 1));
+        var n3 = B64.indexOf(clean.charAt(i + 2));
+        var n4 = B64.indexOf(clean.charAt(i + 3));
+        if (n1 < 0 || n2 < 0) break;
+        out.push(((n1 << 2) | (n2 >> 4)) & 0xff);
+        if (n3 >= 0) out.push(((n2 & 15) << 4 | (n3 >> 2)) & 0xff);
+        if (n4 >= 0) out.push(((n3 & 3) << 6 | n4) & 0xff);
+      }
+      return out;
+    }
+
+    function atobImpl(input) {
+      var text = String(input).replace(/[\s\r\n\t]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      while (text.length % 4) text += '=';
+      var bytes = base64DecodeBytes(text);
+      var out = '';
+      for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+      return out;
+    }
+
+    function btoaImpl(input) {
+      var text = String(input);
+      var bytes = [];
+      for (var i = 0; i < text.length; i++) {
+        var code = text.charCodeAt(i);
+        if (code > 255) throw new Error('btoa 只接受 Latin-1 字符');
+        bytes.push(code);
+      }
+      return base64EncodeBytes(bytes);
+    }
+
+    return {
+      URL: Url,
+      URLSearchParams: Params,
+      atob: atobImpl,
+      btoa: btoaImpl,
+    };
+  })();
+
+  var URL = (typeof globalThis !== 'undefined' && typeof globalThis.URL === 'function')
+    ? globalThis.URL
+    : __hppUrlShim.URL;
+  var URLSearchParams = (typeof globalThis !== 'undefined' && typeof globalThis.URLSearchParams === 'function')
+    ? globalThis.URLSearchParams
+    : __hppUrlShim.URLSearchParams;
+
+  var atob = (typeof globalThis !== 'undefined' && typeof globalThis.atob === 'function')
+    ? globalThis.atob
+    : __hppUrlShim.atob;
+
+  var btoa = (typeof globalThis !== 'undefined' && typeof globalThis.btoa === 'function')
+    ? globalThis.btoa
+    : __hppUrlShim.btoa;
+
+  // 沙箱没有事件循环，定时器只能「立即兑现」：用微任务排队，避免同步递归过深。
+  var __hppTimerSeq = 0;
+  var __hppTimers = {};
+
+  var setTimeout = (typeof globalThis !== 'undefined' && typeof globalThis.setTimeout === 'function')
+    ? globalThis.setTimeout
+    : function (handler) {
+      var id = ++__hppTimerSeq;
+      __hppTimers[id] = true;
+      Promise.resolve().then(function () {
+        if (!__hppTimers[id]) return;
+        delete __hppTimers[id];
+        if (typeof handler === 'function') handler();
+      });
+      return id;
+    };
+
+  var clearTimeout = (typeof globalThis !== 'undefined' && typeof globalThis.clearTimeout === 'function')
+    ? globalThis.clearTimeout
+    : function (id) {
+      delete __hppTimers[id];
+    };
+
+  var setInterval = (typeof globalThis !== 'undefined' && typeof globalThis.setInterval === 'function')
+    ? globalThis.setInterval
+    : function (handler) {
+      return setTimeout(handler);
+    };
+
+  var clearInterval = (typeof globalThis !== 'undefined' && typeof globalThis.clearInterval === 'function')
+    ? globalThis.clearInterval
+    : clearTimeout;
+
+  var queueMicrotask = (typeof globalThis !== 'undefined' && typeof globalThis.queueMicrotask === 'function')
+    ? globalThis.queueMicrotask
+    : function (handler) {
+      Promise.resolve().then(handler);
+    };
+
 var __hppMount = (function () {
   'use strict';
 
@@ -1353,6 +1948,9 @@ var __hppMount = (function () {
       cursors: {},
       settings: settingsDefaults(meta),
     };
+    // 分类 / 首页分区只取一次：既省请求，也让「分类 ID 兜底」有据可依。
+    var categoriesCache = { promise: null };
+    var sectionsCache = { promise: null };
     var hg = createHg(meta, state);
     var readyPromise = null;
 
@@ -1402,14 +2000,70 @@ var __hppMount = (function () {
       else delete state.cursors[key];
     }
 
-    function categoriesOf(plugin) {
-      if (plugin.catalog && typeof plugin.catalog.getCategories === 'function') {
-        return Promise.resolve(plugin.catalog.getCategories({}, callContext())).then(function (rows) {
-          var list = rows && rows.items ? rows.items : rows;
-          return Object.prototype.toString.call(list) === '[object Array]' ? list : [];
+    function cached(slot, loader) {
+      if (!slot.promise) {
+        slot.promise = Promise.resolve().then(loader).then(function (value) {
+          return value;
+        }, function (error) {
+          // 失败不缓存，下次进页面还能重试。
+          slot.promise = null;
+          throw error;
         });
       }
-      return Promise.resolve([]);
+      return slot.promise;
+    }
+
+    // 分类可能是树形：父节点（如 avjb 的「精选」、xx9 的 p: 分组）只作分组，
+    // 直接按父节点取列表会得到空数组。这里拍平成叶子，父节点不再单独成页签。
+    function flattenCategories(rows) {
+      var out = [];
+      function walk(list) {
+        for (var i = 0; i < list.length; i++) {
+          var row = list[i] || {};
+          var children = row.children;
+          if (Object.prototype.toString.call(children) === '[object Array]' && children.length) {
+            walk(children);
+            continue;
+          }
+          if (row.id == null || row.id === '') continue;
+          out.push(row);
+        }
+      }
+      walk(rows);
+      return out;
+    }
+
+    function categoriesOf(plugin) {
+      return cached(categoriesCache, function () {
+        if (!(plugin.catalog && typeof plugin.catalog.getCategories === 'function')) return [];
+        return Promise.resolve(plugin.catalog.getCategories({}, callContext())).then(function (rows) {
+          var list = rows && rows.items ? rows.items : rows;
+          if (Object.prototype.toString.call(list) !== '[object Array]') return [];
+          return flattenCategories(list);
+        });
+      });
+    }
+
+    function sectionsOf(plugin) {
+      return cached(sectionsCache, function () {
+        if (!(plugin.home && typeof plugin.home.getSections === 'function')) return [];
+        return Promise.resolve(plugin.home.getSections({}, callContext())).then(function (page) {
+          return pageOf(page).items;
+        });
+      });
+    }
+
+    // 应用会在分类前插一个「全部」页签，它的 id 是空串。直接把空串传给插件，
+    // dapian / kanmovie 这类会判「分类 ID 无效」。这里退回插件的第一个分类。
+    function pickId(rows, tid) {
+      var wanted = String(tid == null ? '' : tid).trim();
+      if (wanted) {
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i] && String(rows[i].id) === wanted) return wanted;
+        }
+      }
+      if (rows.length && rows[0] && rows[0].id != null) return String(rows[0].id);
+      return wanted;
     }
 
     function pageOf(result) {
@@ -1465,8 +2119,7 @@ var __hppMount = (function () {
             });
           }
           if (plugin.home && typeof plugin.home.getSections === 'function') {
-            return Promise.resolve(plugin.home.getSections({}, callContext())).then(function (page) {
-              var items = pageOf(page).items;
+            return sectionsOf(plugin).then(function (items) {
               var classes = [];
               for (var i = 0; i < items.length; i++) {
                 var section = items[i] || {};
@@ -1484,31 +2137,37 @@ var __hppMount = (function () {
         var current = Math.max(1, parseInt(page, 10) || 1);
         return withPlugin(function (plugin) {
           if (plugin.catalog && typeof plugin.catalog.list === 'function') {
-            var listKey = 'c:' + String(tid || '');
-            var listCursor = cursorFor(listKey, current);
-            return Promise.resolve(plugin.catalog.list({ categoryId: String(tid || ''), cursor: listCursor, limit: 30 }, callContext())).then(function (result) {
-              var pageData = pageOf(result);
-              rememberCursor(listKey, current, pageData.next);
-              return {
-                list: listRows(pageData.items),
-                page: current,
-                pagecount: pageData.next ? current + 1 : current,
-                limit: 30,
-              };
+            return categoriesOf(plugin).then(function (rows) {
+              var id = pickId(rows, tid);
+              var listKey = 'c:' + id;
+              var listCursor = cursorFor(listKey, current);
+              return Promise.resolve(plugin.catalog.list({ categoryId: id, cursor: listCursor, limit: 30 }, callContext())).then(function (result) {
+                var pageData = pageOf(result);
+                rememberCursor(listKey, current, pageData.next);
+                return {
+                  list: listRows(pageData.items),
+                  page: current,
+                  pagecount: pageData.next ? current + 1 : current,
+                  limit: 30,
+                };
+              });
             });
           }
           if (plugin.home && typeof plugin.home.listSection === 'function') {
-            var sectionKey = 'h:' + String(tid || '');
-            var sectionCursor = cursorFor(sectionKey, current);
-            return Promise.resolve(plugin.home.listSection({ sectionId: String(tid || ''), cursor: sectionCursor, limit: 30 }, callContext())).then(function (result) {
-              var pageData = pageOf(result);
-              rememberCursor(sectionKey, current, pageData.next);
-              return {
-                list: listRows(pageData.items),
-                page: current,
-                pagecount: pageData.next ? current + 1 : current,
-                limit: 30,
-              };
+            return sectionsOf(plugin).then(function (rows) {
+              var id = pickId(rows, tid);
+              var sectionKey = 'h:' + id;
+              var sectionCursor = cursorFor(sectionKey, current);
+              return Promise.resolve(plugin.home.listSection({ sectionId: id, cursor: sectionCursor, limit: 30 }, callContext())).then(function (result) {
+                var pageData = pageOf(result);
+                rememberCursor(sectionKey, current, pageData.next);
+                return {
+                  list: listRows(pageData.items),
+                  page: current,
+                  pagecount: pageData.next ? current + 1 : current,
+                  limit: 30,
+                };
+              });
             });
           }
           return { list: [], page: current, pagecount: current, limit: 30 };
@@ -1608,8 +2267,11 @@ var __hppMount = (function () {
             }
             if (!stream) {
               for (var j = 0; j < streams.length; j++) {
+                if (streams[j] && streams[j].kind === 'page') {
+                  throw pluginError('UNSUPPORTED', '该线路只能在网页里播放，沙箱暂不支持');
+                }
                 if (streams[j] && streams[j].kind === 'external') {
-                  throw pluginError('CONTENT_LOCKED', '该来源只能跳转外部应用播放');
+                  throw pluginError('CONTENT_LOCKED', '该线路需要跳转到外部应用播放');
                 }
               }
               throw pluginError('CONTENT_LOCKED', '这个来源暂时没有可播放的地址');

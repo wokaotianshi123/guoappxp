@@ -319,6 +319,38 @@ void main() {
       expect(HppSandboxAdapter.looksLikeHpp(_script), isFalse);
     });
 
+    test('箭头函数工厂（export default hg =>）也能识别并改写', () {
+      // 61 个 HGhub 插件里有 14 个是这种写法；漏判会让脚本原样进沙箱，
+      // 直接报 SyntaxError: unsupported keyword: export。
+      const arrow = '''
+export const meta = { id: "arrow-demo", name: "箭头源" };
+
+export default hg => {
+  return { media: {} };
+};
+''';
+      expect(HppSandboxAdapter.looksLikeHpp(arrow), isTrue);
+      final stripped = HppSandboxAdapter.stripModuleSyntax(arrow);
+      expect(stripped, isNot(contains('export ')));
+      expect(stripped, contains('const meta = {'));
+      expect(stripped, contains('var __hppFactory = hg =>'));
+    });
+
+    test('async 箭头工厂同样识别', () {
+      const asyncArrow = 'export default async hg => ({ media: {} });\n';
+      expect(HppSandboxAdapter.looksLikeHpp(asyncArrow), isTrue);
+      expect(
+        HppSandboxAdapter.stripModuleSyntax(asyncArrow),
+        contains('var __hppFactory = async hg =>'),
+      );
+    });
+
+    test('字符串里出现 export 不会被误判', () {
+      const text = "var hint = 'export default function (hg) {}';\n"
+          'var spider = { meta: {} };\n';
+      expect(HppSandboxAdapter.looksLikeHpp(text), isFalse);
+    });
+
     test('导出语法改写后只剩普通变量', () {
       final stripped = HppSandboxAdapter.stripModuleSyntax(_hppScript);
       expect(stripped, isNot(contains('export ')));
@@ -330,7 +362,7 @@ void main() {
       final built = HppSandboxAdapter.build(_hppScript, 'var __hppMount = null;');
       expect(
         built,
-        contains('globalThis.spider = __hppMount(meta, __hppFactory);'),
+        contains('globalThis.spider = __hppMount(typeof meta'),
       );
       expect(built, contains('var __hppMount = null;'));
       // 行首不能再出现 export，否则整段在 JavascriptCore 里会直接语法报错。
@@ -352,7 +384,25 @@ void main() {
       expect(prelude, contains('PluginError'));
       final built = HppSandboxAdapter.build(_hppScript, prelude);
       expect(RegExp(r'^[ \t]*export\s', multiLine: true).hasMatch(built), isFalse);
-      expect(built, contains('globalThis.spider = __hppMount(meta, __hppFactory);'));
+      expect(built, contains('globalThis.spider = __hppMount(typeof meta'));
+    });
+
+    test('适配层自带沙箱缺失的浏览器全局与兜底逻辑', () async {
+      // JavascriptCore / QuickJS 没有这些浏览器对象，插件会直接 ReferenceError。
+      final prelude = await HppSandboxAdapter.loadPrelude();
+      for (final marker in const [
+        'var URL =',
+        'var URLSearchParams =',
+        'var atob =',
+        'var btoa =',
+        'var setTimeout =',
+        // 「全部」页签的空分类兜底
+        'function pickId',
+        // 嵌套分类拍平
+        'function flattenCategories',
+      ]) {
+        expect(prelude, contains(marker), reason: '缺少 $marker');
+      }
     });
   });
 }
