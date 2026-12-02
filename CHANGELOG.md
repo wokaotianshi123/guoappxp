@@ -2,7 +2,9 @@
 
 ## 2.1.28+156
 
-修复 HGhub 订阅在 JS 沙箱里大面积跑不起来的问题（对着订阅里的 61 个插件逐个验证）。（开发快照，需实机验证）
+修复 HGhub 订阅在 JS 沙箱里大面积跑不起来的问题（对着订阅里的 61 个插件逐个验证），并把同一套适配补到本地服务版。（开发快照，需实机验证）
+
+**App（Flutter 沙箱）**
 
 - **`export default hg =>` 被漏判，报 `SyntaxError: unsupported keyword: export`**：适配层原来只认 `export default function` / `export default (`，而 61 个插件里有 14 个用箭头函数导出。脚本被原样送进沙箱，第 1 行就语法报错——剧踪影院、奈飞工厂、极速追剧、豆花电影网等一批源都是这个原因。现在只要行首出现 `export default` 就按 HPP 处理。
 - **补上沙箱缺少的浏览器全局**：`URL` / `URLSearchParams` / `atob` / `btoa` / `setTimeout` / `clearTimeout` / `setInterval` / `queueMicrotask`。JavascriptCore 与 QuickJS 只提供 ECMAScript 内建对象，26 个插件用 `new URL(...)`，看剧AI、黄果短剧、西瓜影视会报 `'URL' is not defined`。内置的 `URL` 按 RFC 3986 处理相对路径、默认端口、空段与查询参数，行为与浏览器一致。
@@ -12,6 +14,14 @@
 - **网页线路给出明确提示**：`kind: page` 的线路（西瓜影视、片库、创享影视的首条线路）提示「该线路只能在网页里播放」，切到该源的其它线路即可正常播放。
 - 实测结果：61 个插件里 32 个能走完「分类 → 列表 → 详情 → 播放」；其余是本机网络连不上站点（`fetch failed`）、站点 403、只支持外部应用或图文爆料，均非适配层问题。
 - 新增单测：箭头函数工厂识别、async 箭头工厂、字符串里的 `export` 不误判、适配层资源完整性。
+
+**本地服务版（网页端「JS 沙箱」）**
+
+- **订阅解析认 `plugins`**：`manifest.json` 是 `{"name":…,"plugins":[{"id":…,"url":"plugins/a.js"}]}`，服务端原来只认 `sources` / `js` / `scripts` / `list` / `data`，导入会得到「不是可识别的订阅配置」。现在六种写法都认，`plugins` 里的相对地址照旧按 manifest 自身地址解析（cfkua 代理前缀原样保留）。
+- **Worker 里就地适配 HPP**：浏览器 Worker 也是「只认 CatPaw spider」的沙箱，插件直接丢进去会在第 1 行 `export` 语法报错。判据与 App 端一致（行首 `export default` / `export const meta`，`export default hg =>` 也算），求值前把导出语法还原成变量；适配层用 `importScripts('/web/hpp-prelude.js')` 装进 Worker 全局，末尾 `__hppMount(meta, __hppFactory)` 得到 spider。普通脚本源（含内置红果）原样进入，行为不变。
+- **适配层不复制逻辑**：`web/hpp-prelude.js` 就是 `assets/sources/hpp_prelude.js` 的副本——`go:embed` 不能引用包外文件，所以 `build_web.py` 出包前统一复制，并有 test 守住两份字节一致，避免网页版和 App 端跑出不同行为。
+- **「hg 订阅」按钮**：JS 沙箱页「内置订阅」栏加了与「小果订阅」并列的一键填入，地址与 App 端预设一致。
+- 实测：61 个插件在模拟 Worker 环境里全部能改写并挂载出 spider（`export default hg =>` 的 14 个也在内）；真实服务导入订阅 61/61 成功；真实网络抽样 6 个，大片网、4k-av、hdmoli、剧踪影院、xx9 都能出分类与列表，apple.js 是站点连不上（`fetch failed`），非适配层问题。
 
 ## 2.1.27+155
 

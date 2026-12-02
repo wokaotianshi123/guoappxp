@@ -16,6 +16,58 @@ var evalSeq = 0;
 
 var DEVICE_KEY = 'duoapp:jsSandbox:device';
 
+// ---------------------------------------------------------------- HGhub（HPP 1.0）
+
+// 与 App 端 HppSandboxAdapter 同一套判据：行首 `export default`
+// （`function (hg)` 与 `hg =>` 两种工厂写法都算）或行首 `export const meta`。
+// 普通 CatPaw 脚本（含内置红果源）没有行首 export，[adaptScript] 原样返回。
+var HPP_DEFAULT_EXPORT_HEAD = /(^|[\r\n])[ \t]*export\s+default\b/;
+var HPP_META_EXPORT = /(^|[\r\n])[ \t]*export\s+const\s+meta\b/;
+var HPP_DEFAULT_EXPORT = /(^|[\r\n])[ \t]*export\s+default\s+/g;
+var HPP_NAMED_EXPORT = /(^|[\r\n])[ \t]*export\s+(?=(?:const|let|var|function|class|async)\b)/g;
+var HPP_PRELUDE_URL = '/web/hpp-prelude.js';
+var hppPreludeLoaded = false;
+
+function looksLikeHpp(script) {
+  return HPP_DEFAULT_EXPORT_HEAD.test(script) || HPP_META_EXPORT.test(script);
+}
+
+/// 去掉 ES Module 导出语法：`export default` 落到 `__hppFactory`。
+function stripModuleSyntax(script) {
+  return script
+    .replace(HPP_DEFAULT_EXPORT, function (match, head) {
+      return head + 'var __hppFactory = ';
+    })
+    .replace(HPP_NAMED_EXPORT, function (match, head) {
+      return head;
+    });
+}
+
+/// 把适配层装进 Worker 全局作用域。它只补浏览器全局（Worker 里本来就有
+/// URL / atob / 定时器，取自原生）并实现 hg.* 宿主 API，插件源码一字不改。
+function ensureHppPrelude() {
+  if (hppPreludeLoaded) return;
+  importScripts(HPP_PRELUDE_URL);
+  hppPreludeLoaded = true;
+}
+
+/// HPP 插件改写成一整段可 `new Function` 求值的源码：导出语法还原成变量，
+/// 末尾把适配好的 spider 挂到全局，交给 [boot] 的返回语句取。
+function adaptScript(script) {
+  if (!looksLikeHpp(script)) return script;
+  ensureHppPrelude();
+  if (typeof __hppMount !== 'function') {
+    throw new Error('HGhub 适配层没有加载成功');
+  }
+  return (
+    stripModuleSyntax(script) +
+    '\n;if (typeof __hppFactory !== "function") {' +
+    ' throw new Error("HGhub 插件缺少 export default 能力工厂"); }' +
+    '\n;globalThis.spider = __hppMount(' +
+    'typeof meta === "undefined" ? null : meta, __hppFactory);'
+  );
+}
+
 self.onmessage = function (event) {
   var data = event.data || {};
   switch (data.type) {
@@ -51,8 +103,10 @@ function boot(script, device) {
     }
     // 用 Function 包一层：脚本里的 const / var 留在函数作用域，
     // 不会和本文件自己的变量撞名，也能拿到闭包里的 spider。
+    // HPP 插件在求值前就地改写成 CatPaw spider，普通脚本原样进入。
+    var source = adaptScript(script);
     var factory = new Function(
-      script +
+      source +
         '\n;return (typeof spider !== "undefined" && spider) || ' +
         '(typeof module !== "undefined" && module.exports) || null;',
     );

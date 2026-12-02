@@ -12,10 +12,14 @@
 var JsSandbox = (function () {
   var DEVICE_KEY = 'duoapp:jsSandbox:device';
 
-  // 与 App 端 js_source_presets.dart 里的「小果」内置订阅保持一致。
-  // 输入框默认留空，点「小果订阅」才填入，用户仍可改成别的订阅地址。
+  // 与 App 端 js_source_presets.dart 里的内置订阅保持一致。
+  // 输入框默认留空，点「小果订阅」/「hg 订阅」才填入，用户仍可改成别的地址。
   var XIAOGUO_SUBSCRIPTION =
     'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json';
+  // HGhub（HPP 1.0）插件集：manifest.json 里是 {"plugins":[…]}，
+  // 插件在 Worker 里就地适配成 CatPaw spider，导入方式与小果订阅一致。
+  var HG_SUBSCRIPTION =
+    'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/manifest.json';
 
   var state = {
     sources: [],
@@ -1055,19 +1059,20 @@ var JsSandbox = (function () {
         '</div>' +
         '<div class="js-subscribe">' +
         '<div class="js-subscribe-head">内置订阅' +
-        '<span class="js-subscribe-tip">输入框默认留空；点「小果订阅」自动填入地址，也可以手动改成别的订阅 JSON 地址</span>' +
+        '<span class="js-subscribe-tip">输入框默认留空；点「小果订阅」或「hg 订阅」自动填入地址，也可以手动改成别的订阅 JSON 地址</span>' +
         '</div>' +
         '<div class="js-subscribe-row">' +
         '<input type="text" id="js-subscription-url" class="js-subscribe-input" ' +
-        'placeholder="订阅 JSON 地址（留空可点右侧「小果订阅」）" autocomplete="off" spellcheck="false" />' +
+        'placeholder="订阅 JSON 地址（留空可点右侧「小果订阅」/「hg 订阅」）" autocomplete="off" spellcheck="false" />' +
         '<button type="button" class="btn" id="js-fill-xiaoguo">小果订阅</button>' +
+        '<button type="button" class="btn" id="js-fill-hg">hg 订阅</button>' +
         '<button type="button" class="btn" id="js-import-subscription">导入订阅</button>' +
         '</div>' +
         '</div>' +
         '<div class="js-hint">' +
         '脚本源在浏览器 Worker 里执行：目录、搜索、详情、取流都由脚本自己完成，' +
         '网络请求经本服务代发（绕开跨域限制）。切换脚本即切换整套解析逻辑，不影响内置站源。' +
-        '导入支持单个 .js、订阅 JSON，以及带 xiaoguo.json 的订阅包（zip）。' +
+        '导入支持单个 .js、订阅 JSON（含 HGhub 的 manifest.json），以及带 xiaoguo.json 的订阅包（zip）。' +
         '</div>' +
         (rows || '<div class="empty">还没有脚本源。可以导入内置的官方源，或选择 .js / 订阅 JSON / 订阅包（zip）。</div>') +
         '</div>';
@@ -1084,12 +1089,19 @@ var JsSandbox = (function () {
         subscriptionInput.focus();
       });
     }
+    var fillHg = document.getElementById('js-fill-hg');
+    if (fillHg && subscriptionInput) {
+      fillHg.addEventListener('click', function () {
+        subscriptionInput.value = HG_SUBSCRIPTION;
+        subscriptionInput.focus();
+      });
+    }
     var importSubscription = document.getElementById('js-import-subscription');
     if (importSubscription && subscriptionInput) {
       importSubscription.addEventListener('click', function () {
         var address = String(subscriptionInput.value || '').trim();
         if (!address) {
-          window.alert('请先填写订阅地址，或点「小果订阅」自动填入。');
+          window.alert('请先填写订阅地址，或点「小果订阅」/「hg 订阅」自动填入。');
           subscriptionInput.focus();
           return;
         }

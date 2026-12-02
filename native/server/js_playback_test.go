@@ -90,6 +90,8 @@ func TestJsSandboxWebAssetsKeepFixes(t *testing.T) {
 		"xiaoguojs/xiaoguo.json",
 		"js-subscription-url",
 		"js-fill-xiaoguo",
+		"js-fill-hg",
+		"hghub-plugin",
 		"js-import-subscription",
 		"/api/js/playback",
 		"mode: mode",
@@ -120,6 +122,12 @@ func TestJsSandboxWebAssetsKeepFixes(t *testing.T) {
 	for _, want := range []string{
 		"Object.keys(rawHeaders).forEach",
 		"headers.get",
+		// HPP（HGhub）插件在 Worker 里就地适配：判据、导出语法改写、
+		// 适配层 importScripts 三处缺一不可。
+		"function looksLikeHpp",
+		"function stripModuleSyntax",
+		"/web/hpp-prelude.js",
+		"__hppMount",
 	} {
 		if !strings.Contains(string(worker), want) {
 			t.Errorf("js-sandbox-worker.js 缺少 %q", want)

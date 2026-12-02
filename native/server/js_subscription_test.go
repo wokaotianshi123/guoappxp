@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,10 +39,10 @@ func TestResolveJsSubscriptionURL(t *testing.T) {
 	)
 	cases := map[string]string{
 		// 与订阅同目录：这是导出包和订阅里推荐的写法。
-		`.\hongguo.js`: "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/hongguo.js",
-		`.\volcanoexpo-com.js`: "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/volcanoexpo-com.js",
-		"./redguoxianji.js": "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/redguoxianji.js",
-		"hongguo.js": "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/hongguo.js",
+		`.\hongguo.js`:            "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/hongguo.js",
+		`.\volcanoexpo-com.js`:    "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/volcanoexpo-com.js",
+		"./redguoxianji.js":       "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/redguoxianji.js",
+		"hongguo.js":              "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/hongguo.js",
 		"../xiaoguojs/hongguo.js": "https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/hongguo.js",
 		// 绝对地址与根路径是显式写法，按原样解析。
 		"https://cdn.example.com/a.js": "https://cdn.example.com/a.js",
@@ -139,6 +141,81 @@ func TestParseLocalJsSubscriptionKeepsRelativePaths(t *testing.T) {
 		if entries[index].URL != want[index] {
 			t.Errorf("entries[%d].URL = %q, want %q", index, entries[index].URL, want[index])
 		}
+	}
+}
+
+func TestParseJsSubscriptionHppManifest(t *testing.T) {
+	// HGhub 的 manifest.json：`plugins` 列表 + 相对地址（plugins/x.js）。
+	// 代理前缀（cfkua）本身是路径的一部分，解析后必须原样保留。
+	base := mustURL(
+		t,
+		"https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/manifest.json",
+	)
+	manifest := `{"name":"HGhub 插件集","plugins":[
+		{"id":"4kav","name":"4k-av","version":"1.0.4","url":"plugins/4kav.js"},
+		{"id":"local.dapian","name":"大片网","version":"1.0.2","url":"plugins/local.dapian.js"}
+	]}`
+	entries := parseJsSubscription([]byte(manifest), base)
+	want := []jsSubscriptionEntry{
+		{
+			Name: "4k-av",
+			URL:  "https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/plugins/4kav.js",
+		},
+		{
+			Name: "大片网",
+			URL:  "https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/plugins/local.dapian.js",
+		},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("got %d entries, want %d: %+v", len(entries), len(want), entries)
+	}
+	for index := range want {
+		if entries[index] != want[index] {
+			t.Errorf("entries[%d] = %+v, want %+v", index, entries[index], want[index])
+		}
+	}
+}
+
+// HPP 插件的 meta 是 ES Module 导出（`export const meta = { id: '…' }`），
+// 服务端装包前要能从正文里读出 id / name，否则订阅会在「无法识别 meta」处失败。
+func TestParseHppPluginMeta(t *testing.T) {
+	script := `export const meta = {
+  id: 'local.dapian',
+  name: '大片网',
+  version: '1.0.2',
+  description: '大片网：分类、搜索、详情与直链播放。',
+  author: 'community',
+};
+
+export default function (hg) {
+  return { media: {} };
+}
+`
+	meta, ok := parseJsSourceMeta(script, "local.dapian.js")
+	if !ok {
+		t.Fatalf("HPP 插件的 meta 没有被识别")
+	}
+	if meta.ID != "local.dapian" || meta.Name != "大片网" || meta.Version != "1.0.2" {
+		t.Fatalf("meta = %+v", meta)
+	}
+}
+
+// 本地服务版的适配层是 assets/sources/hpp_prelude.js 的副本（go:embed 不能
+// 引用包外文件）。两份必须字节一致，否则 App 与网页会跑出不同行为。
+func TestHppPreludeCopyMatchesAppAsset(t *testing.T) {
+	appAsset, err := os.ReadFile(filepath.Join("..", "..", "assets", "sources", "hpp_prelude.js"))
+	if err != nil {
+		t.Skipf("读不到 App 端适配层（可能是源码包）：%v", err)
+	}
+	webCopy, err := webAssets.ReadFile("web/hpp-prelude.js")
+	if err != nil {
+		t.Fatalf("读不到 web/hpp-prelude.js：%v", err)
+	}
+	if !bytes.Equal(appAsset, webCopy) {
+		t.Fatalf(
+			"web/hpp-prelude.js 与 assets/sources/hpp_prelude.js 不一致（%d vs %d 字节），请同步复制",
+			len(webCopy), len(appAsset),
+		)
 	}
 }
 

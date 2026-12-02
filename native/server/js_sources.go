@@ -793,7 +793,8 @@ var (
 
 // parseJsSubscription 解析订阅 JSON，口径与 App 端
 // JsSourceService.parseJsSubscription 一致：`{"sources":[…]}`、裸数组、
-// 「源名 → 地址」映射、单个 `{"name":…,"url":…}` 都认。
+// 「源名 → 地址」映射、单个 `{"name":…,"url":…}`、HGhub 的
+// `{"plugins":[…]}`（HPP manifest）都认。
 func parseJsSubscription(raw []byte, base *url.URL) []jsSubscriptionEntry {
 	entries := []jsSubscriptionEntry{}
 	for _, row := range jsSubscriptionRows(raw) {
@@ -847,7 +848,9 @@ func jsSubscriptionRows(raw []byte) []any {
 	case []any:
 		rows = append(rows, value...)
 	case map[string]any:
-		for _, key := range []string{"sources", "js", "scripts", "list", "data"} {
+		// `plugins` 是 HGhub / HPP 订阅（manifest.json）的写法：
+		// {"name":…,"plugins":[{"id":…,"name":…,"url":"plugins/a.js"}]}。
+		for _, key := range []string{"sources", "js", "scripts", "list", "data", "plugins"} {
 			if items, ok := value[key].([]any); ok {
 				rows = append(rows, items...)
 				break

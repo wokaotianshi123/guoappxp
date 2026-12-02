@@ -33,6 +33,11 @@ native = root / 'native'
 clean(native)
 prepare_bundled_modules()
 
+# HGhub（HPP）适配层只有一份，就是 App 端的 assets/sources/hpp_prelude.js。
+# go:embed 不能引用包外文件，出包前复制到 web/ 下给 Worker importScripts；
+# 两份不一致时 native/server 的 test 会直接报错。
+shutil.copyfile(root / 'assets' / 'sources' / 'hpp_prelude.js', native / 'server' / 'web' / 'hpp-prelude.js')
+
 version = re.search(r'^version:\s*(\S+)', (root / 'pubspec.yaml').read_text(encoding='utf-8'), re.MULTILINE).group(1)
 
 environment = os.environ.copy()
