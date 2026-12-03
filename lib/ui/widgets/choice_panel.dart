@@ -487,13 +487,20 @@ class _AnchoredLayout extends SingleChildLayoutDelegate {
   }
 
   @override
-  Offset getPositionForChild(Size size, Size childSize) => Offset(
-    (anchor.right - childSize.width).clamp(
-      _margin,
-      math.max(_margin, size.width - childSize.width - _margin),
-    ),
-    anchor.bottom + 6,
-  );
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxX = math.max(_margin, size.width - childSize.width - _margin);
+    final x = (anchor.right - childSize.width).clamp(_margin, maxX);
+    // 本地服务版/宽屏下 anchor 可能取到整条栏甚至整页，直接排到 anchor 下方
+    // 会把面板推出屏幕（看起来贴在左下角）。下方放不下就翻到上方，最后夹回屏内。
+    var y = anchor.bottom + 6;
+    if (y + childSize.height > size.height - _margin) {
+      y = anchor.top - childSize.height - 6;
+    }
+    if (y < _margin || y + childSize.height > size.height - _margin) {
+      y = _margin;
+    }
+    return Offset(x, y);
+  }
 
   @override
   bool shouldRelayout(_AnchoredLayout oldDelegate) =>
