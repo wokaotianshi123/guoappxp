@@ -14,8 +14,9 @@
 //    `manifest.catalog`，卡片映射成 `vod_*`，分集编号用 `<影片ID>_<集号>`
 //    传给 `play`。
 //
-// 语言级别：只用 `var` / `function` / `async` / `BigInt`，不依赖模板字符串
-// 之外的 ES2015+ 语法糖，QuickJS 与 JavaScriptCore 都能跑。
+// 语言级别：只用 `var` / `function` / `async`，不依赖模板字符串与 BigInt
+// 之类的语法糖（应用内嵌的 QuickJS 精简构建没有 BigInt），QuickJS 与
+// JavaScriptCore 都能跑。
 
 // ---------------------------------------------------------------- 编码
 
@@ -406,65 +407,106 @@ function __hgxAesEncryptWords(expanded, words) {
 }
 
 // GF(2^128) 乘法：GCM 的认证就靠它。
-var __HGX_GF_R = (BigInt(0xe1) << BigInt(120));
+// 128 位块用 4 个 32 位字表示（大端），不依赖 BigInt——应用内嵌的 JS 引擎
+// 没有 BigInt 全局对象（QuickJS 精简构建），一碰就是 ReferenceError。
 
-function __hgxGfMul(x, y) {
-  var z = BigInt(0);
-  var v = y;
+function __hgxWordsOf(bytes, offset) {
+  return [
+    (((bytes[offset] & 0xff) << 24) |
+      ((bytes[offset + 1] & 0xff) << 16) |
+      ((bytes[offset + 2] & 0xff) << 8) |
+      (bytes[offset + 3] & 0xff)) >>> 0,
+    (((bytes[offset + 4] & 0xff) << 24) |
+      ((bytes[offset + 5] & 0xff) << 16) |
+      ((bytes[offset + 6] & 0xff) << 8) |
+      (bytes[offset + 7] & 0xff)) >>> 0,
+    (((bytes[offset + 8] & 0xff) << 24) |
+      ((bytes[offset + 9] & 0xff) << 16) |
+      ((bytes[offset + 10] & 0xff) << 8) |
+      (bytes[offset + 11] & 0xff)) >>> 0,
+    (((bytes[offset + 12] & 0xff) << 24) |
+      ((bytes[offset + 13] & 0xff) << 16) |
+      ((bytes[offset + 14] & 0xff) << 8) |
+      (bytes[offset + 15] & 0xff)) >>> 0,
+  ];
+}
+
+function __hgxWordsToBytes(words, out, offset) {
+  for (var i = 0; i < 4; i++) {
+    var w = words[i];
+    out[offset + i * 4] = (w >>> 24) & 0xff;
+    out[offset + i * 4 + 1] = (w >>> 16) & 0xff;
+    out[offset + i * 4 + 2] = (w >>> 8) & 0xff;
+    out[offset + i * 4 + 3] = w & 0xff;
+  }
+}
+
+function __hgxWordsXor(a, b) {
+  return [
+    (a[0] ^ b[0]) >>> 0,
+    (a[1] ^ b[1]) >>> 0,
+    (a[2] ^ b[2]) >>> 0,
+    (a[3] ^ b[3]) >>> 0,
+  ];
+}
+
+// 逐位乘法：R = 0xe1 << 120，等价于 x*0x87 的最高字节。
+function __hgxGfMulWords(x, y) {
+  var z0 = 0;
+  var z1 = 0;
+  var z2 = 0;
+  var z3 = 0;
+  var v0 = y[0] >>> 0;
+  var v1 = y[1] >>> 0;
+  var v2 = y[2] >>> 0;
+  var v3 = y[3] >>> 0;
   for (var i = 0; i < 128; i++) {
-    if (((x >> BigInt(127 - i)) & BigInt(1)) !== BigInt(0)) z = z ^ v;
-    if ((v & BigInt(1)) !== BigInt(0)) {
-      v = (v >> BigInt(1)) ^ __HGX_GF_R;
-    } else {
-      v = v >> BigInt(1);
+    if ((x[i >> 5] >>> (31 - (i & 31))) & 1) {
+      z0 ^= v0;
+      z1 ^= v1;
+      z2 ^= v2;
+      z3 ^= v3;
     }
+    var carryBit = v3 & 1;
+    v3 = ((v3 >>> 1) | ((v2 & 1) << 31)) >>> 0;
+    v2 = ((v2 >>> 1) | ((v1 & 1) << 31)) >>> 0;
+    v1 = ((v1 >>> 1) | ((v0 & 1) << 31)) >>> 0;
+    v0 = (v0 >>> 1) >>> 0;
+    if (carryBit) v0 = (v0 ^ 0xe1000000) >>> 0;
   }
-  return z;
-}
-
-function __hgxBlockToBigInt(bytes, offset) {
-  var value = BigInt(0);
-  for (var i = 0; i < 16; i++) {
-    value = (value << BigInt(8)) | BigInt(bytes[offset + i] & 0xff);
-  }
-  return value;
-}
-
-function __hgxBigIntToBlock(value, out, offset) {
-  for (var i = 15; i >= 0; i--) {
-    out[offset + i] = Number(value & BigInt(0xff));
-    value = value >> BigInt(8);
-  }
+  return [z0 >>> 0, z1 >>> 0, z2 >>> 0, z3 >>> 0];
 }
 
 function __hgxGhash(hashSubKey, aad, cipher) {
-  var y = BigInt(0);
+  var y = [0, 0, 0, 0];
   var i;
+  var j;
+  var words;
   for (i = 0; i + 16 <= aad.length; i += 16) {
-    y = __hgxGfMul(y ^ __hgxBlockToBigInt(aad, i), hashSubKey);
+    y = __hgxGfMulWords(__hgxWordsXor(y, __hgxWordsOf(aad, i)), hashSubKey);
   }
   if (i < aad.length) {
     var padded = new Uint8Array(16);
     padded.set(aad.subarray(i));
-    y = __hgxGfMul(y ^ __hgxBlockToBigInt(padded, 0), hashSubKey);
+    y = __hgxGfMulWords(__hgxWordsXor(y, __hgxWordsOf(padded, 0)), hashSubKey);
   }
   for (i = 0; i + 16 <= cipher.length; i += 16) {
-    y = __hgxGfMul(y ^ __hgxBlockToBigInt(cipher, i), hashSubKey);
+    y = __hgxGfMulWords(__hgxWordsXor(y, __hgxWordsOf(cipher, i)), hashSubKey);
   }
   if (i < cipher.length) {
     var tail = new Uint8Array(16);
     tail.set(cipher.subarray(i));
-    y = __hgxGfMul(y ^ __hgxBlockToBigInt(tail, 0), hashSubKey);
+    y = __hgxGfMulWords(__hgxWordsXor(y, __hgxWordsOf(tail, 0)), hashSubKey);
   }
   // 长度块：高 64 位是 AAD 位数，低 64 位是密文位数，各自右对齐。
   var lengths = new Uint8Array(16);
   var aadBits = aad.length * 8;
   var cipherBits = cipher.length * 8;
-  for (var k = 0; k < 4; k++) {
-    lengths[7 - k] = (aadBits >>> (8 * k)) & 0xff;
-    lengths[15 - k] = (cipherBits >>> (8 * k)) & 0xff;
+  for (j = 0; j < 4; j++) {
+    lengths[7 - j] = (aadBits >>> (8 * j)) & 0xff;
+    lengths[15 - j] = (cipherBits >>> (8 * j)) & 0xff;
   }
-  y = __hgxGfMul(y ^ __hgxBlockToBigInt(lengths, 0), hashSubKey);
+  y = __hgxGfMulWords(__hgxWordsXor(y, __hgxWordsOf(lengths, 0)), hashSubKey);
   return y;
 }
 
@@ -495,13 +537,12 @@ function __hgxAesGcmEncrypt(keyBytes, nonce, plain, aad) {
   if (nonce.length !== 12) throw new Error('AES-GCM Nonce 必须为 12 字节');
   var expanded = __hgxAesExpand(keyBytes);
   var nonceWords = __hgxGcmNonceWords(nonce);
-  var hashKey = __hgxBlockToBigInt(__hgxAesEncryptWords(expanded, [0, 0, 0, 0]), 0);
+  var hashKey = __hgxWordsOf(__hgxAesEncryptWords(expanded, [0, 0, 0, 0]), 0);
   var cipher = __hgxGcmCtr(expanded, nonceWords, 2, plain);
   var s = __hgxGhash(hashKey, aad || new Uint8Array(0), cipher);
   var j0 = __hgxAesEncryptWords(expanded, [nonceWords[0], nonceWords[1], nonceWords[2], 1]);
   var tag = new Uint8Array(16);
-  var tagValue = s ^ __hgxBlockToBigInt(j0, 0);
-  __hgxBigIntToBlock(tagValue, tag, 0);
+  __hgxWordsToBytes(__hgxWordsXor(s, __hgxWordsOf(j0, 0)), tag, 0);
   var out = new Uint8Array(cipher.length + 16);
   out.set(cipher);
   out.set(tag, cipher.length);
@@ -513,12 +554,12 @@ function __hgxAesGcmDecrypt(keyBytes, nonce, data, aad) {
   if (data.length < 16) throw new Error('AES-GCM 密文长度无效');
   var expanded = __hgxAesExpand(keyBytes);
   var nonceWords = __hgxGcmNonceWords(nonce);
-  var hashKey = __hgxBlockToBigInt(__hgxAesEncryptWords(expanded, [0, 0, 0, 0]), 0);
+  var hashKey = __hgxWordsOf(__hgxAesEncryptWords(expanded, [0, 0, 0, 0]), 0);
   var cipher = data.subarray(0, data.length - 16);
   var s = __hgxGhash(hashKey, aad || new Uint8Array(0), cipher);
   var j0 = __hgxAesEncryptWords(expanded, [nonceWords[0], nonceWords[1], nonceWords[2], 1]);
   var tag = new Uint8Array(16);
-  __hgxBigIntToBlock(s ^ __hgxBlockToBigInt(j0, 0), tag, 0);
+  __hgxWordsToBytes(__hgxWordsXor(s, __hgxWordsOf(j0, 0)), tag, 0);
   var diff = 0;
   for (var i = 0; i < 16; i++) diff |= tag[i] ^ data[data.length - 16 + i];
   if (diff !== 0) throw new Error('AES-256-GCM 解密校验失败');
@@ -526,125 +567,335 @@ function __hgxAesGcmDecrypt(keyBytes, nonce, data, aad) {
 }
 
 // ---------------------------------------------------------------- P-256 ECDH
+//
+// 同样不能依赖 BigInt，所以用 15 位小块（little-endian，18 个，共 270 位）自己
+// 实现模 p 运算。选 15 位是因为两个小块相乘再累加恰好不超过 2^30，
+// 全程可以停在 int32 里用 `&` / `>>>` 处理进位——比用 `%` 取模快好几倍，
+// 进位也不会丢精度。模乘用 Montgomery（REDC），不需要大数除法。
 
 var __hgxCurve = null;
 
+// 15 位一块，18 块共 270 位：装得下 256 位的 p，加法也进不了位。
+// 热循环里一律写字面量（32767 / 15 / 32768）：QuickJS 里全局变量查找和
+// 变量位移都会把这段拖慢一个数量级。
+
+function __hgxZeroLimbs() {
+  var out = new Array(18);
+  for (var i = 0; i < 18; i++) out[i] = 0;
+  return out;
+}
+
+function __hgxLimbsIsZero(a) {
+  for (var i = 0; i < 18; i++) {
+    if (a[i] !== 0) return false;
+  }
+  return true;
+}
+
+function __hgxLimbsCmp(a, b) {
+  for (var i = 17; i >= 0; i--) {
+    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+function __hgxBytesToLimbs(bytes, offset) {
+  var out = __hgxZeroLimbs();
+  var limb = 0;
+  var shift = 0;
+  for (var i = 31; i >= 0; i--) {
+    var byte = bytes[offset + i] & 0xff;
+    out[limb] |= (byte << shift) & 32767;
+    if (shift > 7) out[limb + 1] |= byte >>> (15 - shift);
+    shift += 8;
+    if (shift >= 15) {
+      shift -= 15;
+      limb++;
+    }
+  }
+  return out;
+}
+
+function __hgxLimbsToBytes(value) {
+  var out = new Uint8Array(32);
+  var acc = 0;
+  var accBits = 0;
+  var index = 31;
+  for (var i = 0; i < 18; i++) {
+    acc |= value[i] << accBits;
+    accBits += 15;
+    while (accBits >= 8) {
+      out[index] = acc & 0xff;
+      index--;
+      acc = acc >>> 8;
+      accBits -= 8;
+    }
+  }
+  if (index >= 0) out[index] = acc & 0xff;
+  return out;
+}
+
+function __hgxHexLimbs(hex) {
+  var text = String(hex);
+  while (text.length < 64) text = '0' + text;
+  var bytes = new Uint8Array(32);
+  for (var i = 0; i < 32; i++) bytes[i] = parseInt(text.substr(i * 2, 2), 16);
+  return __hgxBytesToLimbs(bytes, 0);
+}
+
 function __hgxCurveInit() {
   if (__hgxCurve) return __hgxCurve;
-  var B = BigInt;
-  __hgxCurve = {
-    p: B('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'),
-    a: B('0xffffffff00000001000000000000000000000000fffffffffffffffffffffffc'),
-    b: B('0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'),
-    n: B('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
-    gx: B('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
-    gy: B('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'),
+  var p = __hgxHexLimbs('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+  // n0inv = -p^-1 mod 2^15：牛顿迭代，每轮有效位数翻倍。
+  var inv = 1;
+  for (var k = 0; k < 4; k++) {
+    var product = (p[0] * inv) & 32767;
+    inv = (inv * (2 - product)) & 32767;
+  }
+  var n0inv = (32768 - inv) & 32767;
+  var pMinusTwo = p.slice(0);
+  pMinusTwo[0] = pMinusTwo[0] - 2;
+  var curve = {
+    p: p,
+    n0inv: n0inv,
+    pMinusTwo: pMinusTwo,
+    n: __hgxHexLimbs('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+    gx: __hgxHexLimbs('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+    gy: __hgxHexLimbs('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'),
+    zero: __hgxZeroLimbs(),
+    one: __hgxHexLimbs('1'),
   };
-  return __hgxCurve;
+  // toMont 里要用 p，先把 curve 挂上再算常量。
+  __hgxCurve = curve;
+  curve.oneM = __hgxToMont(curve.one);
+  curve.gxM = __hgxToMont(curve.gx);
+  curve.gyM = __hgxToMont(curve.gy);
+  return curve;
 }
 
-function __hgxMod(value) {
+function __hgxModAdd(a, b) {
   var c = __hgxCurveInit();
-  var r = value % c.p;
-  return r < BigInt(0) ? r + c.p : r;
+  var out = new Array(18);
+  var carry = 0;
+  var i;
+  for (i = 0; i < 18; i++) {
+    var sum = a[i] + b[i] + carry;
+    out[i] = sum & 32767;
+    carry = sum >>> 15;
+  }
+  // 两个小于 p 的数相加必定小于 2^257，装得进 270 位，carry 只可能是 0。
+  if (__hgxLimbsCmp(out, c.p) >= 0) {
+    var borrow = 0;
+    for (i = 0; i < 18; i++) {
+      var diff = out[i] - c.p[i] - borrow;
+      if (diff < 0) {
+        diff += 32768;
+        borrow = 1;
+      } else {
+        borrow = 0;
+      }
+      out[i] = diff;
+    }
+  }
+  return out;
 }
 
-function __hgxModPow(base, exp) {
+function __hgxModSub(a, b) {
   var c = __hgxCurveInit();
-  var result = BigInt(1);
-  var b = base % c.p;
-  var e = exp;
-  while (e > BigInt(0)) {
-    if ((e & BigInt(1)) === BigInt(1)) result = (result * b) % c.p;
-    b = (b * b) % c.p;
-    e = e >> BigInt(1);
+  var out = new Array(18);
+  var borrow = 0;
+  var i;
+  for (i = 0; i < 18; i++) {
+    var diff = a[i] - b[i] - borrow;
+    if (diff < 0) {
+      diff += 32768;
+      borrow = 1;
+    } else {
+      borrow = 0;
+    }
+    out[i] = diff;
+  }
+  if (borrow) {
+    var carry = 0;
+    for (i = 0; i < 18; i++) {
+      var sum = out[i] + c.p[i] + carry;
+      out[i] = sum & 32767;
+      carry = sum >>> 15;
+    }
+  }
+  return out;
+}
+
+function __hgxMulSmall(a, k) {
+  var rest = k;
+  var addend = a;
+  var acc = null;
+  while (rest > 0) {
+    if (rest & 1) acc = acc === null ? addend : __hgxModAdd(acc, addend);
+    rest = rest >> 1;
+    if (rest > 0) addend = __hgxModAdd(addend, addend);
+  }
+  return acc === null ? __hgxZeroLimbs() : acc;
+}
+
+// 18 个小块的完整乘积（36 块）。每步最大值 32767 + 32767*32767 + 32767
+// = 2^30 - 1，正好落在 int32 的舒适区。
+function __hgxMulRaw(a, b) {
+  var out = new Array(38);
+  var i;
+  var j;
+  for (i = 0; i < 38; i++) out[i] = 0;
+  for (i = 0; i < 18; i++) {
+    var ai = a[i];
+    if (ai === 0) continue;
+    var carry = 0;
+    for (j = 0; j < 18; j++) {
+      var sum = out[i + j] + ai * b[j] + carry;
+      out[i + j] = sum & 32767;
+      carry = sum >>> 15;
+    }
+    out[i + 18] = carry;
+  }
+  return out;
+}
+
+function __hgxRedc(t) {
+  var c = __hgxCurveInit();
+  var p = c.p;
+  var n0inv = c.n0inv;
+  var i;
+  var j;
+  for (i = 0; i < 18; i++) {
+    var m = (t[i] * n0inv) & 32767;
+    if (m === 0) continue;
+    var carry = 0;
+    for (j = 0; j < 18; j++) {
+      var sum = t[i + j] + m * p[j] + carry;
+      t[i + j] = sum & 32767;
+      carry = sum >>> 15;
+    }
+    var k = i + 18;
+    while (carry > 0) {
+      var up = t[k] + carry;
+      t[k] = up & 32767;
+      carry = up >>> 15;
+      k++;
+    }
+  }
+  var out = new Array(18);
+  for (i = 0; i < 18; i++) out[i] = t[i + 18];
+  if (__hgxLimbsCmp(out, p) >= 0) {
+    var borrow = 0;
+    for (i = 0; i < 18; i++) {
+      var diff = out[i] - p[i] - borrow;
+      if (diff < 0) {
+        diff += 32768;
+        borrow = 1;
+      } else {
+        borrow = 0;
+      }
+      out[i] = diff;
+    }
+  }
+  return out;
+}
+
+function __hgxMontMul(a, b) {
+  return __hgxRedc(__hgxMulRaw(a, b));
+}
+
+// 转进 Montgomery 域：乘 R = 2^270 相当于加倍 270 次。
+function __hgxToMont(a) {
+  var out = a.slice(0);
+  for (var i = 0; i < 270; i++) out = __hgxModAdd(out, out);
+  return out;
+}
+
+// 转出 Montgomery 域：乘的是普通 1（不是 oneM），结果才是 a * R^-1。
+function __hgxFromMont(a) {
+  return __hgxMontMul(a, __hgxCurveInit().one);
+}
+
+function __hgxMontPow(base, exp) {
+  var result = __hgxCurveInit().oneM;
+  var acc = base;
+  for (var i = 0; i < 18; i++) {
+    var word = exp[i];
+    for (var bit = 0; bit < 15; bit++) {
+      if ((word >> bit) & 1) result = __hgxMontMul(result, acc);
+      acc = __hgxMontMul(acc, acc);
+    }
   }
   return result;
 }
 
-function __hgxModInv(value) {
-  var c = __hgxCurveInit();
-  return __hgxModPow(value, c.p - BigInt(2));
+function __hgxMontInv(value) {
+  return __hgxMontPow(value, __hgxCurveInit().pMinusTwo);
 }
 
-// Jacobian 坐标：[X, Y, Z]，Z=0 表示无穷远点。
+// Jacobian 坐标：[X, Y, Z]，Z = 0 表示无穷远点。
 function __hgxJacDouble(point) {
   var c = __hgxCurveInit();
-  var X = point[0], Y = point[1], Z = point[2];
-  if (Z === BigInt(0) || Y === BigInt(0)) return [BigInt(0), BigInt(1), BigInt(0)];
-  var YY = __hgxMod(Y * Y);
-  var S = __hgxMod(BigInt(4) * X * YY);
-  var ZZ = __hgxMod(Z * Z);
-  var M = __hgxMod(BigInt(3) * (X - ZZ) * (X + ZZ));
-  var X3 = __hgxMod(M * M - BigInt(2) * S);
-  var Y3 = __hgxMod(M * (S - X3) - BigInt(8) * YY * YY);
-  var Z3 = __hgxMod(BigInt(2) * Y * Z);
+  var X = point[0];
+  var Y = point[1];
+  var Z = point[2];
+  if (__hgxLimbsIsZero(Z) || __hgxLimbsIsZero(Y)) return [c.zero, c.oneM, c.zero];
+  var YY = __hgxMontMul(Y, Y);
+  var S = __hgxMulSmall(__hgxMontMul(X, YY), 4);
+  var ZZ = __hgxMontMul(Z, Z);
+  var M = __hgxMulSmall(__hgxMontMul(__hgxModSub(X, ZZ), __hgxModAdd(X, ZZ)), 3);
+  var X3 = __hgxModSub(__hgxMontMul(M, M), __hgxMulSmall(S, 2));
+  var Y3 = __hgxModSub(__hgxMontMul(M, __hgxModSub(S, X3)), __hgxMulSmall(__hgxMontMul(YY, YY), 8));
+  var Z3 = __hgxMulSmall(__hgxMontMul(Y, Z), 2);
   return [X3, Y3, Z3];
 }
 
 function __hgxJacAdd(left, right) {
   var c = __hgxCurveInit();
-  var zero = BigInt(0);
-  if (left[2] === zero) return right;
-  if (right[2] === zero) return left;
-  var Z1Z1 = __hgxMod(left[2] * left[2]);
-  var Z2Z2 = __hgxMod(right[2] * right[2]);
-  var U1 = __hgxMod(left[0] * Z2Z2);
-  var U2 = __hgxMod(right[0] * Z1Z1);
-  var S1 = __hgxMod(left[1] * right[2] * Z2Z2);
-  var S2 = __hgxMod(right[1] * left[2] * Z1Z1);
-  if (U1 === U2) {
-    if (S1 !== S2) return [BigInt(0), BigInt(1), BigInt(0)];
+  if (__hgxLimbsIsZero(left[2])) return right;
+  if (__hgxLimbsIsZero(right[2])) return left;
+  var Z1Z1 = __hgxMontMul(left[2], left[2]);
+  var Z2Z2 = __hgxMontMul(right[2], right[2]);
+  var U1 = __hgxMontMul(left[0], Z2Z2);
+  var U2 = __hgxMontMul(right[0], Z1Z1);
+  var S1 = __hgxMontMul(__hgxMontMul(left[1], right[2]), Z2Z2);
+  var S2 = __hgxMontMul(__hgxMontMul(right[1], left[2]), Z1Z1);
+  if (__hgxLimbsCmp(U1, U2) === 0) {
+    if (__hgxLimbsCmp(S1, S2) !== 0) return [c.zero, c.oneM, c.zero];
     return __hgxJacDouble(left);
   }
-  var H = __hgxMod(U2 - U1);
-  var R = __hgxMod(S2 - S1);
-  var HH = __hgxMod(H * H);
-  var HHH = __hgxMod(H * HH);
-  var V = __hgxMod(U1 * HH);
-  var X3 = __hgxMod(R * R - HHH - BigInt(2) * V);
-  var Y3 = __hgxMod(R * (V - X3) - S1 * HHH);
-  var Z3 = __hgxMod(H * left[2] * right[2]);
+  var H = __hgxModSub(U2, U1);
+  var R = __hgxModSub(S2, S1);
+  var HH = __hgxMontMul(H, H);
+  var HHH = __hgxMontMul(H, HH);
+  var V = __hgxMontMul(U1, HH);
+  var X3 = __hgxModSub(__hgxModSub(__hgxMontMul(R, R), HHH), __hgxMulSmall(V, 2));
+  var Y3 = __hgxModSub(__hgxMontMul(R, __hgxModSub(V, X3)), __hgxMontMul(S1, HHH));
+  var Z3 = __hgxMontMul(__hgxMontMul(H, left[2]), right[2]);
   return [X3, Y3, Z3];
 }
 
-function __hgxJacMul(scalar, point) {
+function __hgxJacMul(scalarBytes, point) {
   var c = __hgxCurveInit();
-  var result = [BigInt(0), BigInt(1), BigInt(0)];
-  var addend = point;
-  var k = scalar;
-  while (k > BigInt(0)) {
-    if ((k & BigInt(1)) === BigInt(1)) result = __hgxJacAdd(result, addend);
-    addend = __hgxJacDouble(addend);
-    k = k >> BigInt(1);
+  var result = [c.zero, c.oneM, c.zero];
+  for (var i = 0; i < 32; i++) {
+    var byte = scalarBytes[i] & 0xff;
+    for (var bit = 7; bit >= 0; bit--) {
+      if (!__hgxLimbsIsZero(result[2])) result = __hgxJacDouble(result);
+      if ((byte >> bit) & 1) result = __hgxJacAdd(result, point);
+    }
   }
   return result;
 }
 
 function __hgxJacToAffine(point) {
   var c = __hgxCurveInit();
-  if (point[2] === BigInt(0)) throw new Error('ECDH 计算得到无穷远点');
-  var zInv = __hgxModInv(point[2]);
-  var zInv2 = __hgxMod(zInv * zInv);
-  var x = __hgxMod(point[0] * zInv2);
-  var y = __hgxMod(point[1] * zInv2 * zInv);
+  if (__hgxLimbsIsZero(point[2])) throw new Error('ECDH 计算得到无穷远点');
+  var zInv = __hgxMontInv(point[2]);
+  var zInv2 = __hgxMontMul(zInv, zInv);
+  var x = __hgxFromMont(__hgxMontMul(point[0], zInv2));
+  var y = __hgxFromMont(__hgxMontMul(__hgxMontMul(point[1], zInv2), zInv));
   return [x, y];
-}
-
-function __hgxBigIntToBytes32(value) {
-  var out = new Uint8Array(32);
-  var v = value;
-  for (var i = 31; i >= 0; i--) {
-    out[i] = Number(v & BigInt(0xff));
-    v = v >> BigInt(8);
-  }
-  return out;
-}
-
-function __hgxBytes32ToBigInt(bytes) {
-  var value = BigInt(0);
-  for (var i = 0; i < 32; i++) value = (value << BigInt(8)) | BigInt(bytes[i] & 0xff);
-  return value;
 }
 
 var __hgxEcdhHandles = {};
@@ -652,22 +903,23 @@ var __hgxEcdhSeq = 0;
 
 function __hgxEcdhCreate() {
   var c = __hgxCurveInit();
-  var privateKey = null;
+  var privateBytes = null;
   for (var attempt = 0; attempt < 8; attempt++) {
-    var candidate = __hgxBytes32ToBigInt(__hgxRandomBytes(32));
-    if (candidate > BigInt(0) && candidate < c.n) {
-      privateKey = candidate;
+    var candidate = __hgxRandomBytes(32);
+    var limbs = __hgxBytesToLimbs(candidate, 0);
+    if (!__hgxLimbsIsZero(limbs) && __hgxLimbsCmp(limbs, c.n) < 0) {
+      privateBytes = candidate;
       break;
     }
   }
-  if (privateKey == null) throw new Error('生成 ECDH P-256 密钥失败');
-  var point = __hgxJacToAffine(__hgxJacMul(privateKey, [c.gx, c.gy, BigInt(1)]));
+  if (privateBytes == null) throw new Error('生成 ECDH P-256 密钥失败');
+  var point = __hgxJacToAffine(__hgxJacMul(privateBytes, [c.gxM, c.gyM, c.oneM]));
   var publicBytes = new Uint8Array(65);
   publicBytes[0] = 0x04;
-  publicBytes.set(__hgxBigIntToBytes32(point[0]), 1);
-  publicBytes.set(__hgxBigIntToBytes32(point[1]), 33);
+  publicBytes.set(__hgxLimbsToBytes(point[0]), 1);
+  publicBytes.set(__hgxLimbsToBytes(point[1]), 33);
   var handle = ++__hgxEcdhSeq;
-  __hgxEcdhHandles[handle] = privateKey;
+  __hgxEcdhHandles[handle] = privateBytes;
   return {
     handle: handle,
     publicKeyB64Url: __hgxB64Encode(publicBytes, true, false),
@@ -677,15 +929,19 @@ function __hgxEcdhCreate() {
 
 function __hgxEcdhDerive(handle, peerB64Url, saltB64Url, infos) {
   var c = __hgxCurveInit();
-  var privateKey = __hgxEcdhHandles[handle];
-  if (privateKey == null) throw new Error('ECDH handle 无效或已消费');
+  var privateBytes = __hgxEcdhHandles[handle];
+  if (privateBytes == null) throw new Error('ECDH handle 无效或已消费');
   delete __hgxEcdhHandles[handle];
   var peer = __hgxB64Decode(peerB64Url);
   if (peer.length !== 65 || peer[0] !== 0x04) throw new Error('对端公钥格式无效');
-  var peerPoint = [__hgxBytes32ToBigInt(peer.subarray(1, 33)), __hgxBytes32ToBigInt(peer.subarray(33, 65)), BigInt(1)];
-  var shared = __hgxJacToAffine(__hgxJacMul(privateKey, peerPoint))[0];
+  var peerPoint = [
+    __hgxToMont(__hgxBytesToLimbs(peer, 1)),
+    __hgxToMont(__hgxBytesToLimbs(peer, 33)),
+    c.oneM,
+  ];
+  var shared = __hgxJacToAffine(__hgxJacMul(privateBytes, peerPoint))[0];
   var salt = __hgxB64Decode(saltB64Url);
-  var ikm = __hgxBigIntToBytes32(shared);
+  var ikm = __hgxLimbsToBytes(shared);
   var list = infos || [];
   var keys = [];
   for (var i = 0; i < list.length; i++) {
@@ -1190,7 +1446,16 @@ function __hgxCreateHost(manifest) {
   addAllowed(mediaOrigins);
   addAllowed(publishOrigins);
 
-  var storage = {};
+  // 沙箱里没有持久化桥：把存储挂在上下文全局上，同一个 JS 上下文重新装载
+  // 这个源时还能读到上次的握手会话（只省一次握手，不落盘）。
+  var storeKey = '__hgxStorage:' + String((manifest && manifest.id) || '');
+  var storeRoot = globalThis.__hgxStore;
+  if (!storeRoot) {
+    storeRoot = {};
+    globalThis.__hgxStore = storeRoot;
+  }
+  if (!storeRoot[storeKey]) storeRoot[storeKey] = {};
+  var storage = storeRoot[storeKey];
   var info = {
     sourceId: String((manifest && manifest.id) || ''),
     name: String((manifest && manifest.name) || ''),

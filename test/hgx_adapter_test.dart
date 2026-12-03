@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:duanju_app/js_source/hgx_adapter.dart';
 import 'package:duanju_app/js_source/hgx_source_package.dart';
@@ -72,5 +73,14 @@ module.exports = {
     final prepared = await HgxSandboxAdapter.wrap(broken);
     expect(prepared, contains('throw new Error('));
     expect(prepared, contains('重新导入'));
+  });
+
+  test('适配层不依赖 BigInt（应用内嵌引擎没有这个全局）', () {
+    final prelude = File('assets/sources/hgx_prelude.js').readAsStringSync();
+    // 注释里提到 BigInt 没关系，只查真正会被执行的代码。
+    final code = prelude
+        .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+        .replaceAll(RegExp(r'//[^\n]*'), '');
+    expect(code.contains('BigInt'), isFalse);
   });
 }
