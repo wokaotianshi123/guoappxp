@@ -925,6 +925,26 @@ function pickSources() {
     pickSourcesPanel = mask;
     var button = document.getElementById('pick-sources-btn');
     if (button) button.classList.add('active');
+    // 面板贴着「选源」按钮展开；拿不到按钮时才退回居中，
+    // 避免按文档流沉到页面底部（左下角）。
+    var modal = mask.querySelector('.modal');
+    if (modal) {
+      var width = Math.min(520, window.innerWidth - 24);
+      modal.style.width = width + 'px';
+      if (button) {
+        var rect = button.getBoundingClientRect();
+        var left = Math.min(Math.max(12, rect.right - width), window.innerWidth - width - 12);
+        modal.style.left = left + 'px';
+        modal.style.top = Math.max(12, rect.bottom + 8) + 'px';
+      } else {
+        modal.style.left = '50%';
+        modal.style.transform = 'translateX(-50%)';
+        modal.style.top = '64px';
+      }
+      var top = parseFloat(modal.style.top) || 0;
+      var maxTop = Math.max(12, window.innerHeight - modal.offsetHeight - 12);
+      if (top > maxTop) modal.style.top = maxTop + 'px';
+    }
 
     mask.addEventListener('click', function (event) {
       if (event.target === mask) closePickSources();
@@ -1355,6 +1375,59 @@ function episodesGridHTML() {
     '<div class="section" id="episodes-section">' + episodesGridInnerHTML() + '</div>';
 }
 
+// 演员页：头像 + 简介 + 合作演员 + 参演作品（脚本源 person(id)）。
+function renderActor(params) {
+  var source = params.get('source') || state.source;
+  var actorId = params.get('id') || '';
+  var fallbackName = params.get('name') || '';
+  if (!actorId) {
+    view.innerHTML = '<div class="empty">缺少演员编号</div>';
+    return Promise.resolve();
+  }
+  view.innerHTML = '<div class="loading">正在加载演员资料…</div>';
+  return api({ action: 'person', source: source, id: actorId }).then(function (data) {
+    var person = (data && data.person) || {};
+    var related = (data && data.related) || [];
+    var works = (data && data.works) || [];
+    var cards = works.map(function (drama) {
+      return (
+        '<div class="card"><a href="#/drama?id=' + encodeURIComponent(drama.id) + '">' +
+        coverHTML(drama) +
+        '<div class="title">' + escapeHTML(drama.title) + '</div>' +
+        '<div class="meta">' + escapeHTML(drama.episodes ? drama.episodes + ' 集' : '') + '</div>' +
+        '</a></div>'
+      );
+    }).join('');
+    var relatedHTML = related.length
+      ? '<div class="cast-row">' + related.map(function (actor) {
+          var href = '#/actor?source=' + encodeURIComponent(source) +
+            '&id=' + encodeURIComponent(actor.id) +
+            '&name=' + encodeURIComponent(actor.name || '');
+          return '<a class="cast-chip" href="' + escapeHTML(href) + '">' +
+            (actor.avatar
+              ? '<img loading="lazy" src="' + escapeHTML(actor.avatar) + '" alt="" onerror="this.style.display=\'none\'">'
+              : '') +
+            '<span>' + escapeHTML(actor.name) + '</span></a>';
+        }).join('') + '</div>'
+      : '';
+    view.innerHTML =
+      '<div class="actor-page">' +
+        '<div class="actor-head">' +
+          (person.avatar
+            ? '<img class="actor-avatar" loading="lazy" src="' + escapeHTML(person.avatar) + '" alt="">'
+            : '<div class="actor-avatar placeholder">演</div>') +
+          '<div class="actor-info"><h1>' + escapeHTML(person.name || fallbackName || '演员') + '</h1>' +
+          '<div class="meta">' + escapeHTML(works.length ? works.length + ' 部作品' : '暂无作品') + '</div>' +
+          (person.intro ? '<div class="desc">' + escapeHTML(person.intro) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+        (relatedHTML ? '<div class="section-title">合作演员</div>' + relatedHTML : '') +
+        '<div class="section-title">参演作品</div>' +
+        (cards ? '<div class="grid">' + cards + '</div>' : '<div class="empty">暂无作品</div>') +
+      '</div>';
+  });
+}
+
 // 底部详情区：海报 + 简介 + 元信息 + 切换播放源（同一剧在其它站源的副本）。
 function detailSectionHTML() {
   var drama = state.drama;
@@ -1377,6 +1450,21 @@ function detailSectionHTML() {
   var peerSection = copies.length
     ? '<div class="chips"><span class="chips-label">切换播放源：</span>' + peerChips + '</div>'
     : '';
+  var cast = Array.isArray(drama.cast) ? drama.cast.slice(0, 12) : [];
+  var castSection = cast.length
+    ? '<div class="cast-row"><span class="chips-label">演员：</span>' +
+        cast.map(function (actor) {
+          var href = '#/actor?source=' + encodeURIComponent(ownSource) +
+            '&id=' + encodeURIComponent(actor.id) +
+            '&name=' + encodeURIComponent(actor.name || '');
+          return '<a class="cast-chip" href="' + escapeHTML(href) + '">' +
+            (actor.avatar
+              ? '<img loading="lazy" src="' + escapeHTML(actor.avatar) + '" alt="" onerror="this.style.display=\'none\'">'
+              : '') +
+            '<span>' + escapeHTML(actor.name) + '</span></a>';
+        }).join('') +
+      '</div>'
+    : '';
   var seasons = state.seasons || [];
   var seasonSection =
     '<div id="season-chips">' + seasonChipsHTML(drama, seasons) + '</div>';
@@ -1390,6 +1478,7 @@ function detailSectionHTML() {
     '<div class="meta" style="color:var(--muted)">共 ' + (state.chapters || []).length + ' 集' +
     (drama.source ? ' · ' + escapeHTML(sourceLabel(drama.source)) : '') + '</div>' +
     seasonSection +
+    castSection +
     peerSection +
     '</div></div></div>'
   );
@@ -6166,6 +6255,8 @@ function render() {
     task = renderWatch(params.get('id') || '', '', params.get('source') || '');
   } else if (current.path === 'play') {
     task = renderWatch(params.get('id') || '', Number(params.get('index') || 0), params.get('source') || '');
+  } else if (current.path === 'actor') {
+    task = renderActor(params);
   } else if (current.path === 'favorites') {
     task = renderFavorites(params.get('tab') || '');
   } else if (current.path === 'custom-sources') {
