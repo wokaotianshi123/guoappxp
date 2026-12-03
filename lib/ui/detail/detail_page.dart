@@ -743,6 +743,11 @@ class _DetailPageState extends State<DetailPage> {
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
             child: _enter(3, _description(drama, m)),
           ),
+        if (details.cast.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: desktop ? 22 : 20),
+            child: _enter(4, _castRow(details.cast)),
+          ),
         if (details.warning.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
