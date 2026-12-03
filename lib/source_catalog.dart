@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'core_bridge.dart';
 import 'models.dart';
 import 'ranking_models.dart';
@@ -16,11 +18,16 @@ String categoryName(String name) {
 }
 
 class SourceCatalog {
-  SourceCatalog(this.repository, this.source);
+  SourceCatalog(this.repository, this.source, {this.onBoardsChanged});
   final AppRepository repository;
   final SourceSite source;
+
+  /// 榜单异步到达时通知界面刷新页签（脚本源的榜单可能要等运行时装载）。
+  final void Function()? onBoardsChanged;
   List<CatalogCategory> _remote = const [];
   List<RankingBoard> _boards = const [];
+  Future<void>? _boardsLoading;
+  int _boardsGeneration = 0;
 
   static const recommendGenre = 'find_drama';
 
@@ -50,13 +57,25 @@ class SourceCatalog {
   }
 
   Future<void> loadCategories({bool force = false}) async {
+    // 榜单与分类互不依赖：脚本源首次装载慢时，榜单拿不到不该把分类条一起
+    // 拖住（以前先 await 榜单，Android 上超时会让页签迟迟只剩「全部」）。
+    _boardsLoading ??= _loadBoards();
+    _remote = await repository.categories(source.id, force: force);
+  }
+
+  Future<void> _loadBoards() async {
+    final generation = ++_boardsGeneration;
     try {
-      _boards = [
+      final rows = [
         for (final board in await repository.rankingBoards())
           if (board.source == source.id) board,
       ];
-    } catch (_) {}
-    _remote = await repository.categories(source.id, force: force);
+      _boards = rows;
+      onBoardsChanged?.call();
+    } catch (_) {
+    } finally {
+      if (generation == _boardsGeneration) _boardsLoading = null;
+    }
   }
 
   Future<RankingPage> ranking(

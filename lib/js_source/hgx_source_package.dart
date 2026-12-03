@@ -47,6 +47,39 @@ class HgxSourcePackage {
   String get description => (manifest['description'] ?? '').toString();
   String get author => (manifest['author'] ?? '').toString();
 
+  /// `manifest.catalog` 声明的分类（`shortcuts` + `channels`，跳过图文频道）。
+  ///
+  /// 口径与 prelude 的 `__hgxClassesOf` 一致：分类条本来就该等于 manifest 里
+  /// 写的那几条，JS 侧拿不到结果时（引擎差异、`home()` 抛错）用这份兜底，
+  /// 免得分类条只剩一个「全部」。
+  List<({String id, String name})> get catalogCategories {
+    final catalog = manifest['catalog'];
+    if (catalog is! Map) return const [];
+    final rows = <({String id, String name})>[];
+    final seen = <String>{};
+    void push(Object? row, String? kind) {
+      if (row is! Map) return;
+      final rawId = row['id'];
+      if (rawId == null) return;
+      final id = rawId.toString();
+      if (id.isEmpty || seen.contains(id)) return;
+      final effective = kind ?? row['kind']?.toString() ?? '';
+      if (effective == 'post') return;
+      final label = (row['label'] ?? row['name'] ?? id).toString().trim();
+      if (label.isEmpty) return;
+      seen.add(id);
+      rows.add((id: id, name: label));
+    }
+
+    for (final row in catalog['shortcuts'] as List? ?? const []) {
+      push(row, 'video');
+    }
+    for (final row in catalog['channels'] as List? ?? const []) {
+      push(row, row is Map ? row['kind']?.toString() : null);
+    }
+    return rows;
+  }
+
   /// 解析用户给的文本：裸 JSON、`hghubx-src://` 分享口令、或裸 Base64。
   ///
   /// 每次导入（包括普通 4MB 脚本）都会先走这里，所以按「首字符」快速排除：

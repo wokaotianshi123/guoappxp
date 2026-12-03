@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'core_bridge.dart';
 import 'drama_feed.dart';
+import 'js_source/js_source_models.dart';
 import 'local_store.dart';
 import 'models.dart';
 import 'ranking_models.dart';
@@ -99,7 +100,11 @@ class ExploreFeed extends ChangeNotifier {
       _catalog = null;
       return;
     }
-    final catalog = _catalog = SourceCatalog(repository, SourceSite.byId(id));
+    final catalog = _catalog = SourceCatalog(
+      repository,
+      SourceSite.byId(id),
+      onBoardsChanged: _notify,
+    );
     _select(catalog.recommends ? recommendTab : CatalogCategory.all);
     unawaited(_loadCategories(catalog));
   }
@@ -107,14 +112,33 @@ class ExploreFeed extends ChangeNotifier {
   Future<void> _loadCategories(
     SourceCatalog catalog, {
     bool force = false,
+    bool retry = true,
   }) async {
+    var failed = false;
     try {
       await catalog.loadCategories(force: force);
-    } catch (_) {}
+    } catch (_) {
+      failed = true;
+    }
     if (_disposed || catalog != _catalog) return;
     _prefetch();
     _notify();
+    // 冷启动时脚本源（尤其 Android 上装载 100KB 级 HGHubX 适配层）偶尔会
+    // 第一次就超时，分类条只剩「全部」，而后面手动刷新又能出来。失败或只
+    // 拿到「全部」时补一次延迟重试，用户不用自己去下拉。
+    final empty =
+        catalog.categories.length <= 1 && isJsSourceId(catalog.source.id);
+    if ((failed || empty) && retry && !_categoryRetryScheduled) {
+      _categoryRetryScheduled = true;
+      Future<void>.delayed(const Duration(milliseconds: 1200), () async {
+        _categoryRetryScheduled = false;
+        if (_disposed || catalog != _catalog) return;
+        await _loadCategories(catalog, force: true, retry: false);
+      });
+    }
   }
+
+  bool _categoryRetryScheduled = false;
 
   void _select(CatalogCategory tab) {
     if (recommending) unawaited(repository.cancelRecommendations());

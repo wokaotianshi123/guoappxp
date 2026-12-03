@@ -85,6 +85,49 @@ void main() {
     });
   });
 
+  group('清单分类', () {
+    test('shortcuts 与 channels 按声明顺序摊平，跳过图文频道', () {
+      final package = HgxSourcePackage.tryParse(
+        packageJson(
+          data: {
+            ...manifest(),
+            'catalog': {
+              'shortcuts': [
+                {'id': 'newest', 'label': '最近上新'},
+                {'id': 'recommend', 'label': '热门推荐'},
+              ],
+              'channels': [
+                {'id': 'ai-duanju', 'label': 'AI成人短剧', 'kind': 'video'},
+                {'id': 'remen-chigua', 'label': '吃瓜视频', 'kind': 'post'},
+                {'id': 'newest', 'label': '重复项'},
+              ],
+            },
+          },
+        ),
+      )!;
+      expect(
+        [for (final row in package.catalogCategories) '${row.id}=${row.name}'],
+        ['newest=最近上新', 'recommend=热门推荐', 'ai-duanju=AI成人短剧'],
+      );
+    });
+
+    test('没有 catalog 时返回空表（交给脚本自己的 home）', () {
+      final data = manifest()..remove('catalog');
+      final package = HgxSourcePackage.tryParse(packageJson(data: data))!;
+      expect(package.catalogCategories, isEmpty);
+    });
+
+    test('真实 hg.json 的分类与 prelude 一致', () {
+      final file = File('C:/Users/Administrator/Desktop/hg.json');
+      if (!file.existsSync()) return;
+      final package = HgxSourcePackage.tryParse(file.readAsStringSync())!;
+      expect(
+        [for (final row in package.catalogCategories) row.id],
+        ['newest', 'recommend', 'ai-duanju', 'ai-manju', 'original'],
+      );
+    });
+  });
+
   group('转换', () {
     test('toScript 写出的脚本能被 parseJsSourceMeta 认出', () {
       final package = HgxSourcePackage.tryParse(packageJson())!;

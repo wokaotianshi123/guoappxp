@@ -5,6 +5,7 @@ import '../danmaku_models.dart';
 import '../models.dart';
 import '../ranking_models.dart';
 import 'catpaw_js_runtime.dart';
+import 'hgx_source_package.dart';
 import 'js_source_diagnostics.dart';
 import 'js_source_models.dart';
 import 'js_source_service.dart';
@@ -144,19 +145,39 @@ class JsSourceGateway {
 
   // ---------------------------------------------------------------- 目录
 
-  Future<List<CatalogCategory>> categories(String source) => _guard(() async {
-    final runtime = await _runtime(source, 'catalog');
-    final home = await runtime.home(filter: _isHongguo(source));
-    final rows = <CatalogCategory>[];
-    final seen = <String>{};
-    for (final item in home.classes) {
-      final id = item['type_id']?.toString().trim() ?? '';
-      final name = item['type_name']?.toString().trim() ?? '';
-      if (id.isEmpty || name.isEmpty || !seen.add(id)) continue;
-      rows.add(CatalogCategory(id, name));
-    }
-    return rows;
-  });
+  Future<List<CatalogCategory>> categories(String source) async {
+    // HGhubX 的分类是 manifest 的静态声明（prelude 的 spider.home 也只是把它
+    // 原样吐出来），不需要等 QuickJS 装载完再去问脚本。Android 上适配层体积
+    // 大、首次装载容易被取消或超时，等运行时就会让分类条只剩「全部」。
+    final declared = _declaredCategories(source);
+    if (declared.isNotEmpty) return declared;
+    return _guard(() async {
+      final runtime = await _runtime(source, 'catalog');
+      final home = await runtime.home(filter: _isHongguo(source));
+      final rows = <CatalogCategory>[];
+      final seen = <String>{};
+      for (final item in home.classes) {
+        final id = item['type_id']?.toString().trim() ?? '';
+        final name = item['type_name']?.toString().trim() ?? '';
+        if (id.isEmpty || name.isEmpty || !seen.add(id)) continue;
+        rows.add(CatalogCategory(id, name));
+      }
+      return rows;
+    });
+  }
+
+  /// HGhubX 源包里 manifest 声明的分类。只在源包确实是 HGhubX 且声明了分类
+  /// 时返回非空，其它脚本一律走原来的运行时链路。
+  List<CatalogCategory> _declaredCategories(String source) {
+    final script = _scriptOf(source);
+    if (script == null) return const [];
+    final package = HgxSourcePackage.fromScript(script);
+    if (package == null) return const [];
+    return [
+      for (final row in package.catalogCategories)
+        CatalogCategory(row.id, row.name),
+    ];
+  }
 
   Future<CatalogPage> catalog(
     String source,
