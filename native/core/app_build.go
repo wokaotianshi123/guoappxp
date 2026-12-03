@@ -1,6 +1,9 @@
 package core
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 var errNativeBuildSource = errors.New("当前版本不包含此站源")
 
@@ -17,9 +20,19 @@ func nativeSourceAvailable(source string) bool {
 }
 
 func nativeDramaAvailable(drama LibraryDrama) bool {
+	// 脚本沙箱源（py: / js:）的 id 形如 py:91dj:3532，不在 provider 注册表里。
+	// 封面等 core 能力仍要按 drama 维度放行，否则请求会在授权阶段被拒，表现为封面全白。
+	if isSandboxSourceDramaID(drama.ID) {
+		return true
+	}
 	source, _, valid := SplitProviderDramaID(drama.ID)
 	return valid && nativeSourceAvailable(source) &&
 		(drama.Source == "" || canonicalProviderSource(drama.Source) == source)
+}
+
+func isSandboxSourceDramaID(id string) bool {
+	trimmed := strings.TrimSpace(id)
+	return strings.HasPrefix(trimmed, "py:") || strings.HasPrefix(trimmed, "js:")
 }
 
 func nativeChapterAvailable(drama LibraryDrama, chapter Chapter) bool {
