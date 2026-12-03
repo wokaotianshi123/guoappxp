@@ -727,6 +727,9 @@ class JsRoute {
 String normalizeCover(String raw) {
   final value = raw.trim();
   if (value.isEmpty) return '';
+  // HGhubX 源声明了加密封面时，prelude 会把地址包成 `hgxpic://…`，由
+  // `HgxCoverCache` 本地下载解密，这里不能当成非法地址丢掉。
+  if (value.startsWith('hgxpic://')) return value;
   if (value.startsWith('//')) return 'https:$value';
   if (!value.startsWith('http://') && !value.startsWith('https://')) {
     return '';

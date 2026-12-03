@@ -1,12 +1,12 @@
 // 手工验证脚本（不参与正式测试）：把 hg.json 走一遍真实导入 + 装载流程，
-// 产出一段可在 Node 里求值的脚本，用来核对适配层拼装是否正确。
+// 产出一段可在 Node / QuickJS 里求值的脚本，用来核对适配层拼装是否正确。
 //
-//   dart run tool/hgx_stage.dart <hg.json> <输出.js>
-import 'dart:convert';
+//   dart run tool/hgx_stage.dart <hg.json> [输出.js]
+//
+// 拼装直接用 HgxScriptBuilder（和线上同一个实现），避免两套代码各自漂移。
 import 'dart:io';
-import 'dart:math';
 
-import 'package:duanju_app/js_source/hgx_async_transform.dart';
+import 'package:duanju_app/js_source/hgx_script_builder.dart';
 import 'package:duanju_app/js_source/hgx_source_package.dart';
 
 void main(List<String> args) {
@@ -28,26 +28,8 @@ void main(List<String> args) {
   stdout.writeln(
     'round-trip: ${roundTrip?.id} / ${roundTrip?.name} / code=${roundTrip?.code.length}',
   );
-  final manifestJson = jsonEncode(package.manifest);
   final prelude = File('assets/sources/hgx_prelude.js').readAsStringSync();
-  final rewritten = HgxAsyncTransform.apply(package.code);
-  final entropy = base64Url.encode(List<int>.generate(32, (_) => Random().nextInt(256))).replaceAll('=', '');
-  final staged = [
-    '(function () {',
-    prelude,
-    'var __hgxEntropy = ${jsonEncode(entropy)};',
-    'var __hgxBootHost = __hgxCreateHost($manifestJson);',
-    'var __hgxBootModule = { exports: {} };',
-    '(function (module, exports, host) {',
-    rewritten,
-    '})(__hgxBootModule, __hgxBootModule.exports, __hgxBootHost);',
-    'var __hgxBootSource = (__hgxBootModule.exports && Object.keys(__hgxBootModule.exports).length)',
-    '  ? __hgxBootModule.exports',
-    '  : (globalThis.source || __hgxBootModule.exports);',
-    'globalThis.spider = __hgxMount($manifestJson, __hgxBootSource);',
-    '})();',
-    '',
-  ].join('\n');
+  final staged = HgxScriptBuilder.build(script, prelude);
   File(output).writeAsStringSync(staged);
   stdout.writeln('staged ${staged.length} chars -> $output');
 }

@@ -22,6 +22,7 @@ import 'webview_bridge.dart';
 import 'source_account.dart';
 import 'source_modules.dart';
 import 'js_source/js_source_gateway.dart';
+import 'js_source/hgx_cover_cipher.dart';
 import 'py_source/py_source_gateway.dart';
 
 typedef _NativeRequest = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -974,6 +975,7 @@ class NativeRepository extends AppRepository {
   Future<void> clearCache() async {
     await _call({'action': 'clearCache'});
     _coverPaths.clear();
+    unawaited(HgxCoverCache.clear());
   }
 
   @override
@@ -1680,6 +1682,15 @@ class NativeRepository extends AppRepository {
       _coverPaths.remove(key);
     }
     final epoch = access?.profileEpoch;
+    // HGhubX 源声明了 media.imageDecrypt 时，封面是加密的，内核的下载链路
+    // 认不出来，本地解密后直接给出一份缓存文件。
+    final sealed = HgxSealedImage.tryParse(drama.cover);
+    if (sealed != null) {
+      _authorize(drama.source);
+      final decrypted = await HgxCoverCache.load(sealed, force: force);
+      if (epoch != access?.profileEpoch) throw AppFailure('用户已切换，请重新操作');
+      return _rememberCover(key, decrypted);
+    }
     final result = await _call({
       'action': 'cover',
       'drama': drama.toJson(),

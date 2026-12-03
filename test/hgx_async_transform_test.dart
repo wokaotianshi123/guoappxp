@@ -136,4 +136,71 @@ function load(url) {
       );
     });
   });
+
+  group('真实插件的常见写法', () {
+    test('try/catch 里发请求：await 补在 try 内，函数变 async', () {
+      const source = '''
+function probe(origin) {
+  try {
+    const resp = host.fetch({ url: origin + "/" });
+    if (resp.ok) return resp.text;
+  } catch (_) { /* ignore */ }
+  return "";
+}
+''';
+      final out = HgxAsyncTransform.apply(source);
+      expect(out, contains('async function probe('));
+      expect(out, contains('const resp = await host.fetch('));
+    });
+
+    test('嵌套函数：内层 async，外层补 await', () {
+      const source = '''
+function outer(url) {
+  function inner() {
+    return host.fetch({ url: url }).text;
+  }
+  return inner();
+}
+''';
+      final out = HgxAsyncTransform.apply(source);
+      expect(out, contains('async function outer('));
+      expect(out, contains('async function inner('));
+      expect(out, contains('return await inner()'));
+    });
+
+    test('方法之间用 module.exports 互相调用', () {
+      const source = '''
+module.exports = {
+  videos({ cate, page = 1 }) {
+    return host.fetch({ url: "/v?cate=" + cate + "&page=" + page }).text;
+  },
+  category({ cate, page = 1, sort }) {
+    if (cate === "original") {
+      return module.exports.videos({ cate: "all", page });
+    }
+    return module.exports.videos({ cate: cate, page });
+  },
+};
+''';
+      final out = HgxAsyncTransform.apply(source);
+      expect(out, contains('async videos('));
+      expect(out, contains('async category('));
+      expect(out, contains('return await module.exports.videos('));
+    });
+
+    test('对象字面量里的普通字段不会被当成方法', () {
+      const source = '''
+module.exports = {
+  meta: { id: "x", name: "y" },
+  home() {
+    return host.fetch({ url: "/" });
+  },
+};
+''';
+      final out = HgxAsyncTransform.apply(source);
+      expect(out, contains('async home('));
+      expect(out, contains('id: "x"'));
+      expect(out, isNot(contains('async meta')));
+    });
+  });
 }

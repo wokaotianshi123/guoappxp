@@ -1624,10 +1624,69 @@ function __hgxCreateHost(manifest) {
 
 // ---------------------------------------------------------------- 与沙箱对接
 
+/// 封面加密（`manifest.media.imageDecrypt`）。参考宿主是 Rust 外壳，封面统一
+/// 走 `/img` 代理：下载原始字节，不是已知图片格式就按源包声明的参数解一次。
+/// 沙箱没有图片代理，所以把 key/iv 编进地址，交给 Dart 侧 `HgxCoverCache`
+/// 下载 + AES-128-CBC 解密，其余链路（缓存、失败重试）完全不变。
+var __HGX_IMAGE_CIPHER = null;
+
+/// 16 字节密钥/IV：16 个 ASCII 字符按字面量用，其它情况按 Base64 解（与参考
+/// 实现的 `decode_16_bytes` 同一套口径），最后统一输出成 URL 安全的 Base64。
+function __hgxKey16(raw) {
+  var text = String(raw == null ? '' : raw).trim();
+  if (!text) return '';
+  var bytes = null;
+  if (text.length === 16 && /^[\x20-\x7e]{16}$/.test(text)) {
+    bytes = [];
+    for (var i = 0; i < 16; i++) bytes.push(text.charCodeAt(i));
+  } else {
+    try {
+      var decoded = __hgxB64Decode(text);
+      if (decoded && decoded.length === 16) bytes = decoded;
+    } catch (_) {
+      bytes = null;
+    }
+  }
+  if (!bytes || bytes.length !== 16) return '';
+  return __hgxB64Encode(bytes, true, false);
+}
+
+function __hgxUseCoverCipher(manifest) {
+  // 同一个 JS 上下文可能先后装载不同的源，先清掉上一个源留下的参数。
+  __HGX_IMAGE_CIPHER = null;
+  var media = manifest && typeof manifest === 'object' ? manifest.media : null;
+  var config = media && typeof media === 'object' ? media.imageDecrypt : null;
+  if (!config || typeof config !== 'object') return;
+  var algorithm = String(config.algorithm || '').toLowerCase();
+  if (algorithm !== 'aes-128-cbc') return;
+  var key = __hgxKey16(config.key);
+  var iv = __hgxKey16(config.iv);
+  if (!key || !iv) return;
+  // 参考实现的取图请求把 Referer 固定成源站根地址，这里一并带过去，
+  // 免得封面在防盗链的 CDN 上被 403。
+  var origins = (manifest.network && manifest.network.origins) || [];
+  var base = String(origins[0] || '').replace(/\/+$/, '');
+  var referer = /^https?:\/\//i.test(base) ? base + '/' : '';
+  __HGX_IMAGE_CIPHER = { key: key, iv: iv, referer: referer };
+}
+
+function __hgxSealImage(url) {
+  var cipher = __HGX_IMAGE_CIPHER;
+  var value = String(url == null ? '' : url).trim();
+  if (!cipher) return value;
+  if (value.indexOf('hgxpic://') === 0) return value;
+  if (value.indexOf('//') === 0) value = 'https:' + value;
+  if (!/^https?:\/\//i.test(value)) return value;
+  var sealed = 'hgxpic://aes128cbc.' + cipher.key + '.' + cipher.iv + '.' +
+    __hgxB64Encode(value, true, false);
+  if (cipher.referer) sealed += '.' + __hgxB64Encode(cipher.referer, true, false);
+  return sealed;
+}
+
 function __hgxCoverOf(value) {
   if (!value) return '';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'object' && value.url) return String(value.url);
+  if (typeof value === 'string') return __hgxSealImage(value);
+  if (typeof value === 'object' && value.url) return __hgxSealImage(String(value.url));
   return '';
 }
 
@@ -1635,18 +1694,60 @@ function __hgxSanitize(text) {
   return String(text == null ? '' : text).replace(/[$#]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/// 列表字段在不同接口里叫 `items` / `list` / `videos` / `results`，逐个试。
+function __hgxListOf(value) {
+  if (!value) return null;
+  if (Object.prototype.toString.call(value) === '[object Array]') return value;
+  if (typeof value !== 'object') return null;
+  var keys = ['items', 'list', 'videos', 'results'];
+  for (var i = 0; i < keys.length; i++) {
+    if (Object.prototype.toString.call(value[keys[i]]) === '[object Array]') {
+      return value[keys[i]];
+    }
+  }
+  return null;
+}
+
 function __hgxItemsOf(result) {
-  if (!result || typeof result !== 'object') return [];
-  if (Object.prototype.toString.call(result) === '[object Array]') return result;
-  if (Object.prototype.toString.call(result.items) === '[object Array]') return result.items;
+  var list = __hgxListOf(result);
+  if (list) return list;
+  // 有的接口把 payload 再包一层 `data`。
+  if (result && typeof result === 'object' && result.data && result.data !== result) {
+    list = __hgxListOf(result.data);
+    if (list) return list;
+  }
   return [];
 }
 
+/// 分页：优先用接口给的页数；只给总数时按每页条数算，否则翻到第二页就没了。
 function __hgxPagesOf(result, current) {
-  var pagination = (result && result.pagination) || (result && result.meta) || {};
-  var pages = Number(pagination.pages != null ? pagination.pages : pagination.total_pages);
+  var root = result && typeof result === 'object' ? result : {};
+  var pagination = root.pagination || root.meta ||
+    (root.data && typeof root.data === 'object' ? (root.data.pagination || root.data.meta) : null) || {};
+  var pages = Number(
+    pagination.pages != null
+      ? pagination.pages
+      : pagination.total_pages != null
+        ? pagination.total_pages
+        : pagination.page_count
+  );
+  if (!isFinite(pages) || pages <= 0) {
+    var total = Number(pagination.total);
+    var size = Number(pagination.size != null ? pagination.size : pagination.limit);
+    if (isFinite(total) && total > 0) {
+      pages = Math.ceil(total / (isFinite(size) && size > 0 ? size : 20));
+    }
+  }
   if (!isFinite(pages) || pages <= 0) pages = current;
   return pages;
+}
+
+function __hgxTotalOf(result) {
+  var root = result && typeof result === 'object' ? result : {};
+  var pagination = root.pagination || root.meta ||
+    (root.data && typeof root.data === 'object' ? (root.data.pagination || root.data.meta) : null) || {};
+  var total = Number(pagination.total);
+  return isFinite(total) && total > 0 ? total : 0;
 }
 
 function __hgxRowOf(item, fallbackCategory) {
@@ -1735,7 +1836,25 @@ function __hgxClassesOf(manifest) {
   return classes;
 }
 
+/// 分类 id（`ai-duanju`）翻成 manifest 里的显示名（`AI成人短剧`）：应用侧
+/// 的分类名映射表认的是显示名，直接塞 slug 会原样显示成 `ai-duanju`。
+function __hgxLabelOf(manifest, id) {
+  var catalog = (manifest && manifest.catalog) || {};
+  var groups = [catalog.shortcuts || [], catalog.channels || []];
+  for (var g = 0; g < groups.length; g++) {
+    for (var i = 0; i < groups[g].length; i++) {
+      var row = groups[g][i] || {};
+      if (row.id != null && String(row.id) === String(id)) {
+        return String(row.label || row.name || id);
+      }
+    }
+  }
+  return String(id == null ? '' : id);
+}
+
 function __hgxMount(manifest, source) {
+  // 先登记封面加密参数：下面所有列表 / 详情行都会经过 `__hgxCoverOf`。
+  __hgxUseCoverCipher(manifest);
   var meta = {
     id: String((manifest && manifest.id) || 'hgx'),
     name: String((manifest && manifest.name) || 'HGhubX 源'),
@@ -1751,7 +1870,17 @@ function __hgxMount(manifest, source) {
   }
 
   function detailsOf(item) {
-    var episodes = Object.prototype.toString.call(item.episodes) === '[object Array]' ? item.episodes : [];
+    var raw = item && typeof item === 'object' ? item : {};
+    // 少数接口把详情再包一层（`{video: {...}}` / `{vod: {...}}`）：按有 id
+    // 的那层取，免得里面明明有分集却报「没有返回可播放的分集」。
+    if (raw.id == null && raw.video && typeof raw.video === 'object') {
+      raw = raw.video;
+    } else if (raw.id == null && raw.vod && typeof raw.vod === 'object') {
+      raw = raw.vod;
+    } else if (raw.id == null && raw.data && typeof raw.data === 'object') {
+      raw = raw.data;
+    }
+    var episodes = Object.prototype.toString.call(raw.episodes) === '[object Array]' ? raw.episodes : [];
     var parts = [];
     for (var i = 0; i < episodes.length; i++) {
       var episode = episodes[i] || {};
@@ -1763,7 +1892,7 @@ function __hgxMount(manifest, source) {
     // 有的接口只给总集数不给分集表：按 1..N 拼出可点的分集，播放时再取地址。
     if (!parts.length) {
       var total = Number(
-        item.total_episodes != null ? item.total_episodes : item.episode_count
+        raw.total_episodes != null ? raw.total_episodes : raw.episode_count
       );
       if (isFinite(total) && total > 0) {
         for (var n = 1; n <= Math.min(total, 500); n++) parts.push('第 ' + n + ' 集$' + n);
@@ -1771,21 +1900,22 @@ function __hgxMount(manifest, source) {
     }
     if (!parts.length) throw new Error('这个源没有返回可播放的分集');
     var vod = {
-      vod_id: String(item.id != null ? item.id : ''),
-      vod_name: String(item.title || ''),
+      vod_id: String(raw.id != null ? raw.id : ''),
+      vod_name: String(raw.title || raw.name || ''),
       vod_play_from: '默认线路',
       vod_play_url: parts.join('#'),
       vod_episodes: parts.length,
     };
-    var cover = __hgxCoverOf(item.cover);
+    var cover = __hgxCoverOf(raw.cover);
     if (cover) vod.vod_pic = cover;
-    if (item.description) vod.vod_content = String(item.description);
-    if (Object.prototype.toString.call(item.tags) === '[object Array]' && item.tags.length) {
-      vod.vod_tag = item.tags.slice(0, 10).join(',');
+    var description = raw.description || raw.desc || raw.intro;
+    if (description) vod.vod_content = String(description);
+    if (Object.prototype.toString.call(raw.tags) === '[object Array]' && raw.tags.length) {
+      vod.vod_tag = raw.tags.slice(0, 10).join(',');
     }
-    if (item.score) vod.vod_score = String(item.score);
-    if (item.author && typeof item.author === 'object') {
-      var authorName = String(item.author.name || item.author.nickname || '').trim();
+    if (raw.score) vod.vod_score = String(raw.score);
+    if (raw.author && typeof raw.author === 'object') {
+      var authorName = String(raw.author.name || raw.author.nickname || '').trim();
       if (authorName) vod.vod_actor = authorName;
     }
     return vod;
@@ -1815,18 +1945,21 @@ function __hgxMount(manifest, source) {
               list: __hgxRowsOf(result, ''),
               page: current,
               pagecount: __hgxPagesOf(result, current),
+              total: __hgxTotalOf(result),
               limit: size,
             };
           });
         }
         if (!has('category')) return { list: [], page: current, pagecount: current, limit: size };
+        var label = __hgxLabelOf(manifest, category);
         return __hgxCall(function () {
           return source.category({ cate: category, page: current, size: size, sort: null, jsonOnly: false });
         }).then(function (result) {
           return {
-            list: __hgxRowsOf(result, category),
+            list: __hgxRowsOf(result, label),
             page: current,
             pagecount: __hgxPagesOf(result, current),
+            total: __hgxTotalOf(result),
             limit: size,
           };
         });
@@ -1846,6 +1979,7 @@ function __hgxMount(manifest, source) {
             list: __hgxRowsOf(result, ''),
             page: current,
             pagecount: __hgxPagesOf(result, current),
+            total: __hgxTotalOf(result),
             limit: 20,
           };
         });
