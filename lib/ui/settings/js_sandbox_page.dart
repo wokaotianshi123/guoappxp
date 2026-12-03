@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../js_source/hgx_source_package.dart';
 import '../../js_source/js_source_diagnostics.dart';
 import '../../js_source/js_source_gateway.dart';
 import '../../js_source/js_source_models.dart';
@@ -265,9 +266,24 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
     }
     final bytes = await file.readAsBytes();
     if (lower.endsWith('.json')) {
+      final text = utf8.decode(bytes, allowMalformed: true);
+      // HGhubX 源包（hg.json）长得也是 JSON，但它本身就是一个源：
+      // 先按包解析，解析不动才当订阅配置处理。
+      final package = HgxSourcePackage.tryParse(text);
+      if (package != null) {
+        final result = await _service.import(text, '${package.id}.js');
+        if (!result.success) {
+          _toast('导入失败：${result.error}');
+          return;
+        }
+        JsSourceGateway.instance.refreshSources();
+        widget.store.sourcesChanged();
+        _toast('已导入 ${result.meta!.name}');
+        return;
+      }
       // 本地订阅同样先列出条目让用户挑，与网址导入一致。
       final fetch = _service.fetchLocalSubscription(
-        utf8.decode(bytes, allowMalformed: true),
+        text,
         configPath: file.path,
       );
       if (fetch.candidates.isEmpty) {
@@ -334,7 +350,8 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '脚本需符合 CatPawOpen / CatVodOpen 规范，并带有 id、name 的 meta 定义。',
+                '脚本需符合 CatPawOpen / CatVodOpen 规范，并带有 id、name 的 meta 定义。'
+                '也可以粘贴完整的 HGhubX 源包 JSON，文件名会自动按包 id 取。',
                 style: TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),
@@ -713,14 +730,16 @@ class _ImportDialog extends StatelessWidget {
             _ImportChoice(
               icon: Icons.file_open_outlined,
               title: '选择本地文件',
-              subtitle: '.js 脚本、订阅 JSON，或含配置与脚本的订阅包（zip）',
+              subtitle:
+                  '.js 脚本、HGhubX 源包（hg.json）、订阅 JSON，'
+                  '或含配置与脚本的订阅包（zip）',
               onTap: () => Navigator.pop(context, 'file'),
             ),
             const SizedBox(height: 8),
             _ImportChoice(
               icon: Icons.link_rounded,
               title: '从网址导入',
-              subtitle: '脚本直链，或订阅 JSON（里面列着若干脚本名与地址）',
+              subtitle: '脚本直链、HGhubX 源包，或订阅 JSON（里面列着若干脚本名与地址）',
               onTap: () => Navigator.pop(context, 'url'),
             ),
             const SizedBox(height: 14),
@@ -729,7 +748,9 @@ class _ImportDialog extends StatelessWidget {
               '也接受裸数组。url 可以写相对地址（./a.js、.\\a.js），按订阅'
               '所在目录解析。导出包里的 xiaoguo.json 与脚本放在同一目录：'
               '选 zip，或解压后直接选 xiaoguo.json，都会读同目录脚本，不需要'
-              '联网。填错成脚本直链时会自动按单个脚本导入。',
+              '联网。填错成脚本直链时会自动按单个脚本导入。'
+              'HGhubX 源包（hg.json / hghubx-src:// 口令）也能直接导入，'
+              '按包里的 id 落盘，同名源会被新版本覆盖。',
               style: TextStyle(
                 fontSize: 12,
                 height: 1.5,

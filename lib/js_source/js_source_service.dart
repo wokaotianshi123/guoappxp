@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'hgx_source_package.dart';
 import 'js_source_models.dart';
 import 'js_source_presets.dart';
 import 'js_signing_profile.dart';
@@ -207,15 +208,30 @@ class JsSourceService extends ChangeNotifier {
   }
 
   /// 导入脚本。文件名决定落盘名，meta.id 决定站源标识。
+  ///
+  /// 内容如果是 HGhubX v1 源包（`hg.json` 这类 JSON / 分享口令），先转成等价
+  /// 的沙箱脚本再走同一条流程：落盘名统一取 `<包 id>.js`，同一 id 的新版本
+  /// 会覆盖旧文件。
   Future<JsImportResult> import(String script, String fileName) => _withLoading(
     () async {
       var name = fileName.trim();
-      if (name.isEmpty) name = 'custom_source.js';
-      if (!name.toLowerCase().endsWith('.js')) name = '$name.js';
+      final hgx = HgxSourcePackage.tryParse(script);
+      if (hgx != null) {
+        // 沙箱按脚本里的 `id:` 认源，标识只允许 64 个字符以内的字母数字与
+        // `_.-`；HGhubX 自己放宽到 96，超长的包在这里就拦下，别等到解析 meta
+        // 时才报「无法识别」。
+        if (!RegExp(r'^[A-Za-z0-9_.-]{1,64}$').hasMatch(hgx.id)) {
+          return const JsImportResult.failed('源包 id 不合规或超过 64 个字符，沙箱无法标识这个源');
+        }
+        name = '${hgx.id}.js';
+      } else {
+        if (name.isEmpty) name = 'custom_source.js';
+        if (!name.toLowerCase().endsWith('.js')) name = '$name.js';
+      }
       if (!validJsSourceFileName(name)) {
         return const JsImportResult.failed('文件名无效，需以 .js 结尾且不能包含路径');
       }
-      final content = normalizeJsScript(script);
+      final content = normalizeJsScript(hgx?.toScript() ?? script);
       if (content.trim().isEmpty) {
         return const JsImportResult.failed('脚本内容为空');
       }
@@ -462,12 +478,17 @@ class JsSourceService extends ChangeNotifier {
     }
 
     for (final entry in files.entries) {
-      if (consumed.contains(entry.key) || !entry.key.endsWith('.js')) continue;
+      if (consumed.contains(entry.key)) continue;
+      final isScript = entry.key.endsWith('.js');
+      final isPackage = entry.key.endsWith('.json');
+      if (!isScript && !isPackage) continue;
       final name = p.posix.basename(entry.value.name);
       try {
         final script = normalizeJsScript(
           utf8.decode(entry.value.content, allowMalformed: true),
         );
+        // 包里的 .json 多半是订阅配置，只认能解析成 HGhubX 源包的那些。
+        if (isPackage && HgxSourcePackage.tryParse(script) == null) continue;
         final result = await import(script, name);
         if (result.success) {
           imported.add(result.meta!);
@@ -509,6 +530,9 @@ class JsSourceService extends ChangeNotifier {
       } catch (_) {
         continue;
       }
+      // HGhubX 源包本身就是一个源，不是订阅配置（它的 `code` 字段会被
+      // 「映射写法」误当成一条地址）。
+      if (HgxSourcePackage.tryParse(text) != null) continue;
       if (parseLocalSubscription(text).isEmpty) continue;
       return (key: key, text: text);
     }
@@ -555,6 +579,21 @@ class JsSourceService extends ChangeNotifier {
       return SubscriptionFetch.failed('订阅拉取失败：$error');
     }
     final text = utf8.decode(downloaded.bytes, allowMalformed: true);
+    // HGhubX 源包本身就是单个源，别再往里找订阅条目（它的 `code` 字段会被
+    // 「映射写法」误当成一条地址）。
+    final package = HgxSourcePackage.tryParse(text);
+    if (package != null) {
+      return SubscriptionFetch(
+        candidates: [
+          SubscriptionCandidate(
+            name: package.name,
+            url: url.trim(),
+            detail: 'HGhubX 源包',
+          ),
+        ],
+        fromSubscription: false,
+      );
+    }
     final entries = parseJsSubscription(text, base: downloaded.uri);
     if (entries.isEmpty) {
       // 不是订阅，是单个脚本直链。
@@ -740,6 +779,15 @@ class JsSourceService extends ChangeNotifier {
       return JsSubscriptionResult.failed('订阅拉取失败：$error');
     }
     final text = utf8.decode(downloaded.bytes, allowMalformed: true);
+    // HGhubX 源包：本身就是单个源，直接按包导入。
+    final package = HgxSourcePackage.tryParse(text);
+    if (package != null) {
+      final single = await import(text, '${package.id}.js');
+      if (single.success) {
+        return JsSubscriptionResult(imported: [single.meta!], failed: const []);
+      }
+      return JsSubscriptionResult.failed(single.error);
+    }
     // 相对地址要按订阅 JSON 自己的位置解析：订阅放在 /subs/list.json 时，
     // `./a.js` 指 /subs/a.js，而不是 App 的当前目录。用重定向后的最终地址，
     // 免得短链跳转后目录对不上。
@@ -778,6 +826,14 @@ class JsSourceService extends ChangeNotifier {
     String text, {
     String? configPath,
   }) async {
+    final package = HgxSourcePackage.tryParse(text);
+    if (package != null) {
+      final single = await import(text, '${package.id}.js');
+      if (single.success) {
+        return JsSubscriptionResult(imported: [single.meta!], failed: const []);
+      }
+      return JsSubscriptionResult.failed(single.error);
+    }
     final entries = parseLocalSubscription(text);
     if (entries.isEmpty) {
       return JsSubscriptionResult.failed('不是可识别的订阅配置（需要 sources 或 url）');

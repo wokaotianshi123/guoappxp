@@ -73,3 +73,6 @@ flutter:
     # HGhub（HPP 1.0）插件的沙箱适配层：把 hg.* 宿主 API 映射到沙箱能力，
     # 并把插件导出的能力命名空间翻译成沙箱的 spider 契约。
     - assets/sources/hpp_prelude.js
+    # HGhubX v1 源包（hg.json）的沙箱适配层：实现 host.fetch / htmlQuery /
+    # crypto / storage，并把包里的 module.exports 翻译成 spider 契约。
+    - assets/sources/hgx_prelude.js

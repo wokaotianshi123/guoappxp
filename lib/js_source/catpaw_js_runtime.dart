@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'hongguo_guest_session.dart';
 import 'hongguo_account_session.dart';
 import 'hongguo_playback_profile.dart';
+import 'hgx_adapter.dart';
 import 'hpp_adapter.dart';
 import 'safe_jscore_runtime.dart';
 
@@ -216,7 +217,11 @@ class CatPawJsRuntime {
     _injectGlobals();
     // HGhub（HPP）插件在求值前过适配层：ES Module 导出改写 + `hg.*` 宿主 API。
     // 普通脚本源不含 `export`，这里会原样返回。
-    final prepared = await HppSandboxAdapter.wrap(script);
+    // HGhubX 源包（hg.json）走另一条适配层：异步改写 + `host.*` 宿主 API。
+    // 两条判据互不重叠，都不命中的普通脚本一字不改。
+    final prepared = HgxSandboxAdapter.looksLikeHgx(script)
+        ? await HgxSandboxAdapter.wrap(script)
+        : await HppSandboxAdapter.wrap(script);
     if (_isDisposed) throw StateError('CatPawJsRuntime 已被释放');
     final result = _rt.evaluate(prepared);
     if (result.isError) {
