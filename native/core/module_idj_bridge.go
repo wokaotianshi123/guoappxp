@@ -173,14 +173,17 @@ const idjBridgeSource = `
 					var episode = episodes[j] || {};
 					index++;
 					var episodeId = __text(episode.id);
+					// AI 子源按集号取流；个别剧集插件不给 id 或给 0，用线路内序号兜底。
+					if (episodeId === '' || episodeId === '0') episodeId = String(j + 1);
+					var route = { line: lineName, episodeId: episodeId, seriesId: __text(sourceId) };
 					var key = lineName + '\u0001' + episodeId;
-					__routes[key] = { line: lineName, episodeId: episodeId, seriesId: __text(sourceId) };
+					__routes[key] = route;
 					var episodeName = __text(episode.name) || ('第 ' + index + ' 集');
 					chapters.push({
 						id: __chapterId(__text(sourceId), String(index)),
 						source: __source,
 						title: lineName && lines.length > 1 ? lineName + ' · ' + episodeName : episodeName,
-						videoUrl: 'idj:' + encodeURIComponent(key),
+						videoUrl: 'idj:' + encodeURIComponent(JSON.stringify(route)),
 						currentEpisode: index
 					});
 				}
@@ -206,8 +209,17 @@ const idjBridgeSource = `
 			if (videoUrl.indexOf('idj:') !== 0) {
 				throw new Error('该集缺少播放标识');
 			}
-			var key = decodeURIComponent(videoUrl.substring(4));
-			var route = __routes[key] || { line: '', episodeId: '', seriesId: '' };
+			var raw = decodeURIComponent(videoUrl.substring(4));
+			// 线路信息直接随分集地址走，模块实例被回收重建后也不会丢。
+			var route = null;
+			if (raw.charAt(0) === '{') {
+				try {
+					route = JSON.parse(raw);
+				} catch (error) {
+					route = null;
+				}
+			}
+			if (!route) route = __routes[raw] || { line: '', episodeId: '', seriesId: '' };
 			// idj 的 play 签名是 {line, episodeId, id}，其中 id 是**剧集 id**；
 			// 之前把 episodeId 当 id 传，插件按剧 id 查不到就报「短视频不存在」。
 			var result = (await __idj.play({ line: route.line, episodeId: route.episodeId, id: route.seriesId || route.episodeId })) || {};
