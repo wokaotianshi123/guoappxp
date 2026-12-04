@@ -13,10 +13,16 @@
 **本地服务版（网页端「JS 沙箱」）**
 
 - **能导入 hg.json 了**：以前 `.json` 一律当订阅配置，hg.json 会被拆成「一堆脚本地址」或直接报「不是可识别的订阅配置」。现在三种入口（选文件 / 填网址 / 订阅包内的条目）都先按 HGhubX 源包解析，转成与 App 完全一致的带标记 `.js` 落盘，文件名统一为 `<包 id>.js`。
-- **Worker 里就地跑 HGhubX**：`js-sandbox-worker.js` 认出包标记后，用 `importScripts('/web/hgx-prelude.js')` 装适配层、执行 `module.exports`、把能力表挂成 CatPaw `spider`（浏览器引擎原生支持 async/await，不需要 App 端那份异步改写）。
+- **Worker 里就地跑 HGhubX**：`js-sandbox-worker.js` 认出包标记后，用 `importScripts('/web/hgx-prelude.js')` 装适配层、执行 `module.exports`、把能力表挂成 CatPaw `spider`。
+- **插件先改成 async/await 再执行（这一版才真的能跑）**：`host.fetch` 在沙箱里只能是 Promise，而 HGhubX 插件全是同步写法——`const resp = host.fetch({...}); resp.headers['x-hg-public-json']`。上一版直接把插件塞进 Worker，`resp` 是个 Promise，读 `resp.headers` 就是 `Cannot read properties of undefined (reading 'x-hg-public-json')`。现在 Worker 先用 `web/hgx-async-transform.js` 把会发请求的函数改成 `async`、在调用点补 `await`，再执行；改写不动的写法（例如把 `host.fetch` 塞进箭头函数）会给出可读原因，而不是那个诡异报错。
+- **改写器不复制逻辑**：`web/hgx-async-transform.js` 是 `lib/js_source/hgx_async_transform.dart` 的 ES5 移植，两份输出必须逐字一致。新增 `test/hgx_async_transform_js_parity_test.dart`：用 Windows 自带的 JScript 真跑网页那份，与 Dart 版比对改写结果、以及改写失败时的行号与符号；另外用真实的 `hg.json` 插件验过一次，两份输出 SHA-256 相同（35413 字符 / 5 个 async 函数 / 64 处 await）。
 - **分类条有静态兜底**：`/api/js/sources` 会给 HGhubX 源带上一份 `manifest.catalog` 分类（跳过图文频道），Worker 装载慢或报错时前端直接用它画页签，不会再只剩「全部」。
 - **适配层不复制逻辑**：`web/hgx-prelude.js` 与 `assets/sources/hgx_prelude.js` 字节一致，`scripts/build_web.py` 出包前统一复制，native/server 的 test 守住两份一致。
-- 新增 Go 单测：包解析（裸 JSON / 分享口令 / 拒绝普通脚本）、转换后 meta 与分类、安装落盘与扫描、适配层副本一致性。
+- 新增 Go 单测：包解析（裸 JSON / 分享口令 / 拒绝普通脚本）、转换后 meta 与分类、安装落盘与扫描、适配层副本一致性、改写器随 exe embed 且保持 ES5。
+
+**内置在线仓库**
+
+- 爱短剧订阅地址改成 `https://xduo.bbroot.com/idj/duo.json`（原 `https://xduo.bbroot.com/idj/duanju.json`）。旧地址归入历史内置地址，只保存着全默认配置的老用户启动时会自动升到新地址，自己加过仓库的配置不动。
 
 ## 2.1.28+156
 

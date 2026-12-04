@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// 真实的 iDuanJu 订阅样本（截取自 https://xduo.bbroot.com/idj/duanju.json）。
+// 真实的 iDuanJu 订阅样本（截取自 https://xduo.bbroot.com/idj/duo.json）。
 // 关键特征：顶层是 plugins 而不是 modules；条目只有 manifest 地址，没有
 // repo/tag/sha256；manifest 可以是相对订阅地址的路径。
 const idjSampleSubscription = `{
@@ -71,7 +71,7 @@ func TestParseModuleIndexAcceptsIDJSubscription(t *testing.T) {
 	}
 	entries, err := parseModuleIndexWithBase(
 		[]byte(idjSampleSubscription),
-		"https://xduo.bbroot.com/idj/duanju.json",
+		"https://xduo.bbroot.com/idj/duo.json",
 	)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
@@ -115,7 +115,7 @@ func TestParseModuleIndexAcceptsIDJSubscription(t *testing.T) {
 func TestIDJEntriesAreUsable(t *testing.T) {
 	entries, err := parseModuleIndexWithBase(
 		[]byte(idjSampleSubscription),
-		"https://xduo.bbroot.com/idj/duanju.json",
+		"https://xduo.bbroot.com/idj/duo.json",
 	)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)

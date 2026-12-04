@@ -181,3 +181,58 @@ func TestHgxPreludeCopyMatchesAppAsset(t *testing.T) {
 		)
 	}
 }
+
+// 异步改写器只在网页端有（App 用 Dart 版）。它必须随 exe 一起 embed，
+// 并且保持 ES5：Windows 的 JScript 要用它跑
+// test/hgx_async_transform_js_parity_test.dart 的一致性校验。
+func TestHgxAsyncTransformAssetIsEmbeddedAndEs5(t *testing.T) {
+	transform, err := webAssets.ReadFile("web/hgx-async-transform.js")
+	if err != nil {
+		t.Fatalf("读不到 web/hgx-async-transform.js：%v", err)
+	}
+	for _, want := range []string{
+		"function __hgxApplyAsyncTransform(code)",
+		"function __hgxTransformErrorText(error)",
+		"isHostFetch",
+	} {
+		if !strings.Contains(string(transform), want) {
+			t.Errorf("hgx-async-transform.js 缺少 %q", want)
+		}
+	}
+	// ES3/ES5 才有的坑：箭头函数、const/let、模板字符串会让 JScript 直接
+	// 编译失败，改写器就没法做一致性校验了（也会在旧内核里炸）。注释里
+	// 贴示例代码是允许的，先剥掉注释再查。
+	source := stripJsComments(string(transform))
+	for _, banned := range []string{"=>", "const ", "let ", "`"} {
+		if strings.Contains(source, banned) {
+			t.Errorf("hgx-async-transform.js 里出现了 ES6 语法 %q", banned)
+		}
+	}
+	if strings.Contains(source, "Object.create(") {
+		t.Error("hgx-async-transform.js 不能依赖 Object.create（JScript 没有）")
+	}
+}
+
+// stripJsComments 去掉 `//` 与 `/* */` 注释，只留可执行代码。
+func stripJsComments(source string) string {
+	var out strings.Builder
+	for i := 0; i < len(source); i++ {
+		if source[i] == '/' && i+1 < len(source) && source[i+1] == '/' {
+			for i < len(source) && source[i] != '\n' {
+				i++
+			}
+			out.WriteByte('\n')
+			continue
+		}
+		if source[i] == '/' && i+1 < len(source) && source[i+1] == '*' {
+			i += 2
+			for i+1 < len(source) && !(source[i] == '*' && source[i+1] == '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		out.WriteByte(source[i])
+	}
+	return out.String()
+}

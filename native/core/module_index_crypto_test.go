@@ -123,12 +123,16 @@ func TestParseEncryptedModuleIndex(t *testing.T) {
 }
 
 // TestBuiltinRepositoriesIncludeIDJStore 锁住内置仓库列表：
-// 真果鉴已换成爱短剧（iDuanJu）订阅，旧地址归入历史内置地址。
+// 真果鉴已换成爱短剧（iDuanJu）订阅，订阅文件名是 `duo.json`，
+// 旧的 `duanju.json` 归入历史内置地址（老配置才能升级）。
 func TestBuiltinRepositoriesIncludeIDJStore(t *testing.T) {
 	var found bool
 	for _, repo := range moduleBuiltinRepositories {
-		if repo.URL == "https://xduo.bbroot.com/idj/duanju.json" {
+		if repo.URL == "https://xduo.bbroot.com/idj/duo.json" {
 			found = true
+		}
+		if repo.URL == "https://xduo.bbroot.com/idj/duanju.json" {
+			t.Fatal("爱短剧订阅地址应已换成 duo.json")
 		}
 		if repo.URL == "https://guoapp.dpdns.org/modules/index.json" {
 			t.Fatal("真果鉴地址应已被爱短剧替换")
@@ -140,12 +144,18 @@ func TestBuiltinRepositoriesIncludeIDJStore(t *testing.T) {
 	if !found {
 		t.Fatalf("内置仓库缺少爱短剧订阅：%+v", moduleBuiltinRepositories)
 	}
-	// 旧的真果鉴地址要算历史内置，否则老用户的全默认配置升级不掉。
-	var legacy bool
+	// 旧地址要算历史内置，否则老用户的全默认配置升级不掉。
+	var legacy, legacyIDJ bool
 	for _, address := range legacyBuiltinRepositoryURLs {
 		if address == "https://guoapp.dpdns.org/modules/index.json" {
 			legacy = true
 		}
+		if address == "https://xduo.bbroot.com/idj/duanju.json" {
+			legacyIDJ = true
+		}
+	}
+	if !legacyIDJ {
+		t.Fatal("旧的 duanju.json 应归入历史内置地址，供老配置升级")
 	}
 	if !legacy {
 		t.Fatal("真果鉴地址应归入历史内置地址，供老配置升级")

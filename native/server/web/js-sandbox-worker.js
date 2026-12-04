@@ -78,8 +78,42 @@ function hgxEntropy() {
   }
 }
 
-/// HGhubX 是 CommonJS 插件：装好 host、执行源码、把 module.exports 挂成 spider。
-/// Worker 本身就是浏览器引擎，async/await 原生可用，不需要 App 端那份改写。
+var HGX_TRANSFORM_URL = '/web/hgx-async-transform.js';
+var hgxTransformLoaded = false;
+
+function ensureHgxTransform() {
+  if (hgxTransformLoaded) return;
+  importScripts(HGX_TRANSFORM_URL);
+  if (typeof __hgxApplyAsyncTransform !== 'function') {
+    throw new Error('HGhubX 异步改写器没有加载成功');
+  }
+  hgxTransformLoaded = true;
+}
+
+/// 插件是同步写法（`const resp = host.fetch(...); resp.headers[...]`），
+/// 而适配层的 `hostFetch` 是 async。不改写就直接跑，`resp` 是个 Promise，
+/// 插件的每一处 `resp.status` / `resp.headers` 都读到 undefined——报错是
+/// `Cannot read properties of undefined (reading 'x-hg-public-json')`。
+/// 这里用与 App 端 Dart 版逐条对应的改写器，把会发请求的函数改成 async
+/// 并在调用点补 await。改写结果按源码缓存，同一源反复装载不重复算。
+var hgxRewriteCache = { key: null, value: '' };
+
+function hgxRewrite(code) {
+  if (hgxRewriteCache.key === code) return hgxRewriteCache.value;
+  ensureHgxTransform();
+  var rewritten;
+  try {
+    rewritten = __hgxApplyAsyncTransform(code);
+  } catch (error) {
+    throw new Error('这个 HGhubX 源包无法转换：' + __hgxTransformErrorText(error));
+  }
+  hgxRewriteCache.key = code;
+  hgxRewriteCache.value = rewritten;
+  return rewritten;
+}
+
+/// HGhubX 是 CommonJS 插件：装好 host、改写后执行源码、把 module.exports
+/// 挂成 spider。`__hgxMount` 自己会把 async 方法的 Promise 兑现，同步也认。
 function adaptHgxScript(pkg) {
   ensureHgxPrelude();
   var manifestJson = JSON.stringify(pkg.manifest);
@@ -88,7 +122,7 @@ function adaptHgxScript(pkg) {
     'var __hgxBootHost = __hgxCreateHost(' + manifestJson + ');',
     'var __hgxBootModule = { exports: {} };',
     '(function (module, exports, host) {',
-    String(pkg.code),
+    hgxRewrite(pkg.code),
     '})(__hgxBootModule, __hgxBootModule.exports, __hgxBootHost);',
     'var __hgxBootSource = (__hgxBootModule.exports && Object.keys(__hgxBootModule.exports).length)',
     '  ? __hgxBootModule.exports',

@@ -233,7 +233,7 @@ func TestModuleRepositoriesUpgradeOfficialDefault(t *testing.T) {
 func TestRepositoriesViewMarksBuiltin(t *testing.T) {
 	engine := &nativeEngine{
 		repositories: moduleRepositoriesConfig{Repositories: []nativeModuleRepository{
-			{Name: "爱短剧", URL: "https://xduo.bbroot.com/idj/duanju.json"},
+			{Name: "爱短剧", URL: "https://xduo.bbroot.com/idj/duo.json"},
 			{Name: "我的镜像", URL: "https://mirror.example.com/index.json"},
 		}},
 	}
@@ -246,7 +246,7 @@ func TestRepositoriesViewMarksBuiltin(t *testing.T) {
 	if items[0]["builtin"] != true {
 		t.Error("爱短剧应标记为内置仓库")
 	}
-	if items[0]["url"] != "https://xduo.bbroot.com/idj/duanju.json" {
+	if items[0]["url"] != "https://xduo.bbroot.com/idj/duo.json" {
 		t.Errorf("内置仓库的地址不能丢（编辑框要预填），实际 %v", items[0]["url"])
 	}
 	// 用户自加仓库：不标 builtin。

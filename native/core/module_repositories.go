@@ -38,7 +38,7 @@ var moduleBuiltinRepositories = []nativeModuleRepository{
 	{Name: "官方仓库", URL: "https://raw.githubusercontent.com/guoapp-modules/index/main/index.json"},
 	// 爱短剧（iDuanJu）订阅：顶层是 plugins 而不是 modules，条目只给 manifest
 	// 地址，由 module_idj.go 转换成模块条目（见 looksLikeIDJSubscription）。
-	{Name: "爱短剧", URL: "https://xduo.bbroot.com/idj/duanju.json"},
+	{Name: "爱短剧", URL: "https://xduo.bbroot.com/idj/duo.json"},
 	{Name: "jqk4388", URL: "https://raw.githubusercontent.com/jqk4388/guoapp-modules-private/refs/heads/main/index.json"},
 }
 
@@ -105,6 +105,9 @@ var legacyBuiltinRepositoryURLs = []string{
 	// 曾经内置、后来被「爱短剧」替换掉的真果鉴仓库。留在这里，老用户的全默认
 	// 配置才能在升级时被换成当前列表。
 	"https://guoapp.dpdns.org/modules/index.json",
+	// 爱短剧自己的旧订阅文件名。站点换成 `duo.json` 后，老用户配置里存的还是
+	// 这一条，不算历史内置的话永远升不到新地址。
+	"https://xduo.bbroot.com/idj/duanju.json",
 }
 
 // isBuiltinRepositoryURL 判断某个地址是否属于出厂自带的仓库（含官方镜像与被替换的旧地址）。

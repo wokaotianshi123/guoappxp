@@ -133,6 +133,10 @@ func TestJsSandboxWebAssetsKeepFixes(t *testing.T) {
 		"function looksLikeHgx",
 		"/web/hgx-prelude.js",
 		"__hgxMount",
+		// 插件是同步写法，必须过一遍异步改写器，否则 `host.fetch` 返回的
+		// Promise 被当响应对象读，报 `Cannot read properties of undefined`。
+		"/web/hgx-async-transform.js",
+		"__hgxApplyAsyncTransform",
 	} {
 		if !strings.Contains(string(worker), want) {
 			t.Errorf("js-sandbox-worker.js 缺少 %q", want)
