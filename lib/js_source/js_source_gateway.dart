@@ -171,7 +171,7 @@ class JsSourceGateway {
   List<CatalogCategory> _declaredCategories(String source) {
     final script = _scriptOf(source);
     if (script == null) return const [];
-    final package = HgxSourcePackage.fromScript(script);
+    final package = HgxSourcePackage.fromStoredScript(script);
     if (package == null) return const [];
     return [
       for (final row in package.catalogCategories)

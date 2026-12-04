@@ -151,6 +151,19 @@ void main() {
       expect(roundTrip.updateUrls, package.updateUrls);
     });
 
+    test('裸 hg.json 落盘（旧版/手工拷贝）也能读回包', () {
+      final text = packageJson();
+      final package = HgxSourcePackage.fromStoredScript(text);
+      expect(package, isNotNull);
+      expect(package!.id, 'com.example.demo');
+      expect(
+        HgxSourcePackage.fromStoredScript(
+          'var meta = { id: "plain", name: "普通脚本" };',
+        ),
+        isNull,
+      );
+    });
+
     test('code 里带注释结束符也不影响读回', () {
       final text = jsonEncode({
         'schemaVersion': 1,

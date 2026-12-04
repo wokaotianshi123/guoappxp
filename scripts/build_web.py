@@ -38,6 +38,9 @@ prepare_bundled_modules()
 # 两份不一致时 native/server 的 test 会直接报错。
 shutil.copyfile(root / 'assets' / 'sources' / 'hpp_prelude.js', native / 'server' / 'web' / 'hpp-prelude.js')
 
+# HGhubX（hg.json）适配层同样只有一份，复制规则与 HPP 一致。
+shutil.copyfile(root / 'assets' / 'sources' / 'hgx_prelude.js', native / 'server' / 'web' / 'hgx-prelude.js')
+
 version = re.search(r'^version:\s*(\S+)', (root / 'pubspec.yaml').read_text(encoding='utf-8'), re.MULTILINE).group(1)
 
 environment = os.environ.copy()

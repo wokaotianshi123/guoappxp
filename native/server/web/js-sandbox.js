@@ -700,11 +700,29 @@ var JsSandbox = (function () {
     });
   }
 
+  /// HGhubX 源包在 manifest 里静态声明的分类。装载慢 / 失败时用它兜底，
+  /// 分类条不会只剩「全部」。
+  function declaredCategories(source) {
+    var id = scriptIdOf(source);
+    for (var i = 0; i < state.sources.length; i++) {
+      var item = state.sources[i];
+      if (item.id !== id) continue;
+      return (Array.isArray(item.catalog) ? item.catalog : [])
+        .map(function (row) {
+          return { id: String(row.id || ''), name: String(row.name || '') };
+        })
+        .filter(function (row) {
+          return row.id && row.name;
+        });
+    }
+    return [];
+  }
+
   function scriptCategories(source) {
-    return invoke(source, 'home', [scriptIdOf(source) === 'hongguo']).then(function (home) {
-      var classes = (home && (home.class || home.classes)) || [];
-      return {
-        items: classes
+    return invoke(source, 'home', [scriptIdOf(source) === 'hongguo'])
+      .then(function (home) {
+        var classes = (home && (home.class || home.classes)) || [];
+        var items = classes
           .map(function (item) {
             return {
               id: String(item.type_id || ''),
@@ -713,9 +731,12 @@ var JsSandbox = (function () {
           })
           .filter(function (item) {
             return item.id && item.name;
-          }),
-      };
-    });
+          });
+        return { items: items.length ? items : declaredCategories(source) };
+      })
+      .catch(function () {
+        return { items: declaredCategories(source) };
+      });
   }
 
   /// 系列多季：脚本的 `seriesSeasons` 返回同一系列各季的完整 vod。

@@ -35,8 +35,13 @@ class HgxSandboxAdapter {
   static String? _prelude;
 
   /// 判断脚本是否为 HGhubX 转换出来的源。
+  ///
+  /// 除了正常的带标记脚本，也认「整个文件就是一份 hg.json」的旧格式：
+  /// 早期版本 / 手工拷贝进来的源没有标记，不认的话分类条只会剩「全部」。
   static bool looksLikeHgx(String script) {
-    return script.contains(metaMarker) || HgxSourcePackage.fromScript(script) != null;
+    if (script.contains(metaMarker)) return true;
+    if (HgxSourcePackage.fromStoredScript(script) != null) return true;
+    return false;
   }
 
   /// 读取（并缓存）适配层脚本；纯 Dart 环境回退到本地文件。

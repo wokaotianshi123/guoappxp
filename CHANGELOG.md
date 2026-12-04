@@ -1,5 +1,23 @@
 # 更新日志
 
+## 2.1.29+157
+
+修复导入 `hg.json`（HGhubX v1 源包）后分类条只剩「全部」的问题，并让本地服务版也能导入、运行这类源。（开发快照，需实机验证）
+
+**App（Flutter 沙箱）**
+
+- **分类条不再等运行时**：HGhubX 的分类本来就是 `manifest.catalog` 的静态声明，网关直接从这里取，QuickJS 装载慢 / 超时也不会把页签拖成只剩「全部」；装载失败时 `ExploreFeed` 还会自动补一次延迟重试。
+- **兼容旧版落盘的裸包**：早前版本 / 手工拷进 `js_sources` 的整个 `hg.json`（没有 `/*HGX-JSON-START*/` 标记）现在也能被识别成 HGhubX 源：分类照常出，装载时按包解析。普通脚本判定不变。
+- 新增单测：裸包读回、旧格式分类兜底、真实分类名经过分类条组装后 5 个页签（`最近上新 / 热门推荐 / AI 短剧 / AI 漫剧 / 原创`）。
+
+**本地服务版（网页端「JS 沙箱」）**
+
+- **能导入 hg.json 了**：以前 `.json` 一律当订阅配置，hg.json 会被拆成「一堆脚本地址」或直接报「不是可识别的订阅配置」。现在三种入口（选文件 / 填网址 / 订阅包内的条目）都先按 HGhubX 源包解析，转成与 App 完全一致的带标记 `.js` 落盘，文件名统一为 `<包 id>.js`。
+- **Worker 里就地跑 HGhubX**：`js-sandbox-worker.js` 认出包标记后，用 `importScripts('/web/hgx-prelude.js')` 装适配层、执行 `module.exports`、把能力表挂成 CatPaw `spider`（浏览器引擎原生支持 async/await，不需要 App 端那份异步改写）。
+- **分类条有静态兜底**：`/api/js/sources` 会给 HGhubX 源带上一份 `manifest.catalog` 分类（跳过图文频道），Worker 装载慢或报错时前端直接用它画页签，不会再只剩「全部」。
+- **适配层不复制逻辑**：`web/hgx-prelude.js` 与 `assets/sources/hgx_prelude.js` 字节一致，`scripts/build_web.py` 出包前统一复制，native/server 的 test 守住两份一致。
+- 新增 Go 单测：包解析（裸 JSON / 分享口令 / 拒绝普通脚本）、转换后 meta 与分类、安装落盘与扫描、适配层副本一致性。
+
 ## 2.1.28+156
 
 修复 HGhub 订阅在 JS 沙箱里大面积跑不起来的问题（对着订阅里的 61 个插件逐个验证），并把同一套适配补到本地服务版。（开发快照，需实机验证）

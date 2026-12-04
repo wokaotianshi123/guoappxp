@@ -60,6 +60,15 @@ type jsSourceMeta struct {
 	// Visible 是「首页是否显示」的开关状态，与内置源、模块源同一套口径
 	// （source-visibility.json）。只由 handleJsSources 填充，扫描时留空。
 	Visible bool `json:"visible"`
+	// Catalog 是 HGhubX 源包在 manifest 里静态声明的分类。运行时装载慢或失败
+	// 时前端用它兜底，分类条不会只剩「全部」。
+	Catalog []jsCatalogRow `json:"catalog,omitempty"`
+}
+
+// jsCatalogRow 是脚本源声明的分类（`type_id` / `type_name` 同形状）。
+type jsCatalogRow struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 var (
@@ -152,6 +161,9 @@ func scanJsSources() []jsSourceMeta {
 		if !ok {
 			continue
 		}
+		// HGhubX 源包的分类是 manifest 的静态声明，扫描时就带上，前端不必等
+		// Worker 装载完才敢画分类条。
+		meta.Catalog = hgxScriptCatalog(normalizeJsScript(raw))
 		if existing, found := byID[meta.ID]; found && !versionNewer(meta.Version, existing.Version) {
 			continue
 		}
@@ -446,6 +458,24 @@ func handleJsSources(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		if strings.TrimSpace(payload.Config) != "" {
+			// 选中的 .json 可能是 HGhubX 源包（hg.json），它本身就是一个源，
+			// 先按包转换；转不动才当订阅配置处理（与 App 端导入顺序一致）。
+			if pkg, ok := parseHgxPackage([]byte(payload.Config)); ok {
+				meta, err := writeJsSource(pkg.id()+".js", hgxPackageScript(pkg))
+				if err != nil {
+					http.Error(writer, err.Error(), http.StatusBadRequest)
+					return
+				}
+				if readJsActiveID() == "" {
+					writeJsActiveID(meta.ID)
+				}
+				writeJSON(writer, map[string]any{
+					"ok":       true,
+					"imported": []jsSourceMeta{meta},
+					"failed":   []string{},
+				})
+				return
+			}
 			// 本地订阅配置：绝对地址直接下载；相对地址需要随包提供脚本。
 			entries := parseLocalJsSubscription([]byte(payload.Config))
 			if len(entries) == 0 {
@@ -472,7 +502,7 @@ func handleJsSources(writer http.ResponseWriter, request *http.Request) {
 					failed = append(failed, fmt.Sprintf("%s（%v）", label, err))
 					continue
 				}
-				meta, err := writeJsSource(
+				meta, err := installJsScript(
 					jsScriptFileName(effective),
 					normalizeJsScript(scriptRaw),
 				)
@@ -499,7 +529,7 @@ func handleJsSources(writer http.ResponseWriter, request *http.Request) {
 				return
 			}
 			script := normalizeJsScript(raw)
-			meta, err := writeJsSource(payload.Preset+".js", script)
+			meta, err := installJsScript(payload.Preset+".js", script)
 			if err != nil {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
 				return
@@ -518,9 +548,14 @@ func handleJsSources(writer http.ResponseWriter, request *http.Request) {
 				http.Error(writer, err.Error(), http.StatusBadGateway)
 				return
 			}
-			// 填的是订阅 JSON 就按订阅批量安装；普通脚本仍按单脚本处理，
-			// 与 App 端「网址或订阅」合并成一个入口的口径一致。
-			if entries := parseJsSubscription(raw, effective); len(entries) > 0 {
+			// HGhubX 源包（hg.json）长得也像订阅 JSON，必须先按包解析，
+			// 否则会被当成「一堆脚本地址」拆开导入。
+			if pkg, ok := parseHgxPackage(raw); ok {
+				script = hgxPackageScript(pkg)
+				fileName = pkg.id() + ".js"
+			} else if entries := parseJsSubscription(raw, effective); len(entries) > 0 {
+				// 填的是订阅 JSON 就按订阅批量安装；普通脚本仍按单脚本处理，
+				// 与 App 端「网址或订阅」合并成一个入口的口径一致。
 				imported, failed := importJsSubscription(entries)
 				writeJSON(writer, map[string]any{
 					"ok":       true,
@@ -528,9 +563,10 @@ func handleJsSources(writer http.ResponseWriter, request *http.Request) {
 					"failed":   failed,
 				})
 				return
+			} else {
+				script = normalizeJsScript(raw)
+				fileName = jsScriptFileName(effective)
 			}
-			script = normalizeJsScript(raw)
-			fileName = jsScriptFileName(effective)
 		}
 		if strings.TrimSpace(script) == "" {
 			http.Error(writer, "脚本内容为空", http.StatusBadRequest)
@@ -546,7 +582,7 @@ func handleJsSources(writer http.ResponseWriter, request *http.Request) {
 		if !strings.HasSuffix(strings.ToLower(fileName), ".js") {
 			fileName += ".js"
 		}
-		meta, err := writeJsSource(fileName, normalizeJsScript([]byte(script)))
+		meta, err := installJsScript(fileName, normalizeJsScript([]byte(script)))
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusBadRequest)
 			return
@@ -1017,7 +1053,7 @@ func importJsSubscription(entries []jsSubscriptionEntry) ([]jsSourceMeta, []stri
 			failed = append(failed, fmt.Sprintf("%s（%v）", label, err))
 			continue
 		}
-		meta, err := writeJsSource(jsScriptFileName(effective), normalizeJsScript(raw))
+		meta, err := installJsScript(jsScriptFileName(effective), normalizeJsScript(raw))
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s（%v）", label, err))
 			continue
@@ -1177,7 +1213,7 @@ func importJsSubscriptionZip(raw []byte) ([]jsSourceMeta, []string, error) {
 					failed = append(failed, fmt.Sprintf("%s（%v）", label, err))
 					continue
 				}
-				meta, err := writeJsSource(
+				meta, err := installJsScript(
 					jsScriptFileName(effective),
 					normalizeJsScript(scriptRaw),
 				)
@@ -1203,7 +1239,7 @@ func importJsSubscriptionZip(raw []byte) ([]jsSourceMeta, []string, error) {
 				continue
 			}
 			consumed[key] = true
-			meta, err := writeJsSource(
+			meta, err := installJsScript(
 				path.Base(normalizeJsSubscriptionPath(file.Name)),
 				normalizeJsScript(content),
 			)
@@ -1226,7 +1262,7 @@ func importJsSubscriptionZip(raw []byte) ([]jsSourceMeta, []string, error) {
 			failed = append(failed, fmt.Sprintf("%s（读取失败）", name))
 			continue
 		}
-		meta, err := writeJsSource(name, normalizeJsScript(content))
+		meta, err := installJsScript(name, normalizeJsScript(content))
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s（%v）", name, err))
 			continue

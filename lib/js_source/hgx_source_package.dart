@@ -109,6 +109,11 @@ class HgxSourcePackage {
     return _fromJson(json);
   }
 
+  /// 读回「落盘的脚本」里的包：正常是导入时转换出来的带标记脚本；
+  /// 旧版本 / 手工拷进来的裸 `hg.json` 也认，免得已导入的源永远只剩「全部」。
+  static HgxSourcePackage? fromStoredScript(String script) =>
+      fromScript(script) ?? tryParse(script);
+
   static HgxSourcePackage? _decodeShare(String payload) {
     try {
       final compact = payload.replaceAll(RegExp(r'\s'), '');

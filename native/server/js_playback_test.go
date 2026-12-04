@@ -128,6 +128,11 @@ func TestJsSandboxWebAssetsKeepFixes(t *testing.T) {
 		"function stripModuleSyntax",
 		"/web/hpp-prelude.js",
 		"__hppMount",
+		// HGhubX（hg.json）源包同样在 Worker 里还原：识别标记、适配层
+		// importScripts、mount 三处缺一不可。
+		"function looksLikeHgx",
+		"/web/hgx-prelude.js",
+		"__hgxMount",
 	} {
 		if !strings.Contains(string(worker), want) {
 			t.Errorf("js-sandbox-worker.js 缺少 %q", want)

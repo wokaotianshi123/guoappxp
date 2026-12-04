@@ -18,7 +18,7 @@ class HgxScriptBuilder {
   /// 拼出沙箱脚本；包坏了或改写不动时返回一段「只抛可读错误」的脚本，
   /// 让界面显示原因而不是「JS 脚本加载失败」。
   static String build(String script, String prelude) {
-    final package = HgxSourcePackage.fromScript(script);
+    final package = HgxSourcePackage.fromStoredScript(script);
     if (package == null) {
       return [
         '(function () {',
