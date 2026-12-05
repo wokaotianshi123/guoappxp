@@ -1428,8 +1428,7 @@ function renderActor(params) {
   });
 }
 
-// 演员行：详情里已有（缓存的）就直接渲染，没有则留一个空位，
-// 播放页显示出来之后再单独向脚本源补拉，不挡选集。
+// 演员默认收起：点开「本剧的演员」按钮才向脚本源要一次，不挡选集。
 function castRowHTML(cast, source) {
   if (!cast || !cast.length) return '';
   return '<div class="cast-row"><span class="chips-label">演员：</span>' +
@@ -1446,23 +1445,46 @@ function castRowHTML(cast, source) {
     '</div>';
 }
 
-function loadCast(drama) {
-  if (!drama || !drama.source || (drama.cast && drama.cast.length)) return;
-  if (!window.JsSandbox || !JsSandbox.handles(drama.source)) return;
-  var id = String(drama.sourceId || '').trim();
-  if (!id && drama.id && String(drama.id).indexOf(':') !== -1) {
-    id = String(drama.id).split(':').pop();
-  }
-  if (!id) return;
+function castSupported(source) {
+  return !!(window.JsSandbox && JsSandbox.handles(source) && JsSandbox.supportsCast(source));
+}
+
+function loadCast(drama, slot) {
+  if (!drama || !drama.source || !slot) return;
+  slot.innerHTML = '<div class="cast-hint">正在加载演员…</div>';
   api({ action: 'cast', source: drama.source, drama: drama })
     .then(function (data) {
       var rows = (data && data.items) || [];
-      if (!rows.length || !state.drama || state.drama.id !== drama.id) return;
-      state.drama.cast = rows;
-      var slot = document.getElementById('cast-slot');
-      if (slot) slot.outerHTML = castRowHTML(rows, drama.source);
+      if (state.drama && state.drama.id === drama.id) state.drama.cast = rows;
+      if (!rows.length) {
+        slot.innerHTML = '<div class="cast-hint">暂无演员信息</div>';
+        return;
+      }
+      slot.innerHTML = castRowHTML(rows, drama.source);
     })
-    .catch(function () {});
+    .catch(function () {
+      slot.innerHTML = '<button type="button" class="cast-hint retry">演员加载失败，点此重试</button>';
+      var retry = slot.querySelector('.retry');
+      if (retry) {
+        retry.addEventListener('click', function () {
+          loadCast(drama, slot);
+        });
+      }
+    });
+}
+
+function bindCastToggle(drama) {
+  var button = document.getElementById('cast-toggle');
+  var panel = document.getElementById('cast-slot');
+  if (!button || !panel) return;
+  button.addEventListener('click', function () {
+    var open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    button.classList.toggle('open', open);
+    panel.hidden = !open;
+    if (!open) return;
+    if (!panel.innerHTML.trim()) loadCast(drama, panel);
+  });
 }
 
 // 底部详情区：海报 + 简介 + 元信息 + 切换播放源（同一剧在其它站源的副本）。
@@ -1487,8 +1509,18 @@ function detailSectionHTML() {
   var peerSection = copies.length
     ? '<div class="chips"><span class="chips-label">切换播放源：</span>' + peerChips + '</div>'
     : '';
-  var cast = Array.isArray(drama.cast) ? drama.cast.slice(0, 12) : [];
-  var castSection = castRowHTML(cast, ownSource) || '<div id="cast-slot"></div>';
+  var cast = Array.isArray(drama.cast) ? drama.cast : [];
+  var castSection = (cast.length || castSupported(ownSource))
+    ? '<div class="cast-block">' +
+        '<button type="button" class="cast-toggle" id="cast-toggle" aria-expanded="false">' +
+          '<span>本剧的演员</span>' +
+          '<span class="cast-arrow">▾</span>' +
+        '</button>' +
+        '<div id="cast-slot" class="cast-panel" hidden>' +
+          (cast.length ? castRowHTML(cast, ownSource) : '') +
+        '</div>' +
+      '</div>'
+    : '';
   var seasons = state.seasons || [];
   var seasonSection =
     '<div id="season-chips">' + seasonChipsHTML(drama, seasons) + '</div>';
@@ -1746,7 +1778,7 @@ function renderWatch(id, index, source) {
         message = plan.message;
       }
       view.innerHTML = watchPageHTML(plan, index, message, kind);
-      loadCast(state.drama);
+      bindCastToggle(state.drama);
       var resumeAt = 0;
       var remembered = findEntry(state.library.history, entryKey(state.drama), index);
       if (remembered && remembered.position > 5) {

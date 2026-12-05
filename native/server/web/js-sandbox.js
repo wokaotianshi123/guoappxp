@@ -212,6 +212,20 @@ var JsSandbox = (function () {
     return String(source || '').replace(/^js:/, '');
   }
 
+  /// 源是否声明了独立演员接口（meta.features 含 cast）。
+  function supportsCast(source) {
+    var id = scriptIdOf(source);
+    if (!id) return false;
+    if (state.scriptId === id && state.meta && Array.isArray(state.meta.features)) {
+      return state.meta.features.indexOf('cast') >= 0;
+    }
+    for (var i = 0; i < state.sources.length; i++) {
+      if (state.sources[i].id !== id) continue;
+      return (state.sources[i].features || []).indexOf('cast') >= 0;
+    }
+    return false;
+  }
+
   function ensureWorker(source) {
     var id = scriptIdOf(source);
     if (!id) return Promise.reject(new Error('不是脚本源'));
@@ -1415,6 +1429,7 @@ var JsSandbox = (function () {
     sourceNames: sourceNames,
     handles: handles,
     handlesDrama: handlesDrama,
+    supportsCast: supportsCast,
     handleRequest: handleRequest,
     handlePlay: handlePlay,
     render: render,

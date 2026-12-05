@@ -72,6 +72,40 @@ body {
 }
 .cast-chip img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
 .cast-chip:hover { border-color: var(--accent); }
+/* 演员默认收起：标题是按钮，点开才显示/加载 */
+.cast-block { margin-top: 12px; }
+.cast-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cast-toggle .cast-arrow {
+  color: var(--muted);
+  font-size: 12px;
+  transition: transform 0.15s ease;
+}
+.cast-toggle.open .cast-arrow { transform: rotate(180deg); }
+.cast-panel { margin-top: 4px; }
+.cast-panel[hidden] { display: none; }
+.cast-hint {
+  margin: 0;
+  padding: 6px 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+}
+button.cast-hint { cursor: pointer; }
+button.cast-hint:hover { color: var(--accent); }
 .actor-page { max-width: 1080px; margin: 0 auto; padding: 18px; }
 .actor-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 18px; }
 .actor-avatar { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; background: var(--panel-2); }
