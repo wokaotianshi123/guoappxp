@@ -7,12 +7,12 @@
 const meta = {
   id: "hongguo",
   name: "官方免费短剧",
-  version: "1.1.0-dev.25",
+  version: "1.1.0-dev.26",
   description: "官方首发短剧源，包含海量都市爽文、战神回归、现代甜宠等优质短剧",
   author: "社区开发者",
   type: "video",
   icon: "",
-  features: ["search", "suggestions", "rankingBoards", "rankings", "recommendations", "categories", "danmaku", "seriesSeasons", "feed", "account", "person"]
+  features: ["search", "suggestions", "rankingBoards", "rankings", "recommendations", "categories", "danmaku", "seriesSeasons", "feed", "account", "person", "cast"]
 };
 
 const BASE_URL = "https://hongguoduanju.com";
@@ -543,23 +543,81 @@ function castRows(rows) {
   return out;
 }
 
-async function fetchWebCast(seriesId) {
-  try {
-    const resp = await fetch(
-      BASE_URL + "/detail?series_id=" + encodeURIComponent(String(seriesId)),
-      { headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/" } }
-    );
-    const body = resp && (typeof resp.text === "function" ? await resp.text() : resp.body);
-    const router = parseJsonFromHtml(body);
-    const loader = router && router.loaderData;
-    if (!loader) return [];
-    for (const key of Object.keys(loader)) {
-      const data = loader[key] || {};
-      const sd = data.seriesDetail || data.videoDetail || data.series_info;
-      if (sd && Array.isArray(sd.celebrities)) return sd.celebrities;
-    }
-  } catch (_) {}
+// 演员列表只在网页详情的 _ROUTER_DATA 里，取一次要下整页（约 200 KB），
+// 比 App 详情接口慢一个数量级。所以 detail() 不再等它：先用 App 接口自带
+// 的 celebrities 或缓存，其余的由 App 在详情页渲染完之后调 cast() 补。
+const castCache = globalThis.__hongguoCastCache || (globalThis.__hongguoCastCache = new Map());
+const castInflight = globalThis.__hongguoCastInflight || (globalThis.__hongguoCastInflight = new Map());
+const CAST_TTL = 30 * 60 * 1000;
+
+function cachedCast(seriesId) {
+  const entry = castCache.get(String(seriesId));
+  if (!entry) return null;
+  if (Date.now() - entry.updated > CAST_TTL) {
+    castCache.delete(String(seriesId));
+    return null;
+  }
+  return entry.rows;
+}
+
+function rememberCast(seriesId, actors) {
+  if (!actors || !actors.length) return;
+  castCache.set(String(seriesId), { rows: actors, updated: Date.now() });
+  while (castCache.size > 24) castCache.delete(castCache.keys().next().value);
+}
+
+function routerCelebrities(loader) {
+  if (!loader) return [];
+  for (const key of Object.keys(loader)) {
+    const data = loader[key] || {};
+    const sd = data.seriesDetail || data.videoDetail || data.series_info;
+    if (sd && Array.isArray(sd.celebrities)) return sd.celebrities;
+  }
   return [];
+}
+
+async function fetchWebCast(seriesId) {
+  const id = String(seriesId || "").trim();
+  if (!id) return [];
+  const cached = cachedCast(id);
+  if (cached) return cached;
+  // 详情与补演员可能同时发起：共用一个请求，避免重复下整页。
+  const running = castInflight.get(id);
+  if (running && Date.now() - running.started < 20000) return running.task;
+  const task = (async function () {
+    try {
+      const resp = await fetch(
+        BASE_URL + "/detail?series_id=" + encodeURIComponent(id),
+        {
+          headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/" },
+          timeoutMs: 8000
+        }
+      );
+      const body = resp && (typeof resp.text === "function" ? await resp.text() : resp.body);
+      const router = parseJsonFromHtml(body);
+      const actors = castRows(routerCelebrities(router && router.loaderData));
+      rememberCast(id, actors);
+      return actors;
+    } catch (_) {
+      return [];
+    }
+  })();
+  castInflight.set(id, { task: task, started: Date.now() });
+  task.then(function () {
+    const current = castInflight.get(id);
+    if (current && current.task === task) castInflight.delete(id);
+  }, function () {
+    const current = castInflight.get(id);
+    if (current && current.task === task) castInflight.delete(id);
+  });
+  return task;
+}
+
+// App 详情页渲染完之后单独来要演员；慢一点也不挡选集。
+async function cast(id) {
+  const cid = seriesIdOf(id);
+  if (!cid) return { cast: [] };
+  return { cast: await fetchWebCast(cid) };
 }
 
 function personWork(row) {
@@ -794,17 +852,19 @@ async function category(tid, pg, filter, extend) {
   };
 }
 
-async function detail(id) {
-  let cleanId = String(id || "").trim();
+function seriesIdOf(value) {
+  let cleanId = String(value || "").trim();
   if (cleanId.includes(":")) {
     cleanId = cleanId.split(":").pop();
   } else if (cleanId.includes("_") && !/^\d+$/.test(cleanId)) {
     cleanId = cleanId.split("_").pop();
   }
   const idDigits = cleanId.match(/\d{5,}/);
-  if (idDigits) {
-    cleanId = idDigits[0];
-  }
+  return idDigits ? idDigits[0] : cleanId;
+}
+
+async function detail(id) {
+  const cleanId = seriesIdOf(id);
 
   let title = "";
   let cover = "";
@@ -838,10 +898,15 @@ async function detail(id) {
     }
   }
 
-  // 演员：官方接口不一定带 celebrities，网页详情的 _ROUTER_DATA 稳定带，
-  // 官方接口没给时补一次网页解析，保证详情页能看到演员头像。
+  // 演员：App 详情接口自带 celebrities 时直接用（并留给 cast() 复用）；
+  // 否则只读缓存，不再为了演员在这里等一次整页请求。没有缓存的由 App
+  // 渲染完详情后再调 cast(id) 补上，选集因此不会被演员拖住。
   cast = castRows(appData && appData.celebrities);
-  if (cast.length === 0 && cleanId) cast = castRows(await fetchWebCast(cleanId));
+  if (cast.length > 0) {
+    rememberCast(cleanId, cast);
+  } else {
+    cast = cachedCast(cleanId) || [];
+  }
 
   // 2. 若 App 接口未返回分集，回退走网页 Web 路由解析
   if (vidList.length === 0) {
@@ -883,6 +948,14 @@ async function detail(id) {
                 accessibleCount = Number(sDetail.accessible_episode_cnt) || 0;
               }
             }
+          }
+        }
+
+        if (cast.length === 0) {
+          const actors = castRows(routerCelebrities(routerData && routerData.loaderData));
+          if (actors.length) {
+            cast = actors;
+            rememberCast(cleanId, actors);
           }
         }
 
@@ -1004,7 +1077,8 @@ var spider = {
   category: category,
   detail: detail,
   play: play,
-  person: person
+  person: person,
+  cast: cast
 };
 
 if (typeof module !== 'undefined' && module.exports) {
