@@ -1428,6 +1428,43 @@ function renderActor(params) {
   });
 }
 
+// 演员行：详情里已有（缓存的）就直接渲染，没有则留一个空位，
+// 播放页显示出来之后再单独向脚本源补拉，不挡选集。
+function castRowHTML(cast, source) {
+  if (!cast || !cast.length) return '';
+  return '<div class="cast-row"><span class="chips-label">演员：</span>' +
+    cast.slice(0, 12).map(function (actor) {
+      var href = '#/actor?source=' + encodeURIComponent(source) +
+        '&id=' + encodeURIComponent(actor.id) +
+        '&name=' + encodeURIComponent(actor.name || '');
+      return '<a class="cast-chip" href="' + escapeHTML(href) + '">' +
+        (actor.avatar
+          ? '<img loading="lazy" src="' + escapeHTML(actor.avatar) + '" alt="" onerror="this.style.display=\'none\'">'
+          : '') +
+        '<span>' + escapeHTML(actor.name) + '</span></a>';
+    }).join('') +
+    '</div>';
+}
+
+function loadCast(drama) {
+  if (!drama || !drama.source || (drama.cast && drama.cast.length)) return;
+  if (!window.JsSandbox || !JsSandbox.handles(drama.source)) return;
+  var id = String(drama.sourceId || '').trim();
+  if (!id && drama.id && String(drama.id).indexOf(':') !== -1) {
+    id = String(drama.id).split(':').pop();
+  }
+  if (!id) return;
+  api({ action: 'cast', source: drama.source, drama: drama })
+    .then(function (data) {
+      var rows = (data && data.items) || [];
+      if (!rows.length || !state.drama || state.drama.id !== drama.id) return;
+      state.drama.cast = rows;
+      var slot = document.getElementById('cast-slot');
+      if (slot) slot.outerHTML = castRowHTML(rows, drama.source);
+    })
+    .catch(function () {});
+}
+
 // 底部详情区：海报 + 简介 + 元信息 + 切换播放源（同一剧在其它站源的副本）。
 function detailSectionHTML() {
   var drama = state.drama;
@@ -1451,20 +1488,7 @@ function detailSectionHTML() {
     ? '<div class="chips"><span class="chips-label">切换播放源：</span>' + peerChips + '</div>'
     : '';
   var cast = Array.isArray(drama.cast) ? drama.cast.slice(0, 12) : [];
-  var castSection = cast.length
-    ? '<div class="cast-row"><span class="chips-label">演员：</span>' +
-        cast.map(function (actor) {
-          var href = '#/actor?source=' + encodeURIComponent(ownSource) +
-            '&id=' + encodeURIComponent(actor.id) +
-            '&name=' + encodeURIComponent(actor.name || '');
-          return '<a class="cast-chip" href="' + escapeHTML(href) + '">' +
-            (actor.avatar
-              ? '<img loading="lazy" src="' + escapeHTML(actor.avatar) + '" alt="" onerror="this.style.display=\'none\'">'
-              : '') +
-            '<span>' + escapeHTML(actor.name) + '</span></a>';
-        }).join('') +
-      '</div>'
-    : '';
+  var castSection = castRowHTML(cast, ownSource) || '<div id="cast-slot"></div>';
   var seasons = state.seasons || [];
   var seasonSection =
     '<div id="season-chips">' + seasonChipsHTML(drama, seasons) + '</div>';
@@ -1722,6 +1746,7 @@ function renderWatch(id, index, source) {
         message = plan.message;
       }
       view.innerHTML = watchPageHTML(plan, index, message, kind);
+      loadCast(state.drama);
       var resumeAt = 0;
       var remembered = findEntry(state.library.history, entryKey(state.drama), index);
       if (remembered && remembered.position > 5) {
