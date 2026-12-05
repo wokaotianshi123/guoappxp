@@ -190,6 +190,7 @@ class _DetailPageState extends State<DetailPage> {
   var _currentEpisode = GlobalKey();
   String _keyedDrama = '';
   bool _expanded = false;
+  bool _castOpen = false;
   final _played = <Object>{};
   final _groupKeys = <GlobalKey>[];
   PageController? _groupPager;
@@ -239,6 +240,7 @@ class _DetailPageState extends State<DetailPage> {
 
   Future<void> _refresh() async {
     final details = _details!;
+    if (_castOpen) setState(() => _castOpen = false);
     await details.load();
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
     ScaffoldMessenger.of(
@@ -614,11 +616,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: _seasonRow(details, m),
                 ),
               ),
-            if (details.cast.isNotEmpty)
+            if (_showsCast(details))
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: _castRow(details.cast),
+                  child: _castSection(details),
                 ),
               ),
             if (details.episodes.isEmpty)
@@ -743,10 +745,10 @@ class _DetailPageState extends State<DetailPage> {
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
             child: _enter(3, _description(drama, m)),
           ),
-        if (details.cast.isNotEmpty)
+        if (_showsCast(details))
           Padding(
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
-            child: _enter(4, _castRow(details.cast)),
+            child: _enter(4, _castSection(details)),
           ),
         if (details.warning.isNotEmpty)
           Padding(
@@ -1244,68 +1246,151 @@ class _DetailPageState extends State<DetailPage> {
     onSelected: (season) => unawaited(_selectSeason(season)),
   );
 
-  Widget _castRow(List<ActorInfo> cast) {
+  bool _showsCast(DramaDetails details) =>
+      details.cast.isNotEmpty ||
+      AppScope.of(context).repository.supportsCast(details.drama.source);
+
+  /// 演员默认收起也不加载；点开标题时才向源要一次，避免拖住选集。
+  Widget _castSection(DramaDetails details) {
+    final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '本剧的演员',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 88,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: cast.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14),
-            itemBuilder: (context, index) {
-              final actor = cast[index];
-              return SizedBox(
-                width: 58,
-                child: GestureDetector(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ActorPage(
-                        store: widget.store,
-                        actor: actor,
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      ClipOval(
-                        child: SizedBox(
-                          width: 54,
-                          height: 54,
-                          child: actor.avatar.startsWith('http')
-                              ? Image.network(
-                                  actor.avatar,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => _actorInitial(actor),
-                                )
-                              : _actorInitial(actor),
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        actor.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ],
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            final open = !_castOpen;
+            setState(() => _castOpen = open);
+            if (open) unawaited(details.ensureCast());
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '本剧的演员',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: colors.onSurface,
                   ),
                 ),
-              );
-            },
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: _castOpen ? 0.5 : 0,
+                  duration: Motion.of(context, Motion.short),
+                  child: Icon(
+                    Icons.expand_more_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+        if (_castOpen) _castBody(details),
       ],
+    );
+  }
+
+  Widget _castBody(DramaDetails details) {
+    final colors = Theme.of(context).colorScheme;
+    if (details.cast.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: _castList(details.cast),
+      );
+    }
+    if (details.castLoading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '正在加载演员…',
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+            ),
+          ],
+        ),
+      );
+    }
+    if (details.castFailed) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: GestureDetector(
+          onTap: () => unawaited(details.ensureCast()),
+          child: Text(
+            '演员加载失败，点此重试',
+            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        '暂无演员信息',
+        style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+      ),
+    );
+  }
+
+  Widget _castList(List<ActorInfo> cast) {
+    return SizedBox(
+      height: 88,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: cast.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 14),
+        itemBuilder: (context, index) {
+          final actor = cast[index];
+          return SizedBox(
+            width: 58,
+            child: GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ActorPage(
+                    store: widget.store,
+                    actor: actor,
+                  ),
+                ),
+              ),
+              child: Column(
+                children: [
+                  ClipOval(
+                    child: SizedBox(
+                      width: 54,
+                      height: 54,
+                      child: actor.avatar.startsWith('http')
+                          ? Image.network(
+                              actor.avatar,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => _actorInitial(actor),
+                            )
+                          : _actorInitial(actor),
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    actor.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1324,6 +1409,7 @@ class _DetailPageState extends State<DetailPage> {
     if (season.drama.id == details.drama.id) return;
     _handle?.dispose();
     _handle = null;
+    if (_castOpen) setState(() => _castOpen = false);
     await details.selectSeason(season);
   }
 
