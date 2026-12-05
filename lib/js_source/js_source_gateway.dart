@@ -333,6 +333,21 @@ class JsSourceGateway {
     return DramaDetail(rich, episodes, cast: _actorsOf(vod['cast'], source));
   });
 
+  /// 详情页演员：详情返回后再单独向脚本要一次 `cast(id)`，不挡选集。
+  Future<List<ActorInfo>> castOf(Drama drama) => _guard(() async {
+    final source = drama.source;
+    // 只有声明了 cast 能力的源才有这个独立接口，别为其它源白起一个运行时。
+    if (metaOf(source)?.features.contains('cast') != true) {
+      return const <ActorInfo>[];
+    }
+    final sourceId = _cleanSourceId(drama);
+    if (sourceId.isEmpty) return const <ActorInfo>[];
+    final runtime = await _runtime(source, 'cast');
+    final raw = await runtime.cast(sourceId);
+    final rows = raw['cast'] is List ? raw['cast'] as List : raw['list'];
+    return _actorsOf(rows, source);
+  });
+
   // ---------------------------------------------------------------- 播放
 
   Future<PlaybackPlan> resolve(

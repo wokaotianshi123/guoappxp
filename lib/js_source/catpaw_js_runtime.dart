@@ -749,6 +749,9 @@ globalThis.__native_save_device = function(json) {
   Future<Map<String, dynamic>> person(String id) =>
       _discovery('person', [id]);
 
+  /// 详情页演员：`{cast:[{id,name,avatar,role,intro}]}`，不挡选集。
+  Future<Map<String, dynamic>> cast(String id) => _discovery('cast', [id]);
+
   Future<CatPawCategoryResult> feed(int page, String session) async {
     final result = await _discovery('feed', [page, session]);
     return CatPawCategoryResult(
