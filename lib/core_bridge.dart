@@ -120,6 +120,8 @@ abstract class AppRepository {
       throw AppFailure('当前源不支持演员作品', code: 'person_unsupported');
   /// 详情页的演员可以后补：源能在选集之后单独给出 cast 时用它。
   Future<List<ActorInfo>> castOf(Drama drama) async => const [];
+  /// 源是否声明了演员接口；详情页据此决定是否显示「本剧的演员」。
+  bool supportsCast(String source) => false;
   Future<Drama> followCheck(Drama drama) async => (await detail(drama)).drama;
   /// [lane] 只用来隔离读取会话，不会发给内核。
   ///
@@ -1745,6 +1747,12 @@ class NativeRepository extends AppRepository {
       // 演员只是详情页的附加信息，取不到就不显示，不影响选集。
       return const <ActorInfo>[];
     }
+  }
+
+  @override
+  bool supportsCast(String source) {
+    final sandbox = jsSandbox;
+    return sandbox != null && sandbox.supportsCast(source);
   }
 
   @override

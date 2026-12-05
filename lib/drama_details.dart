@@ -28,12 +28,17 @@ class DramaDetails extends ChangeNotifier {
   bool _loading = false;
   int _group = 0;
   int _generation = 0;
+  int _castGeneration = 0;
+  bool _castLoading = false;
+  bool _castFailed = false;
   bool _disposed = false;
 
   Drama get drama => _drama;
   List<Episode> get episodes => _episodes;
   List<DramaSeason> get seasons => _seasons;
   List<ActorInfo> get cast => _cast;
+  bool get castLoading => _castLoading;
+  bool get castFailed => _castFailed;
   String get warning => _warning;
   String? get error => _error;
   bool get loading => _loading;
@@ -81,6 +86,9 @@ class DramaDetails extends ChangeNotifier {
       _drama = repository.catalogUpdates.current(_drama).merge(detail.drama);
       _episodes = detail.episodes;
       _cast = detail.cast;
+      _castGeneration++;
+      _castLoading = false;
+      _castFailed = false;
       _warning = detail.warning;
       _group = groupCount == 0 ? 0 : resumeIndex ~/ episodeGroupSize;
       _loading = false;
@@ -88,7 +96,6 @@ class DramaDetails extends ChangeNotifier {
       repository.catalogUpdates.publish(_drama, retryCover: true);
       unawaited(store.refreshDrama(_drama).catchError((Object _) {}));
       unawaited(_supplement(generation));
-      if (_cast.isEmpty) unawaited(_loadCast(generation));
     } catch (error) {
       if (!_current(generation)) return;
       _error = error.toString();
@@ -118,14 +125,25 @@ class DramaDetails extends ChangeNotifier {
     await load();
   }
 
-  /// 演员不参与首屏：选集先出来，演员晚一点补一行。
-  Future<void> _loadCast(int generation) async {
+  /// 演员默认不加载：详情页点开「本剧的演员」时才取，避免拖住甚至卡住选集。
+  Future<void> ensureCast() async {
+    if (!allowed || _castLoading || _cast.isNotEmpty) return;
+    final generation = _generation;
+    final token = ++_castGeneration;
+    _castLoading = true;
+    _castFailed = false;
+    _notify();
     try {
       final cast = await repository.castOf(_drama);
-      if (cast.isEmpty || !_current(generation)) return;
+      if (token != _castGeneration) return;
       _cast = cast;
-      _notify();
-    } catch (_) {}
+    } catch (_) {
+      if (token != _castGeneration) return;
+      _castFailed = true;
+    }
+    if (token != _castGeneration) return;
+    _castLoading = false;
+    if (_current(generation)) _notify();
   }
 
   Future<void> _supplement(int generation) async {
