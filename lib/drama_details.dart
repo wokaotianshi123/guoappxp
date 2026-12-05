@@ -88,6 +88,7 @@ class DramaDetails extends ChangeNotifier {
       repository.catalogUpdates.publish(_drama, retryCover: true);
       unawaited(store.refreshDrama(_drama).catchError((Object _) {}));
       unawaited(_supplement(generation));
+      if (_cast.isEmpty) unawaited(_loadCast(generation));
     } catch (error) {
       if (!_current(generation)) return;
       _error = error.toString();
@@ -110,10 +111,21 @@ class DramaDetails extends ChangeNotifier {
     if (!allowed || season.drama.id == _drama.id) return;
     _drama = repository.catalogUpdates.current(season.drama);
     _episodes = const [];
+    _cast = const [];
     _warning = '';
     _group = 0;
     _notify();
     await load();
+  }
+
+  /// 演员不参与首屏：选集先出来，演员晚一点补一行。
+  Future<void> _loadCast(int generation) async {
+    try {
+      final cast = await repository.castOf(_drama);
+      if (cast.isEmpty || !_current(generation)) return;
+      _cast = cast;
+      _notify();
+    } catch (_) {}
   }
 
   Future<void> _supplement(int generation) async {

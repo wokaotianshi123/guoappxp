@@ -118,6 +118,8 @@ abstract class AppRepository {
   /// 演员资料与参演作品，由脚本源的 `person(id)` 提供。
   Future<ActorProfile> person(String source, String id) async =>
       throw AppFailure('当前源不支持演员作品', code: 'person_unsupported');
+  /// 详情页的演员可以后补：源能在选集之后单独给出 cast 时用它。
+  Future<List<ActorInfo>> castOf(Drama drama) async => const [];
   Future<Drama> followCheck(Drama drama) async => (await detail(drama)).drama;
   /// [lane] 只用来隔离读取会话，不会发给内核。
   ///
@@ -1729,6 +1731,20 @@ class NativeRepository extends AppRepository {
     return DramaDetail.fromJson(
       await _call({'action': 'detail', 'drama': drama.toJson()}),
     );
+  }
+
+  @override
+  Future<List<ActorInfo>> castOf(Drama drama) async {
+    final sandbox = jsSandbox;
+    if (sandbox == null || !sandbox.handles(drama.source)) {
+      return const <ActorInfo>[];
+    }
+    try {
+      return await sandbox.castOf(drama);
+    } catch (_) {
+      // 演员只是详情页的附加信息，取不到就不显示，不影响选集。
+      return const <ActorInfo>[];
+    }
   }
 
   @override
