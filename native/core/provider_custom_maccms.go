@@ -357,9 +357,23 @@ type customSourceImportResult struct {
 	Failed  []string             `json:"failed"`
 }
 
-// exportCustomMaccmsSources 序列化全部自定义源，附带 XBPQ 规则原文。
-func (engine *nativeEngine) exportCustomMaccmsSources() (string, error) {
+// exportCustomMaccmsSources 序列化自定义源，附带 XBPQ 规则原文。
+// ids 为空表示导出全部；非空时只导出这些标识（本地服务版「单条源导出」用）。
+// 返回值是正文与建议文件名。
+func (engine *nativeEngine) exportCustomMaccmsSources(ids []string) (string, string, error) {
 	records := engine.customMaccmsSources()
+	if wanted := customSourceExportIDs(ids); len(wanted) > 0 {
+		filtered := make([]customMaccmsSource, 0, len(records))
+		for _, record := range records {
+			if wanted[record.ID] {
+				filtered = append(filtered, record)
+			}
+		}
+		if len(filtered) == 0 {
+			return "", "", errors.New("没有找到要导出的自定义源")
+		}
+		records = filtered
+	}
 	sort.Slice(records, func(i, j int) bool {
 		left, right := strings.ToLower(records[i].Name), strings.ToLower(records[j].Name)
 		if left != right {
@@ -390,14 +404,57 @@ func (engine *nativeEngine) exportCustomMaccmsSources() (string, error) {
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(payload); err != nil {
-		return "", err
+		return "", "", err
 	}
 	// Encode appends a trailing newline; trim it for clean output.
-	return strings.TrimRight(buf.String(), "\n"), nil
+	return strings.TrimRight(buf.String(), "\n"), customSourceExportFilename(records), nil
 }
 
-func customSourceExportFilename() string {
-	return "duanju-custom-sources-" + time.Now().Format("2006-01-02") + ".json"
+// customSourceExportIDs 归一化导出用的标识列表：去空白、去重、丢掉空项。
+func customSourceExportIDs(ids []string) map[string]bool {
+	wanted := map[string]bool{}
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			wanted[id] = true
+		}
+	}
+	return wanted
+}
+
+func customSourceExportFilename(records []customMaccmsSource) string {
+	stamp := time.Now().Format("2006-01-02")
+	// 单条导出时文件名带上源名，导出文件落在同一目录也不会互相覆盖。
+	if len(records) == 1 {
+		if slug := customSourceFilenameSlug(records[0]); slug != "" {
+			return "duanju-custom-source-" + slug + "-" + stamp + ".json"
+		}
+	}
+	return "duanju-custom-sources-" + stamp + ".json"
+}
+
+// customSourceFilenameSlug 把源名或标识压成文件名安全片段。
+// 源名多为中文，直接写进响应头会被浏览器按 Latin-1 解成乱码，
+// 所以这里只留 ASCII 字母数字，中文名退回标识里的十六进制片段。
+func customSourceFilenameSlug(record customMaccmsSource) string {
+	build := func(text string) string {
+		var out strings.Builder
+		for _, char := range text {
+			switch {
+			case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9':
+				out.WriteRune(char)
+			case char == '.' || char == '_':
+				out.WriteRune(char)
+			}
+			if out.Len() >= 32 {
+				return out.String()
+			}
+		}
+		return out.String()
+	}
+	if slug := build(record.Name); slug != "" {
+		return slug
+	}
+	return build(strings.TrimPrefix(record.ID, customSourcePrefix))
 }
 
 // exportRuleValue 把 XBPQ 规则原文在导出时尽量还原成嵌套 JSON 对象，

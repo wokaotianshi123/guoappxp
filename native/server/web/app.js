@@ -812,6 +812,8 @@ var moduleTab = 'installed';
 // 逐源勾选：与 App 端搜索页的站源勾选条等价。空数组表示「跟随全部源开关」，
 // 非空时只并发搜索勾中的这些源。选择记在 localStorage，跨刷新保留。
 var PICKED_SOURCES_KEY = 'duanjuweb:pickedSources';
+// 「一个都不勾」与「没设置过」要分开：前者是真的不搜，后者才是跟随全部源。
+var PICKED_SOURCES_NONE_KEY = 'duanjuweb:pickedSourcesNone';
 
 function readPickedSources() {
   try {
@@ -825,15 +827,30 @@ function readPickedSources() {
   }
 }
 
-function writePickedSources(ids) {
+function writePickedSources(ids, explicitNone) {
   try {
     if (ids && ids.length) {
       window.localStorage.setItem(PICKED_SOURCES_KEY, JSON.stringify(ids));
+      window.localStorage.removeItem(PICKED_SOURCES_NONE_KEY);
     } else {
       window.localStorage.removeItem(PICKED_SOURCES_KEY);
+      if (explicitNone) {
+        window.localStorage.setItem(PICKED_SOURCES_NONE_KEY, '1');
+      } else {
+        window.localStorage.removeItem(PICKED_SOURCES_NONE_KEY);
+      }
     }
   } catch (error) {
     /* 隐私模式下写不进去，忽略 */
+  }
+}
+
+// readPickedNone 判断用户是否明确选了「一个都不搜」。
+function readPickedNone() {
+  try {
+    return window.localStorage.getItem(PICKED_SOURCES_NONE_KEY) === '1';
+  } catch (error) {
+    return false;
   }
 }
 
@@ -842,6 +859,8 @@ function searchSourceIDs(items) {
   var visible = items
     .filter(function (item) { return item.visible; })
     .map(function (item) { return item.id; });
+  // 明确「全不选」时不搜任何源，别退化成跟随全部源。
+  if (readPickedNone()) return [];
   var picked = readPickedSources();
   if (!picked.length) return visible;
   // 只保留仍然可见的源，避免勾过的源被关掉后还去打它。
@@ -888,7 +907,9 @@ function pickSources() {
     }
     var picked = readPickedSources();
     var selected = {};
-    if (!picked.length) {
+    if (readPickedNone()) {
+      // 上次明确「全不选」：这次也一个都不勾，别自动全选回来。
+    } else if (!picked.length) {
       visible.forEach(function (item) { selected[item.id] = true; });
     } else {
       picked.forEach(function (id) { selected[id] = true; });
@@ -899,7 +920,7 @@ function pickSources() {
       '<div class="modal" style="max-width:520px">' +
       '<h3 style="margin:0 0 6px">选择搜索站源</h3>' +
       '<div style="font-size:12px;opacity:0.75;margin-bottom:10px">' +
-      '勾选后，搜索会并发查询这些站源（含模块与自定义源）。全不勾等于跟随「全部源」开关。' +
+      '勾选后，搜索会并发查询这些站源（含模块与自定义源）。「全选」等于跟随全部已开启的源；一个都不勾则不搜索任何源。' +
       '</div>' +
       '<div id="pick-sources-list" style="max-height:50vh;overflow:auto">' +
       visible
@@ -918,6 +939,7 @@ function pickSources() {
       '</div>' +
       '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">' +
       '<button type="button" class="btn" id="pick-sources-all">全选</button>' +
+      '<button type="button" class="btn" id="pick-sources-none">全不选</button>' +
       '<button type="button" class="btn" id="pick-sources-cancel">取消</button>' +
       '<button type="button" class="btn" id="pick-sources-ok">确定</button>' +
       '</div></div>';
@@ -956,14 +978,25 @@ function pickSources() {
         function (input) { input.checked = true; }
       );
     });
+    // 全不选：一个都不勾等于跟随「全部源」开关，与「确定」里写空偏好一致。
+    mask.querySelector('#pick-sources-none').addEventListener('click', function () {
+      Array.prototype.forEach.call(
+        mask.querySelectorAll('input[data-source]'),
+        function (input) { input.checked = false; }
+      );
+    });
     mask.querySelector('#pick-sources-ok').addEventListener('click', function () {
       var ids = [];
       Array.prototype.forEach.call(
         mask.querySelectorAll('input[data-source]'),
         function (input) { if (input.checked) ids.push(input.getAttribute('data-source')); }
       );
-      // 全选等于「跟随全部源」，不写偏好；否则记住勾选。
-      writePickedSources(ids.length === visible.length ? [] : ids);
+      // 全选等于「跟随全部源」，不写偏好；一个都不勾按「明确全不选」记下来；
+      // 其余记住勾选。
+      writePickedSources(
+        ids.length === visible.length ? [] : ids,
+        ids.length === 0
+      );
       closePickSources();
       if (state.query) {
         render();
@@ -1004,7 +1037,11 @@ function renderCrossSearch() {
   return visibilityList().then(function (items) {
     var ids = searchSourceIDs(items);
     if (!ids.length) {
-      throw new Error('没有开启显示的站源，请先在「源显示」里开启');
+      throw new Error(
+        readPickedNone()
+          ? '当前「选源」里一个站源都没勾，搜索会跳过所有源。请点「选源」至少勾一个，或点「全选」跟随全部已开启的源'
+          : '没有开启显示的站源，请先在「源显示」里开启'
+      );
     }
     var jsIds = ids.filter(isJsSourceId);
     var coreIds = ids.filter(function (id) { return !isJsSourceId(id); });
@@ -4106,8 +4143,19 @@ function bindModuleView(installableIds, installed, repos) {
 }
 
 function renderCustomSources() {
-  return customSourceList().then(function (items) {
+  return Promise.all([
+    customSourceList(),
+    visibilityList().catch(function () {
+      return [];
+    }),
+  ]).then(function (results) {
+    var items = results[0];
+    var visibleById = {};
+    (results[1] || []).forEach(function (item) {
+      visibleById[item.id] = item.visible !== false;
+    });
     var rows = items.map(function (item) {
+      var shown = visibleById[item.id] !== false;
       return (
         '<div class="lib-tab custom-row" style="display:flex;align-items:center;justify-content:space-between;border:1px solid var(--border);border-radius:8px;padding:10px 14px;margin:6px 0;cursor:default">' +
         '<div style="min-width:0">' +
@@ -4115,7 +4163,12 @@ function renderCustomSources() {
         '<div style="font-size:12px;opacity:0.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
         escapeHTML(item.base || '') + '</div>' +
         '</div>' +
-        '<div style="display:flex;gap:6px;flex:none">' +
+        '<div style="display:flex;gap:6px;flex:none;align-items:center">' +
+        '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-right:4px" title="关闭后不出现在首页站源下拉框，自定义源记录与已缓存内容都保留">' +
+        '<span style="font-size:12px;opacity:0.8">' + (shown ? '显示' : '隐藏') + '</span>' +
+        '<input type="checkbox" class="vis-toggle" data-id="' + escapeHTML(item.id) + '"' + (shown ? ' checked' : '') + ' />' +
+        '</label>' +
+        '<button type="button" class="btn" data-export="' + escapeHTML(item.id) + '">导出</button>' +
         '<button type="button" class="btn" data-edit="' + escapeHTML(item.id) + '">编辑</button>' +
         '<button type="button" class="btn danger" data-remove="' + escapeHTML(item.id) + '" data-name="' +
         escapeHTML(item.name || '') + '">删除</button>' +
@@ -4140,6 +4193,7 @@ function renderCustomSources() {
       '</div>' +
       '<div style="font-size:12px;opacity:0.7;padding:4px 2px 8px">' +
       '自定义源读取网址并判断是否符合 MacCMS 规范；符合后套用通用规则自动完成列表、搜索与播放。粘贴 XBPQ 规则时按规则字段逐项截取。' +
+      '左侧开关控制它是否出现在首页站源下拉框；单条「导出」只导出这一条，右上角「导出 JSON」导出全部。' +
       '</div>' +
       rows +
       '</div>';
@@ -4147,7 +4201,86 @@ function renderCustomSources() {
   });
 }
 
+// 导出自定义源：ids 为空表示全部，传标识时只导出这些源。
+// 返回 { text, filename }，文件名优先取响应头里的 Content-Disposition。
+function customSourceExportRequest(ids) {
+  var query = '';
+  if (ids && ids.length) {
+    query = '?' + ids.map(function (id) {
+      return 'ids=' + encodeURIComponent(id);
+    }).join('&');
+  }
+  return fetch('/api/custom-sources/export' + query).then(function (response) {
+    return response.text().then(function (text) {
+      var type = (response.headers.get('Content-Type') || '').toLowerCase();
+      var isJSON = type.indexOf('application/json') >= 0 || text.charAt(0) === '{';
+      if (!response.ok || isJSON) {
+        var parsed = {};
+        try { parsed = JSON.parse(text); } catch (e) {}
+        if (!response.ok || parsed.ok === false || parsed.error) {
+          throw new Error(parsed.error || '导出失败');
+        }
+      }
+      var filename = 'duanju-custom-sources.json';
+      var disposition = response.headers.get('Content-Disposition') || '';
+      var encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+      var plain = /filename="([^"]+)"/i.exec(disposition);
+      try {
+        if (encoded) {
+          filename = decodeURIComponent(encoded[1].trim());
+        } else if (plain) {
+          filename = plain[1];
+        }
+      } catch (e) {}
+      return { text: text, filename: filename };
+    });
+  });
+}
+
+function downloadTextFile(text, filename, type) {
+  var blob = new Blob([text], { type: type || 'application/json' });
+  var url = URL.createObjectURL(blob);
+  var link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+
 function bindCustomSourcesView(items) {
+  // 每条自定义源的「首页显示」开关：与模块页共用 /api/source-visibility。
+  // 隐藏只影响首页站源下拉框与选源面板，记录、缓存与播放都不受影响。
+  Array.prototype.forEach.call(view.querySelectorAll('.vis-toggle'), function (input) {
+    input.addEventListener('change', function () {
+      input.disabled = true;
+      visibilitySet(input.getAttribute('data-id'), input.checked)
+        .then(function () { return loadSources(); })
+        .then(function () { return renderCustomSources(); })
+        .catch(function (error) {
+          input.disabled = false;
+          input.checked = !input.checked;
+          window.alert(error.message || '保存源显示设置失败');
+        });
+    });
+  });
+  // 单条导出：把这条源单独存成一份可再导入的 JSON。
+  Array.prototype.forEach.call(view.querySelectorAll('[data-export]'), function (button) {
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      customSourceExportRequest([button.getAttribute('data-export')])
+        .then(function (result) {
+          downloadTextFile(result.text, result.filename);
+        })
+        .catch(function (error) {
+          window.alert(error.message || '导出自定义源失败');
+        })
+        .then(function () {
+          button.disabled = false;
+        });
+    });
+  });
   var addButton = document.getElementById('custom-add');
   if (addButton) {
     addButton.addEventListener('click', function () {
@@ -4158,27 +4291,9 @@ function bindCustomSourcesView(items) {
   if (exportButton) {
     exportButton.addEventListener('click', function () {
       exportButton.disabled = true;
-      fetch('/api/custom-sources/export')
-        .then(function (response) {
-          if (!response.ok) {
-            throw new Error('导出失败');
-          }
-          return response.text();
-        })
-        .then(function (text) {
-          if (!text || text.charAt(0) === '{' && JSON.parse(text).ok === false) {
-            var parsed = {};
-            try { parsed = JSON.parse(text); } catch (e) {}
-            throw new Error(parsed.error || '导出失败');
-          }
-          var blob = new Blob([text], { type: 'application/json' });
-          var link = document.createElement('a');
-          link.href = URL.createObjectURL(blob);
-          link.download = 'duanju-custom-sources.json';
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+      customSourceExportRequest(null)
+        .then(function (result) {
+          downloadTextFile(result.text, result.filename);
         })
         .catch(function (error) {
           window.alert(error.message || '导出自定义源失败');

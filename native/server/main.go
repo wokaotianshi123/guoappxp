@@ -830,8 +830,9 @@ func quoteJSON(value string) string {
 	return string(encoded)
 }
 
-// customSourceExport 导出全部自定义源为 JSON 文本（含 XBPQ 规则原文）。
-func customSourceExport() (string, string, error) {
+// customSourceExport 导出自定义源为 JSON 文本（含 XBPQ 规则原文）。
+// ids 为空表示导出全部；非空时只导出这些源（本地服务版的「单条导出」）。
+func customSourceExport(ids []string) (string, string, error) {
 	var reply struct {
 		OK   bool `json:"ok"`
 		Data struct {
@@ -840,7 +841,11 @@ func customSourceExport() (string, string, error) {
 		} `json:"data"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(core.NativeRequest(`{"action":"exportCustomSources"}`)), &reply); err != nil || !reply.OK {
+	request, err := json.Marshal(map[string]any{"action": "exportCustomSources", "ids": ids})
+	if err != nil {
+		return "", "", err
+	}
+	if err := json.Unmarshal([]byte(core.NativeRequest(string(request))), &reply); err != nil || !reply.OK {
 		message := strings.TrimSpace(reply.Error)
 		if message == "" {
 			message = "导出失败"
@@ -852,6 +857,45 @@ func customSourceExport() (string, string, error) {
 		filename = "duanju-custom-sources.json"
 	}
 	return reply.Data.Content, filename, nil
+}
+
+// customSourceExportIDs 从查询串里取出要导出的标识：
+// 支持 `?id=a` 与 `?ids=a,b`（逗号/空白分隔），都为空表示导出全部。
+func customSourceExportIDs(query url.Values) []string {
+	ids := []string{}
+	seen := map[string]bool{}
+	add := func(value string) {
+		for _, part := range strings.FieldsFunc(value, func(char rune) bool {
+			switch char {
+			case ',', '，', ';', '；', ' ', '\t', '\n':
+				return true
+			}
+			return false
+		}) {
+			if part = strings.TrimSpace(part); part != "" && !seen[part] {
+				seen[part] = true
+				ids = append(ids, part)
+			}
+		}
+	}
+	add(query.Get("id"))
+	add(query.Get("ids"))
+	return ids
+}
+
+// contentDispositionAttachment 拼下载头。源名多为中文，直接写进 filename=
+// 浏览器会按 Latin-1 解码成乱码，所以 ASCII 兜底 + RFC 5987 的 filename* 各写一份。
+func contentDispositionAttachment(filename string) string {
+	ascii := strings.Map(func(char rune) rune {
+		if char < 0x20 || char > 0x7e || char == '"' || char == '\\' {
+			return '-'
+		}
+		return char
+	}, filename)
+	if strings.Trim(ascii, "-") == "" {
+		ascii = "download.json"
+	}
+	return `attachment; filename="` + ascii + `"; filename*=UTF-8''` + url.PathEscape(filename)
 }
 
 // customSourceImport 导入 JSON 文本，返回核心给出的逐条结果。
@@ -935,13 +979,15 @@ func handleCustomSources(writer http.ResponseWriter, request *http.Request) {
 			customSourceError(writer, "导出不支持该请求方法")
 			return
 		}
-		content, filename, err := customSourceExport()
+		// `id` / `ids` 为空表示导出全部；给出标识时只导出这些源，
+		// 让自定义源列表能像模块页那样逐条导出。
+		content, filename, err := customSourceExport(customSourceExportIDs(request.URL.Query()))
 		if err != nil {
 			customSourceError(writer, err.Error())
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-		writer.Header().Set("Content-Disposition", "attachment; filename="+filename)
+		writer.Header().Set("Content-Disposition", contentDispositionAttachment(filename))
 		_, _ = writer.Write([]byte(content))
 		return
 	}

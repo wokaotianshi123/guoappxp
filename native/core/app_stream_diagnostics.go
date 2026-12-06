@@ -85,7 +85,14 @@ func (stream *nativeStreamServer) nativeLogError(info nativeStreamDiagnostic, ev
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	stream.nativeLog(info, event, address, "error="+nativeStreamError(err), 0, contentType)
+	kind := nativeStreamError(err)
+	detail := "error=" + kind
+	// 证书类错误只写「tls」没法定位：把 x509 原文带上，用来区分
+	// 「根证书缺失」和「设备时钟跑偏」（落盘时会统一脱敏）。
+	if kind == "tls" {
+		detail += " cause=" + Truncate(strings.TrimSpace(err.Error()), 240)
+	}
+	stream.nativeLog(info, event, address, detail, 0, contentType)
 }
 
 func nativePlaylistKind(body string) string {

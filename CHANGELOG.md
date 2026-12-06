@@ -1,5 +1,25 @@
 # 更新日志
 
+## 2.1.30+158
+
+修采集站模块（如「资源采集Thomas」）一进播放就「画面异常，正在重试当前地址」；同时补上本地服务版自定义源缺的三项管理能力：逐条「首页显示」开关、单条导出、搜索选源的「全不选」。（开发快照，需实机验证）
+
+**App / Go 核心（播放）**
+
+- **根因不在模块，在播放清单的 TLS**：真机日志是 `[Stream] upstream_error v15.qqqrst.com … error=tls`。站源接口（GTS 证书）一直正常，唯独播放 CDN（`*.qqqrst.com` / `*.tscjzy.com`，Certum 证书）握不上手：一种是安卓证书库里缺 `Certum Trusted Root CA` / `Certum Trusted Network CA`，另一种是设备时钟跑偏、叶子证书还没生效。本地流服务因此回 502，播放器 `Failed to open`，`compat` 恢复只会 reopen 同一个地址，于是死循环那句提示。
+- **媒体请求加证书兜底通道**（`native/core/network_media_tls.go`）：严格通道先照常走；只有证书类错误（`certificate signed by unknown authority` / `not yet valid` / `expired`）才换兜底通道重试一次。兜底通道自己校验——域名必须匹配、证书链必须挂到「系统根 + 内置 Certum 公共根」上，只有「时间」这一项允许夹到叶子证书有效期内再验一次，用来消化设备时钟跑偏；随便谁签的证书、域名对不上的证书一律拒绝。IP 地址没有 SNI 时退一步要求证书带 IP SAN。
+- **兜底成功的 host 会记住**：同一 CDN 的后续分片直接走兜底通道，不会每个分片都先失败一次 TLS 握手。
+- **日志能定位了**：`[Stream] upstream_error` 的 `error=tls` 后面多带 `cause=<x509 原文>`；首次触发兜底记一条 `network.media_tls_fallback`（含 host 与原因）。下次再出问题一眼看出是缺根证书还是时钟。
+- 新增单测：时钟跑偏接受、未知 CA 拒绝、域名不符拒绝、`doMediaRequestWithClient` 走通兜底并记住 host；另有 `DUANJU_NET_TESTS=1` 时打真实采集站 CDN 拉清单的联网用例。
+
+**本地服务版（网页端）**
+
+- **自定义源能单独开关显示了**：自定义源列表每行加了「显示 / 隐藏」开关，和模块页共用同一份 `source-visibility.json`（`POST /api/source-visibility`，id 是 `custom:` 前缀）。关闭只影响首页站源下拉框与选源面板，记录、缓存、播放都不动。
+- **自定义源能单条导出**：`GET /api/custom-sources/export` 现在接受 `?id=` / `?ids=`（逗号、空白、全角逗号都认），只导出指定的源；不带参数仍然导出全部。核心侧 `exportCustomMaccmsSources(ids)` 同步支持过滤，导出内容格式（`format` / `version` / `count` / `sites`）不变，导出的文件可以原样再导入。
+- **导出文件名带源名**：单条导出时文件名叫 `duanju-custom-source-<源名或标识>-<日期>.json`，一次导出多条还是 `duanju-custom-sources-<日期>.json`。下载头同时给 ASCII `filename` 和 RFC 5987 的 `filename*`，中文源名不会再变成乱码。
+- **搜索选源加了「全不选」**：面板里「全选」旁边多一个「全不选」，一键清掉所有勾选。`全选` 仍然等于跟随全部已开启的源（不写偏好）；一个都不勾算是明确选择，单独记在 `duanjuweb:pickedSourcesNone`，搜索会真的一个源都不查，并提示去勾选，而不是悄悄退化成「全搜」。
+- 单条导出按钮的下载、失败提示、文件名解析统一走 `customSourceExportRequest()` + `downloadTextFile()`，右上角「导出 JSON」也改成同一条路径，少一份重复代码。
+
 ## 2.1.29+157
 
 修复导入 `hg.json`（HGhubX v1 源包）后分类条只剩「全部」的问题，并让本地服务版也能导入、运行这类源。（开发快照，需实机验证）

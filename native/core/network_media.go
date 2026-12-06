@@ -46,7 +46,7 @@ func (d *Downloader) doMediaRequestWithClient(request *http.Request, client *htt
 			request.Header.Set(header, value)
 			authorization = header
 		}
-		response, err := client.Do(request)
+		response, err := d.doMediaRoundTrip(client, request)
 		if err != nil {
 			return nil, err
 		}

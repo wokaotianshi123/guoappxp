@@ -40,7 +40,13 @@ type Downloader struct {
 	proxyRouter       *proxyRouter
 	directOnce        sync.Once
 	direct            *http.Client
-	diagnostics       *diagnosticLog
+	// 媒体请求的 TLS 兜底通道：系统证书库缺根、或设备时钟跑偏时用它重试。
+	// mediaFallbackHosts 记住哪些 host 已经证明严格通道走不通，后续分片直接走兜底。
+	mediaFallbackOnce    sync.Once
+	mediaFallback        *http.Transport
+	mediaFallbackHostsMu sync.Mutex
+	mediaFallbackHosts   map[string]bool
+	diagnostics          *diagnosticLog
 	// 红果 App 接口客户端（短剧用）。惰性创建，见 provider_hongguo_app.go。
 	hongguoOnce sync.Once
 	hongguo     *hongguoAppClient
@@ -552,11 +558,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "removeCustomSource":
 		return true, engine.removeCustomMaccmsSource(input.Source)
 	case "exportCustomSources":
-		content, err := engine.exportCustomMaccmsSources()
+		content, filename, err := engine.exportCustomMaccmsSources(input.IDs)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"content": content, "filename": customSourceExportFilename()}, nil
+		return map[string]any{"content": content, "filename": filename}, nil
 	case "importCustomSources":
 		if strings.TrimSpace(input.Content) == "" {
 			return nil, errors.New("导入内容为空")
