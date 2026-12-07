@@ -4,9 +4,9 @@ import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'core_bridge.dart';
+import 'android_exo_player.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
 import 'diary_service.dart';
@@ -19,22 +19,6 @@ import 'playback_preferences.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'playback_stream_proxy.dart';
-
-const _swapChromaSource = '''
-//!HOOK NATIVE
-//!BIND HOOKED
-//!DESC swap chroma
-vec4 hook() {
-    return HOOKED_tex(HOOKED_pos).xzyw;
-}
-''';
-
-Future<String> _swapChromaShader() async {
-  final directory = await getApplicationSupportDirectory();
-  final file = File('${directory.path}/swap_chroma.glsl');
-  await file.writeAsString(_swapChromaSource);
-  return file.path;
-}
 
 bool audioOnly(Tracks tracks) {
   bool real(String id) => id != 'auto' && id != 'no';
@@ -70,13 +54,14 @@ class PlaybackSession extends ChangeNotifier {
     required this.detail,
     required this._player,
     this._standby,
+    Player Function()? nativeFallback,
     required int index,
     double position = 0,
     bool autoplay = true,
   }) : _engaged = autoplay,
        _index = index,
-       _epoch = store.profileEpoch {
-    final preferences = store.playbackPreferences;
+       _epoch = store.profileEpoch,
+       _nativeFallback = nativeFallback {    final preferences = store.playbackPreferences;
     _speed = preferences.speed;
     _quality = preferences.quality;
     _danmakuEnabled = preferences.danmaku;
@@ -212,6 +197,9 @@ class PlaybackSession extends ChangeNotifier {
   DramaDetail detail;
   Player _player;
   Player? _standby;
+  /// ExoPlayer 内核失败时的 mpv 兜底工厂；用 mpv 内核时为 null。
+  final Player Function()? _nativeFallback;
+  bool _engineFellBack = false;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
@@ -248,6 +236,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _acceptErrors = false;
   bool _foreground = true;
   bool _visible = true;
+  bool _docked = false;
   bool _playIntent = true;
   bool _pendingError = false;
   bool _boosting = false;
@@ -349,6 +338,9 @@ class PlaybackSession extends ChangeNotifier {
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
   bool get hasPrevious => _index > 0;
   bool get hasNext => _index + 1 < detail.episodes.length;
+
+  /// 是否正在播放（含用户的播放意图，缓冲中不算停）。迷你控制条靠它切图标。
+  bool get playing => _playIntent && player.state.playing;
   String get qualityLabel {
     final plan = _plan;
     if (plan != null && plan.local) {
@@ -364,6 +356,21 @@ class PlaybackSession extends ChangeNotifier {
       : _resumePosition;
 
   bool get _usable => !_closed && store.profileEpoch == _epoch;
+
+  /// 会话还能用（没关闭、用户资料没切换）。迷你控制条靠它决定要不要显示。
+  bool get usable => _usable;
+
+  /// 是否被「退出播放页后继续播放」接住、挂在底部控制条上。
+  /// 挂上之后弹幕、健康检查、预加载这些前台轮询都要停。
+  bool get docked => _docked;
+
+  void setDocked(bool docked) {
+    if (_closed || _docked == docked) return;
+    _docked = docked;
+    _syncVideoVisibility();
+    _sync();
+  }
+
   bool _current(int ticket) => _usable && ticket == _generation;
 
   PlaybackPreferences get _preferences => store.playbackPreferences.copyWith(
@@ -426,12 +433,19 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get _backgroundPlayback => store.playbackPreferences.backgroundPlayback;
 
-  bool get _videoHidden => Platform.isIOS && !_visible && _backgroundPlayback;
+  bool get _keepPlayingOnExit =>
+      store.playbackPreferences.keepPlayingOnExit;
+
+  /// 停靠在底部控制条上：应用回到后台时也要继续播（等同后台播放），
+  /// 但视频轨、弹幕、健康轮询这些前台专属的东西全停。
+  bool get _keepsAudio => _backgroundPlayback || (_docked && _keepPlayingOnExit);
+
+  bool get _videoHidden => Platform.isIOS && !_visible && _keepsAudio;
 
   void _syncMedia() {
     if (_closed) return;
     final controls = MediaControls.instance;
-    if (!_backgroundPlayback || !_engaged || !_usable || store.locked) {
+    if (!_keepsAudio || !_engaged || !_usable || store.locked) {
       controls.release(this);
       return;
     }
@@ -500,7 +514,7 @@ class PlaybackSession extends ChangeNotifier {
       speed: state.rate,
       playing: state.playing && _playIntent && !state.completed,
       buffering: state.buffering,
-      foreground: _foreground,
+      foreground: _foreground && !_docked,
       available:
           ready &&
           _openedIndex == _index &&
@@ -512,8 +526,10 @@ class PlaybackSession extends ChangeNotifier {
 
   void _syncPreload() {
     if (_closed) return;
+    // 本地已下载的剧集同样要预加载：以前这里因为 `_plan?.local == true` 直接
+    // 清空预加载，导致本地剧集每集切集都要重新打开文件、出现加载圈（#323）。
     if (!_foreground ||
-        _plan?.local == true ||
+        _docked ||
         !ready ||
         _openedIndex != _index ||
         !_usable ||
@@ -561,7 +577,52 @@ class PlaybackSession extends ChangeNotifier {
   void _playerError(String error) {
     if (_closed || !_acceptErrors || error.trim().isEmpty) return;
     DiaryService.add('[Play] 播放器报错：${_diagnostic(error)}');
+    // ExoPlayer 内核报错先尝试回退 mpv，别让用户卡在错误页（#144）。
+    if (_canFallbackEngine) {
+      unawaited(_fallbackEngine('player_error'));
+      return;
+    }
     _queueRecovery('player_error');
+  }
+
+  bool get _canFallbackEngine =>
+      !_engineFellBack && _nativeFallback != null && !_closed;
+
+  /// 把当前会话切到 mpv 内核，从当前位置接着播。
+  ///
+  /// ExoPlayer 对某些容器/编码（老式 FLV、异常时间戳的 HLS）会直接报错，
+  /// 这时不该让用户手动切内核——自动换 mpv 继续，只写一条日记。
+  Future<void> _fallbackEngine(String reason) async {
+    final factory = _nativeFallback;
+    if (factory == null || _engineFellBack || _closed) return;
+    _engineFellBack = true;
+    DiaryService.add('[Play] ExoPlayer 失败（$reason），改用 mpv 继续播放');
+    final previous = _player;
+    final resumeAt = previous.state.position;
+    final wasPlaying = _playIntent;
+    try {
+      final next = factory();
+      _player = next;
+      _standby = null;
+      _bind();
+      _applyVolume(_unmutedVolume);
+      final plan = _plan;
+      if (plan != null) await _configure(next, plan);
+      if (resumeAt > Duration.zero) await next.seek(resumeAt);
+      await next.setRate(_speed);
+      if (wasPlaying) {
+        await next.play();
+      } else {
+        await next.pause();
+      }
+      _health.reset();
+      _notify();
+    } catch (error) {
+      DiaryService.add('[Play] 回退 mpv 失败：${_diagnostic('$error')}');
+      _queueRecovery('engine_fallback_failed');
+    } finally {
+      unawaited(previous.dispose());
+    }
   }
 
   void _completed(bool completed) {
@@ -849,9 +910,7 @@ class PlaybackSession extends ChangeNotifier {
     final decoder = store.playbackPreferences.televisionDecoder;
     final hwdec = switch (decoder) {
       TelevisionDecoder.software => 'no',
-      TelevisionDecoder.hardware ||
-      TelevisionDecoder.hardwareSwapUv when Platform.isAndroid =>
-        'mediacodec-copy',
+      TelevisionDecoder.hardware when Platform.isAndroid => 'mediacodec-copy',
       TelevisionDecoder.hardware when Platform.isIOS || Platform.isMacOS =>
         'videotoolbox-copy',
       _ when Platform.isWindows => 'd3d11va',
@@ -867,13 +926,8 @@ class PlaybackSession extends ChangeNotifier {
       await platform.setProperty('vd-lavc-fast', 'yes');
       await platform.setProperty('video-sync', 'audio');
       await platform.setProperty('framedrop', 'vo');
-      // 海思等硬解把色度平面当反了，画面整体偏蓝：用着色器交换色度。
-      await platform.setProperty(
-        'glsl-shaders',
-        decoder == TelevisionDecoder.hardwareSwapUv
-            ? await _swapChromaShader()
-            : '',
-      );
+      // 「硬解（修正偏蓝）」已移除，不再挂色度交换着色器（#144、#240、#244）。
+      await platform.setProperty('glsl-shaders', '');
     }
     await platform.setProperty(
       'demuxer-lavf-o',
@@ -907,10 +961,14 @@ class PlaybackSession extends ChangeNotifier {
     if (index != _index) _online = false;
     if (recovery == null &&
         position == 0 &&
-        _standbyOpen &&
         _standbyIndex == index &&
         !_online) {
-      return _swap(index, playWhenReady);
+      // 队列内核（ExoPlayer）：下一集已经在核心里，直接推进，零加载（#323）。
+      final queue = _queuePlayer;
+      if (queue != null && !_standbyOpen) {
+        return _advanceQueue(queue, index, playWhenReady);
+      }
+      if (_standbyOpen) return _swap(index, playWhenReady);
     }
     _dropStandby();
     final warmed = recovery == null
@@ -1047,8 +1105,7 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  Future<void> _swap(int index, bool playWhenReady) async {
-    final plan = _standbyPlan!;
+  Future<void> _swap(int index, bool playWhenReady) async {    final plan = _standbyPlan!;
     final next = _standby!;
     final previous = _player;
     final previousPlan = _plan;
@@ -1096,16 +1153,82 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
+  /// 队列内核推进下一集：内核已经把下一集准备好了，这里只做状态同步，
+  /// 不重新 open、不出现加载圈（#323）。
+  Future<void> _advanceQueue(
+    SeamlessQueuePlayer queue,
+    int index,
+    bool playWhenReady,
+  ) async {
+    final plan = _standbyPlan;
+    final previousPlan = _plan;
+    final ticket = ++_generation;
+    _seekSequence++;
+    _seekWatchdog?.cancel();
+    _pendingError = false;
+    _errorTimer?.cancel();
+    _health.reset();
+    _recovery.reset();
+    _playIntent = playWhenReady;
+    _resumePosition = 0;
+    _openedAt = 0;
+    _index = index;
+    _error = null;
+    _localFailure = false;
+    _loginRequired = false;
+    _loading = false;
+    _standbyPlan = null;
+    _standbyIndex = -1;
+    _openedIndex = index;
+    _acceptErrors = true;
+    if (plan != null) {
+      _plan = plan;
+      danmaku.setPlan(plan);
+    }
+    if (previousPlan != null && plan != null) {
+      unawaited(_release(previousPlan.session));
+    }
+    _notify();
+    _syncDanmaku();
+    try {
+      final advanced = await queue.advanceNextItem(play: false);
+      if (!advanced) {
+        // 内核那边队列空了（比如预入队失败），退回常规切集。
+        if (_current(ticket)) await play(index, playWhenReady: playWhenReady);
+        return;
+      }
+      if (!_current(ticket)) return;
+      if (playWhenReady && _foreground && _playIntent) await _player.play();
+    } catch (_) {
+      if (_current(ticket)) await play(index, playWhenReady: playWhenReady);
+    }
+  }
+
   void _prime() {
     final standby = _standby;
     final next = _index + 1;
     if (_closed ||
-        standby == null ||
         _standbyIndex >= 0 ||
         !_preloader.ready ||
         next >= detail.episodes.length) {
       return;
     }
+    // ExoPlayer 内核没有独立待机播放器，用内核自己的队列预入队（#323）。
+    final queue = _queuePlayer;
+    if (queue != null && standby == null) {
+      final plan = _preloader.take(
+        detail.drama,
+        detail.episodes[next],
+        quality: _quality,
+        online: _online,
+      );
+      if (plan == null) return;
+      _standbyIndex = next;
+      _standbyPlan = plan;
+      unawaited(_primeQueue(queue, plan, next));
+      return;
+    }
+    if (standby == null) return;
     _standbyIndex = next;
     final plan = _preloader.take(
       detail.drama,
@@ -1117,8 +1240,40 @@ class PlaybackSession extends ChangeNotifier {
       _standbyIndex = -1;
       return;
     }
+    // 本地已下载的剧集也走同一条预开路径：下一集直接开进待机播放器，
+    // 切集时零等待（#323）。
     _standbyPlan = plan;
     unawaited(_open(standby, plan));
+  }
+
+  /// ExoPlayer 内核的预入队：把下一集地址交给内核，切集时内核直接切，
+  /// Dart 侧不用重新 open（#323）。
+  Future<void> _primeQueue(
+    SeamlessQueuePlayer queue,
+    PlaybackPlan plan,
+    int index,
+  ) async {
+    try {
+      final media = await _mediaOf(plan);
+      if (_closed || _standbyIndex != index) return;
+      await queue.setNextItem(
+        media.uri,
+        headers: media.httpHeaders ?? const {},
+        tag: 'E$index',
+      );
+    } catch (_) {
+      if (_standbyIndex == index) {
+        _standbyIndex = -1;
+        _standbyPlan = null;
+      }
+    }
+  }
+
+  /// 当前播放器是否支持内核队列（目前只有 Android ExoPlayer）。
+  SeamlessQueuePlayer? get _queuePlayer {
+    final platform = _player.platform;
+    if (platform is SeamlessQueuePlayer) return platform as SeamlessQueuePlayer;
+    return null;
   }
 
   Future<void> _open(Player standby, PlaybackPlan plan) async {
@@ -1144,6 +1299,11 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = null;
     _standbyIndex = -1;
     _standbyOpen = false;
+    // 队列内核里预入队的下一集也要撤掉，否则会跟着播下去。
+    final queue = _queuePlayer;
+    if (queue != null) {
+      unawaited(queue.clearNextItem().catchError((Object _) {}));
+    }
     if (opened) unawaited(_standby?.stop().catchError((Object _) {}));
     if (plan != null) unawaited(_release(plan.session));
   }
@@ -1675,7 +1835,7 @@ class PlaybackSession extends ChangeNotifier {
   void setForeground(bool visible) {
     if (_closed) return;
     _setVisible(visible);
-    final foreground = visible || _backgroundPlayback;
+    final foreground = visible || _keepsAudio;
     if (_foreground == foreground) return;
     DiaryService.add(
       foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放',
@@ -1702,9 +1862,14 @@ class PlaybackSession extends ChangeNotifier {
   void _setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
-    if (!visible && _backgroundPlayback) {
+    if (!visible && _keepsAudio) {
       DiaryService.add('[Play] 应用不可见，后台继续播放');
     }
+    _syncVideoVisibility();
+  }
+
+  /// iOS 上「后台播放 / 停靠在底部控制条」时把视频轨关掉，只留音频。
+  void _syncVideoVisibility() {
     if (!Platform.isIOS) return;
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;

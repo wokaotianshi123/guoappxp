@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../background_playback.dart';
 import '../core_bridge.dart';
 
 enum FormFactor { phone, pad, window, television }
@@ -30,12 +31,16 @@ class AppScope extends InheritedWidget {
     this.formFactor,
     this.systemColorAvailable = false,
     this.version = '',
+    this.backgroundPlayback,
     required super.child,
   });
   final AppRepository repository;
   final FormFactor? formFactor;
   final bool systemColorAvailable;
   final String version;
+
+  /// 「退出播放页后继续播放」的会话托管者。没装（比如电视端）时为 null。
+  final BackgroundPlaybackController? backgroundPlayback;
 
   bool get television => formFactor == FormFactor.television;
 
@@ -56,5 +61,6 @@ class AppScope extends InheritedWidget {
       repository != oldWidget.repository ||
       formFactor != oldWidget.formFactor ||
       systemColorAvailable != oldWidget.systemColorAvailable ||
-      version != oldWidget.version;
+      version != oldWidget.version ||
+      backgroundPlayback != oldWidget.backgroundPlayback;
 }

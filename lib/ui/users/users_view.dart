@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import '../settings/settings_sections.dart';
 import '../theme/motion.dart';
@@ -111,6 +112,32 @@ class UsersView extends StatelessWidget {
                 onChanged: admin
                     ? (value) =>
                           saveSetting(context, () => store.setForceLogin(value))
+                    : null,
+              ),
+              ValueTile<String>(
+                title: '无痕浏览',
+                subtitle: '命中的站源不写观看记录、搜索记录、日记与本地缓存；'
+                    '退出后自动回退到开启前的站源',
+                value: store.incognitoBrowse,
+                options: const {
+                  'off': '关闭',
+                  'adult': '仅限制级',
+                  'all': '全部',
+                },
+                onChanged: admin
+                    ? (value) {
+                        final repository = AppScope.of(context).repository;
+                        final previous = store.incognitoBrowse;
+                        saveSetting(context, () async {
+                          await store.setIncognitoBrowse(value);
+                          // 从无痕退出或换档时清掉内存痕迹。
+                          final leaving = previous != 'off' && previous != value;
+                          await repository.syncIncognito(
+                            value,
+                            clear: leaving,
+                          );
+                        });
+                      }
                     : null,
               ),
               if (store.profile.protected)

@@ -466,8 +466,32 @@ class _FollowPageState extends State<FollowPage> {
     );
   }
 
+  /// 批量清除选中剧集的未读更新（含系列后续季的未读提醒）。
+  Widget _clearUnreadButton(_View view) {
+    final selection = view.selection!;
+    final hasUnread = selection.any((id) {
+      final state = widget.store.following(id);
+      return state != null && state.hasUpdates;
+    });
+    return _textButton(
+      '清除未读',
+      selection.isEmpty || !hasUnread
+          ? null
+          : () => _clearUnread(selection),
+      icon: Icons.done_all,
+    );
+  }
+
+  Future<void> _clearUnread(Set<String> ids) async {
+    for (final id in ids) {
+      await widget.store.markUpdatesRead(id);
+    }
+    if (mounted) setState(() => _selection = {});
+  }
+
   List<Widget> _editActions(_View view) => [
     _selectAll(view),
+    _clearUnreadButton(view),
     _unfollowButton(view),
     _textButton('完成', _finishEditing),
   ];
@@ -900,6 +924,7 @@ class _FollowPageState extends State<FollowPage> {
       badge: state != null && state.hasUpdates
           ? '${state.newEpisodes} 集更新'
           : null,
+      seasonBadge: state?.seasonBadge,
       selected: selection?.contains(drama.id),
       onTap: selection == null ? () => _open(drama) : () => _toggle(drama.id),
       onMore: selection == null

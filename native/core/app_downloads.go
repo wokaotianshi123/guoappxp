@@ -17,6 +17,11 @@ import (
 
 var errNativeLocalFile = errors.New("本地文件缺失或不完整，请重新下载或选择在线播放")
 
+// nativeDownloadIndexLimit 是下载索引文件（index.json）的体积上限。
+// 以前是 32MB，几千集长剧加上完整剧集元数据很容易顶满，
+// 顶满后整份索引存不进去、新增任务全失败（#303）。放宽到 96MB。
+const nativeDownloadIndexLimit = 96 << 20
+
 type nativeDownloadEpisode struct {
 	Chapter Chapter `json:"chapter"`
 	Index   int     `json:"index"`
@@ -74,12 +79,20 @@ func nativeDownloadID(drama string, episode int) string {
 	return hex.EncodeToString(hash[:16])
 }
 
+// unarchivedCountLocked 统计「还占着下载队列名额」的任务数。
+//
+// 已下载完成（completed）的剧集不该继续占名额——以前把它也算进来，
+// 结果没有任何正在下载的任务时，用户仍然会撞上「下载记录已满」（#303）。
 func (manager *nativeDownloads) unarchivedCountLocked() int {
 	count := 0
 	for _, job := range manager.jobs {
-		if !job.Archived {
-			count++
+		if job.Archived {
+			continue
 		}
+		if job.State == "completed" {
+			continue
+		}
+		count++
 	}
 	return count
 }
@@ -106,7 +119,7 @@ func (manager *nativeDownloads) load() error {
 	if os.IsNotExist(err) {
 		return nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 32<<20 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > nativeDownloadIndexLimit {
 		return errors.New("无法读取下载记录，原文件已保留")
 	}
 	data, err := os.ReadFile(path)
@@ -195,7 +208,7 @@ func (manager *nativeDownloads) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if len(data) > 32<<20 {
+	if len(data) > nativeDownloadIndexLimit {
 		return errors.New("下载记录超过保存上限，原索引已保留")
 	}
 	if err = nativeDownloadWrite(filepath.Join(manager.root, "index.json"), data); err != nil {

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,8 @@ type Config struct {
 
 type Downloader struct {
 	rankings          rankingCache
+	// incognito 存当前无痕模式（off / adult / all），见 app_incognito.go。
+	incognito         atomic.Value
 	cfg               Config
 	client            *http.Client
 	reserveMu         sync.Mutex
@@ -92,6 +95,8 @@ type nativeInput struct {
 	Cache           string                  `json:"cache"`
 	Downloads       string                  `json:"downloads"`
 	Source          string                  `json:"source"`
+	Incognito       string                  `json:"incognito"`
+	Clear           bool                    `json:"clear"`
 	Page            int                     `json:"page"`
 	Query           string                  `json:"query"`
 	Category        string                  `json:"category"`
@@ -212,6 +217,8 @@ type nativeEngine struct {
 	// 避免每次换播放器又调一遍插件 play（签名地址会被反复签发）。
 	resolveMu sync.Mutex
 	resolves  map[string]*nativeResolveEntry
+	// incognitoSources 记录无痕期间访问过的站源，退出无痕时据此清内存缓存。
+	incognitoSources map[string]bool
 }
 
 var nativeState struct {
@@ -479,6 +486,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.exportModules(input.IDs)
 	case "sourceDevices":
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
+	case "setIncognito":
+		// 无痕浏览开关：切换后清掉内存痕迹，退出时回退到开启前的站源（#311）。
+		engine.syncIncognito(input.Incognito, input.Clear)
+		return map[string]any{"incognito": engine.downloader.incognitoMode()}, nil
 	case "soraniAccount", "sourceAccount":
 		return engine.sourceAccount(ctx, nativeActionSource(input), input.Command, input.Account)
 	case "idjAccountInfo":
@@ -737,6 +748,12 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	cacheKey := nativeCatalogKey(source, category)
 	if err := ctx.Err(); err != nil {
 		return nativeCatalogResult{}, err
+	}
+	// 无痕模式下把站源记进名单，退出无痕时据此清内存缓存（#311）。
+	if engine.downloader.isIncognito(source) {
+		engine.mu.Lock()
+		engine.markIncognitoSourceLocked(source)
+		engine.mu.Unlock()
 	}
 	page := max(1, input.Page)
 	query := strings.TrimSpace(input.Query)

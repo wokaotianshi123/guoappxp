@@ -393,7 +393,15 @@ class _DetailPageState extends State<DetailPage> {
     }
     if (!mounted || !details.allowed) return false;
     final position = _startAt(index, resume: resume);
-    final handle = _handle ?? _open(index, position: position);
+    // 底部控制条正在播同一部剧时，直接把会话接回来，不重新加载。
+    final background = AppScope.of(context).backgroundPlayback;
+    final PlaybackHandle handle =
+        _handle ??
+        background?.takeMatching(
+          details.drama.id,
+          episodeCount: details.episodes.length,
+        ) ??
+        _open(index, position: position);
     _handle = null;
     handle.session.syncSeasons(details.seasons);
     handle.session.start(index, position: position);

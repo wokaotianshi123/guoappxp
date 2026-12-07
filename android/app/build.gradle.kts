@@ -136,6 +136,14 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jsoup:jsoup:1.17.2")
+    // ExoPlayer 播放内核（Android 默认内核）。HLS / DASH / RTSP / SmoothStreaming
+    // 四种容器都要，采集源这三种格式都会遇到。
+    val media3Version = "1.9.2"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-smoothstreaming:$media3Version")
 }
 
 flutter { source = "../.." }

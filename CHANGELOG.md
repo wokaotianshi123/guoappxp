@@ -1,5 +1,39 @@
 # 更新日志
 
+## 2.1.31+159
+
+从 guoappxpx 移植 10 项功能：Android 新增 ExoPlayer 播放内核并设为默认、退出播放页后继续播放、无痕浏览、DoH 兜底补 IP 端点、封面单字节 XOR 解密、追剧多季聚合、下载队列名额修正、站源模块批量重定向解析、本地切集复用队列（#144、#240、#244、#303、#311、#319、#323、#325、#329、#331）。**Android 端 Kotlin 未在本机编译验证，需实机跑一次 `flutter build apk`。**
+
+**App（Flutter）**
+
+- **Android 新增 ExoPlayer 播放内核，设为默认**：设置 › 播放 新增「播放内核」（ExoPlayer / mpv），默认 ExoPlayer。内核自带单实例队列无感连播与加密视频实时解密；遇到它处理不了的容器或编码（老式 FLV、异常时间戳的 HLS）自动回退 mpv 并从当前位置续播，用户不用手动切。回退只在报错时触发一次，不会来回横跳。
+- **移除无效的 mpv「硬解（修正偏蓝）」**：该选项在多数设备上并不生效还容易黑屏，已从解码方式里删掉，连带清掉色度交换着色器。老配置里存过这个值会安全回落到「默认」，不会崩。
+- **隐藏 Windows 端无效的「后台播放」开关**：Windows 没有可用的系统媒体会话回传通道，开关打开也没有实际效果。改为由 `MediaControls.backgroundToggleSupported` 统一门控，设置页与播放器面板都按它决定显不显示。
+- **设置 › 播放新增「退出播放页后继续播放」**（非电视端）：播放中返回主界面时保持音频播放，底部出现迷你控制条——播放/暂停、下一集、关闭、点整条回到播放页，顶部带 2px 进度条。点控制条回播放页时接管的是同一个会话（`PlaybackHandle.forSession`），播放位置与线路都保留，不重新加载。停靠期间弹幕、预加载、健康轮询自动停，只留音频；锁屏、切到电视形态、切换用户资料时自动收掉。iOS / macOS / Linux 属开发快照，需对应平台实机验证。
+- **本地已下载剧集切集复用预加载与队列**：以前 `_syncPreload` 里只要 `plan.local == true` 就直接清空预加载，本地剧集永远不预开下一集，每集切集都要重新打开文件、出现加载圈。现在本地与在线走同一条预开路径；ExoPlayer 内核下改用内核队列 `setNextItem` 预入队，切集时 `advanceNextItem` 直接推进，不重新 open。内核队列空时自动回退常规切集。
+- **设置 › 用户 新增「无痕浏览」**（关闭 / 仅限制级 / 全部）：命中的站源不写观看记录、搜索记录、日记与本地缓存，退出或关闭后自动回退到开启前的站源。模式在启动时同步给内核，避免重启后短暂按普通模式落盘。
+- **追剧页支持多季聚合**：系列剧封面右下角显示「在看第 N 季 / 共 M 季」，单季剧不显示。在看季按「最小未读季号 − 1」推算，全部看完停在最后一季不越界。编辑模式新增「清除未读」批量按钮，`markRead()` 也会一并清掉后续季未读。
+
+**Go 核心（`native/core`）**
+
+- **DoH 兜底补 IP 形式端点**（#331）：端点表从 2 个扩到 4 个，新增 `https://223.5.5.5/resolve` 与 `https://8.8.8.8/resolve`，并把 DoH 查询的 `ResponseHeaderTimeout` 设为 4s。系统 DNS 本身坏掉时（NODATA、超时、被劫持），连 `dns.alidns.com` 都解析不出来，只有 IP 形式那条能绕开系统解析器，否则兜底等于没有。红果设备注册走的就是这条链路。
+- **封面解密支持首字节为密钥的单字节 XOR**（#325）：有些站源用第一个字节当密钥、剩下整段按位异或来加密封面，固定密钥那套解不出来。新增 `nativeDecodeSingleByteXORCover`，先用前 256 字节试解认出图片头再整段解，避免每个请求全量算一遍；优先级排在固定密钥 XOR 之后，不会抢走已有能解的格式。
+- **下载队列名额不再把已完成任务算进去**（#303）：`unarchivedCountLocked` 以前把 `completed` 也算进名额，导致没有任何正在下载的任务时仍然提示「下载记录已满」。现在跳过 `completed` 与 `archived`。索引体积上限从 32MB 放宽到 96MB，旧索引仍能正常读取。
+- **站源模块宿主新增批量重定向解析接口**：`host.resolveRedirects([...])`，HEAD 逐跳跟随最多 5 跳，跨域直接返回目标、同域继续跟，8 并发，上限 512 条。单个地址解析失败时保留原地址不抛错，模块自己判断要不要用。`Downloader.ResolveRedirect` 同步暴露在 `Host` 接口上。
+- **`host.fetch` 响应补充最终地址字段**：`HTTPResponse.URL` → `jsFetchResponse.url`，模块现在能拿 `response.url` 当相对路径基准。站源常有 302 到别的域名再返回内容，用请求地址拼相对路径会错。
+- **无痕浏览落盘过滤**：`writeCatalogDiskLocked` 与 `writeProviderStatesLocked` 会跳过无痕站源，目录、分类、推荐、站源状态都不落盘；退出无痕时 `clearIncognitoMemory` 清掉内存缓存与封面内存目录。新增 `setIncognito` action。
+- 顺手修了一个既有崩溃：`Fetch` 在 `client == nil` 时（测试或极早期调用）`*base` 会空指针，现在退回直连 client。
+
+**Android 原生**
+
+- 新增 `ExoPlayerBridge.kt`（1137 行）与 `ExoSurfaceViewFactory.kt`：方法通道 `duanju/exoplayer` 共 15 个命令，三种 Surface 宿主（SurfaceView 直通 / SurfaceProducer / ImageReader）、首帧看门狗、不支持编码上报、低内存 LoadControl、帧率匹配。`MainActivity` 负责创建桥接、注册 `duanju/exo_surface_view` 并随 `onDestroy` 释放。
+- `android/app/build.gradle.kts` 增加 media3 1.9.2 五件套（exoplayer / hls / dash / rtsp / smoothstreaming）。
+
+**测试**
+
+- Go 侧新增 5 组测试：DoH 端点表与端点失败续试、封面单字节 XOR（含固定密钥优先、非法输入原样返回）、下载名额（已完成/归档不计）、重定向解析（跨域/同域多跳/非法地址/最终地址字段）、无痕（模式校验、缓存清理、落盘过滤）。
+- Flutter 侧新增 4 个测试文件：后台播放控制器（dock / take / stop / 环境同步，用真实 `PlaybackSession`）、追剧季数徽章、ExoPlayer 内核偏好、本地切集队列（含端到端队列探测）。
+
 ## 2.1.30+158
 
 修采集站模块（如「资源采集Thomas」）一进播放就「画面异常，正在重试当前地址」；同时补上本地服务版自定义源缺的三项管理能力：逐条「首页显示」开关、单条导出、搜索选源的「全不选」。（开发快照，需实机验证）

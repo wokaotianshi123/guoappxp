@@ -2,10 +2,16 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../android_exo_player.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import 'audio_artwork.dart';
@@ -35,6 +41,16 @@ class PlayerVideo extends StatelessWidget {
   );
 
   Widget _video(BuildContext context) {
+    // Android ExoPlayer 内核走 PlatformView / 纹理渲染，不经过 VideoController。
+    final platform = player.platform;
+    if (platform is AndroidExoPlayer) {
+      return _ExoVideo(
+        session: handle.session,
+        player: player,
+        platform: platform,
+        fit: fit,
+      );
+    }
     final controller = handle.video(player);
     final video = Video(
       controller: controller,
@@ -179,4 +195,186 @@ class _VideoOutput {
           .catchError((Object _) {}),
     );
   }
+}
+
+/// ExoPlayer 内核的画面输出。
+///
+/// 两种渲染路径二选一：
+/// - SurfaceView 直通（Android 10+ 硬解）：原生 Surface 直接出图，零拷贝，支持帧率匹配；
+/// - Flutter 纹理：软解或系统不支持直通时走这条，需要自己处理裁剪与旋转。
+class _ExoVideo extends StatefulWidget {
+  const _ExoVideo({
+    required this.session,
+    required this.player,
+    required this.platform,
+    this.fit = VideoFit.auto,
+  });
+
+  final PlaybackSession session;
+  final Player player;
+  final AndroidExoPlayer platform;
+  final VideoFit fit;
+
+  @override
+  State<_ExoVideo> createState() => _ExoVideoState();
+}
+
+class _ExoVideoState extends State<_ExoVideo> {
+  final _subscriptions = <StreamSubscription<dynamic>>[];
+  bool _wakelock = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(_ExoVideo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player ||
+        oldWidget.session != widget.session) {
+      _unbind(oldWidget.session);
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _unbind(widget.session);
+    unawaited(WakelockPlus.disable().catchError((Object _) {}));
+    super.dispose();
+  }
+
+  void _bind() {
+    widget.session.addListener(_syncWakelock);
+    final stream = widget.player.stream;
+    _subscriptions.addAll([
+      stream.playing.listen((_) => _syncWakelock()),
+      stream.buffering.listen((_) => _syncWakelock()),
+      stream.completed.listen((_) => _syncWakelock()),
+    ]);
+    _syncWakelock();
+  }
+
+  void _unbind(PlaybackSession session) {
+    session.removeListener(_syncWakelock);
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
+  }
+
+  /// 播放中（含缓冲）保持屏幕常亮，暂停或出错时释放。
+  void _syncWakelock() {
+    final state = widget.player.state;
+    final session = widget.session;
+    final active =
+        state.playing ||
+        (widget.player == session.player &&
+            !session.paused &&
+            session.error == null &&
+            state.buffering &&
+            !state.completed);
+    if (active == _wakelock) return;
+    _wakelock = active;
+    unawaited(
+      (active ? WakelockPlus.enable() : WakelockPlus.disable())
+          .catchError((Object _) {}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final platform = widget.platform;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        platform.surfaceViewId,
+        platform.textureId,
+        platform.videoCrop,
+      ]),
+      builder: (context, _) {
+        final surfaceViewId = platform.surfaceViewId.value;
+        if (surfaceViewId != null) {
+          return _ExoSurfaceView(
+            key: ValueKey(surfaceViewId),
+            playerId: surfaceViewId,
+          );
+        }
+        final textureId = platform.textureId.value;
+        if (textureId == null) return const ColoredBox(color: Colors.black);
+        final rotation = widget.player.state.videoParams.rotate ?? 0;
+        final crop = platform.videoCrop.value;
+        final texture = Texture(
+          textureId: textureId,
+          filterQuality: FilterQuality.low,
+        );
+        Widget content = texture;
+        if (crop.left > 0 ||
+            crop.top > 0 ||
+            crop.right < 1 ||
+            crop.bottom < 1) {
+          final widthFactor = (crop.right - crop.left).clamp(0.01, 1.0);
+          final heightFactor = (crop.bottom - crop.top).clamp(0.01, 1.0);
+          content = ClipRect(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth / widthFactor;
+                final height = constraints.maxHeight / heightFactor;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: -crop.left * width,
+                      top: -crop.top * height,
+                      width: width,
+                      height: height,
+                      child: texture,
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+        }
+        if (rotation % 360 == 0) return content;
+        return RotatedBox(quarterTurns: (rotation ~/ 90) % 4, child: content);
+      },
+    );
+  }
+}
+
+/// SurfaceView 直通渲染（Android 10+ 硬解）。
+///
+/// 用 PlatformView 把原生 SurfaceView 贴到 Flutter 树里，视频帧不经 Dart 层，
+/// 功耗和延迟都比纹理路径低（#328）。
+class _ExoSurfaceView extends StatelessWidget {
+  const _ExoSurfaceView({super.key, required this.playerId});
+
+  static const _viewType = 'duanju/exo_surface_view';
+
+  final int playerId;
+
+  @override
+  Widget build(BuildContext context) => PlatformViewLink(
+    viewType: _viewType,
+    surfaceFactory: (context, controller) => AndroidViewSurface(
+      controller: controller as AndroidViewController,
+      gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+      hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+    ),
+    onCreatePlatformView: (params) {
+      final controller = PlatformViewsService.initExpensiveAndroidView(
+        id: params.id,
+        viewType: _viewType,
+        layoutDirection: TextDirection.ltr,
+        creationParams: {'playerId': playerId},
+        creationParamsCodec: const StandardMessageCodec(),
+        onFocus: () => params.onFocusChanged(true),
+      );
+      controller.addOnPlatformViewCreatedListener(params.onPlatformViewCreated);
+      controller.create();
+      return controller;
+    },
+  );
 }

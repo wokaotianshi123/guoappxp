@@ -13,7 +13,7 @@ const danmakuColors = [
   0xFF8CF08C,
 ];
 
-enum TelevisionDecoder { optimized, hardware, software, hardwareSwapUv }
+enum TelevisionDecoder { optimized, hardware, software }
 
 /// 播放管线：
 /// - [native]：guoappxp 原有播放器流程（遇到取流报错先换线路、再刷新一次）；
@@ -24,6 +24,19 @@ enum PlaybackEngine {
   compat('兼容（iDuanJu 管线）');
 
   const PlaybackEngine(this.label);
+
+  final String label;
+}
+
+/// Android 播放内核（#144、#240、#244）。
+///
+/// - [exoplayer]：默认。单实例队列无感连播、加密视频实时解密，失败自动回退 mpv；
+/// - [mpv]：兼容内核，遇到 ExoPlayer 处理不了的容器/编码时手动切回来。
+enum AndroidPlayerEngine {
+  exoplayer('ExoPlayer（默认）'),
+  mpv('mpv（兼容）');
+
+  const AndroidPlayerEngine(this.label);
 
   final String label;
 }
@@ -108,6 +121,7 @@ class PlaybackPreferences {
     this.preload = true,
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.playbackEngine = PlaybackEngine.compat,
+    this.androidEngine = AndroidPlayerEngine.exoplayer,
     this.preopen,
     this.doubleTapSeek = true,
     this.swipeLevels = true,
@@ -121,6 +135,7 @@ class PlaybackPreferences {
     this.directPlay = false,
     this.autoPictureInPicture = false,
     this.backgroundPlayback = false,
+    this.keepPlayingOnExit = false,
     this.videoFit = VideoFit.auto,
     this.adBlock = true,
   });
@@ -145,6 +160,9 @@ class PlaybackPreferences {
   final bool preload;
   final TelevisionDecoder televisionDecoder;
   final PlaybackEngine playbackEngine;
+
+  /// Android 播放内核。默认 ExoPlayer，失败会自动回退 mpv。
+  final AndroidPlayerEngine androidEngine;
   final bool? preopen;
   final bool doubleTapSeek;
   final bool swipeLevels;
@@ -158,6 +176,10 @@ class PlaybackPreferences {
   final bool directPlay;
   final bool autoPictureInPicture;
   final bool backgroundPlayback;
+
+  /// 退出播放页后继续播放：返回主界面时保留音频，并在底部显示迷你控制条。
+  /// 电视端不生效（电视端没有「主界面」这一层）。
+  final bool keepPlayingOnExit;
   final VideoFit videoFit;
   final bool adBlock;
 
@@ -181,6 +203,7 @@ class PlaybackPreferences {
     bool? preload,
     TelevisionDecoder? televisionDecoder,
     PlaybackEngine? playbackEngine,
+    AndroidPlayerEngine? androidEngine,
     bool? preopen,
     bool? doubleTapSeek,
     bool? swipeLevels,
@@ -194,6 +217,7 @@ class PlaybackPreferences {
     bool? directPlay,
     bool? autoPictureInPicture,
     bool? backgroundPlayback,
+    bool? keepPlayingOnExit,
     VideoFit? videoFit,
     bool? adBlock,
   }) => PlaybackPreferences(
@@ -214,6 +238,7 @@ class PlaybackPreferences {
     preload: preload ?? this.preload,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
     playbackEngine: playbackEngine ?? this.playbackEngine,
+    androidEngine: androidEngine ?? this.androidEngine,
     preopen: preopen ?? this.preopen,
     doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
     swipeLevels: swipeLevels ?? this.swipeLevels,
@@ -227,6 +252,7 @@ class PlaybackPreferences {
     directPlay: directPlay ?? this.directPlay,
     autoPictureInPicture: autoPictureInPicture ?? this.autoPictureInPicture,
     backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
+    keepPlayingOnExit: keepPlayingOnExit ?? this.keepPlayingOnExit,
     videoFit: videoFit ?? this.videoFit,
     adBlock: adBlock ?? this.adBlock,
   );
@@ -249,6 +275,7 @@ class PlaybackPreferences {
     'preload': preload,
     'televisionDecoder': televisionDecoder.name,
     'playbackEngine': playbackEngine.name,
+    'androidEngine': androidEngine.name,
     if (preopen != null) 'preopen': preopen,
     'doubleTapSeek': doubleTapSeek,
     'swipeLevels': swipeLevels,
@@ -262,6 +289,7 @@ class PlaybackPreferences {
     'directPlay': directPlay,
     'autoPictureInPicture': autoPictureInPicture,
     'backgroundPlayback': backgroundPlayback,
+    'keepPlayingOnExit': keepPlayingOnExit,
     'videoFit': videoFit.name,
     'adBlock': adBlock,
   };
@@ -316,6 +344,9 @@ class PlaybackPreferences {
       playbackEngine:
           PlaybackEngine.values.asNameMap()[value['playbackEngine']] ??
           PlaybackEngine.compat,
+      androidEngine:
+          AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
+          AndroidPlayerEngine.exoplayer,
       preopen: value['preopen'] as bool?,
       doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
       swipeLevels: value['swipeLevels'] as bool? ?? true,
@@ -329,6 +360,7 @@ class PlaybackPreferences {
       directPlay: value['directPlay'] as bool? ?? false,
       autoPictureInPicture: value['autoPictureInPicture'] as bool? ?? false,
       backgroundPlayback: value['backgroundPlayback'] as bool? ?? false,
+      keepPlayingOnExit: value['keepPlayingOnExit'] as bool? ?? false,
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       adBlock: value['adBlock'] as bool? ?? true,
     );

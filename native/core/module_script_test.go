@@ -13,16 +13,27 @@ import (
 
 type moduleTestHost struct {
 	Host
-	requests []HTTPRequest
-	state    map[string][]byte
+	requests        []HTTPRequest
+	state           map[string][]byte
+	resolveRedirect func(context.Context, string) (string, error)
 }
 
 func (host *moduleTestHost) Fetch(_ context.Context, request HTTPRequest) (HTTPResponse, error) {
 	host.requests = append(host.requests, request)
-	return HTTPResponse{Status: 200, Header: map[string][]string{"X-Test": {"yes"}}, Body: []byte("pong " + string(request.Body))}, nil
+	// URL 是跟随重定向后的最终地址；测试里没有真实跳转，用请求地址顶上。
+	return HTTPResponse{Status: 200, Header: map[string][]string{"X-Test": {"yes"}},
+		Body: []byte("pong " + string(request.Body)), URL: request.URL}, nil
 }
 
 func (host *moduleTestHost) LoadState(name string) ([]byte, error) { return host.state[name], nil }
+
+// ResolveRedirect 默认原样返回；需要模拟跳转的测试自己设 resolveRedirect。
+func (host *moduleTestHost) ResolveRedirect(ctx context.Context, raw string) (string, error) {
+	if host.resolveRedirect != nil {
+		return host.resolveRedirect(ctx, raw)
+	}
+	return raw, nil
+}
 
 func (host *moduleTestHost) SaveState(name string, data []byte) error {
 	host.state[name] = data

@@ -154,6 +154,12 @@ class _AppBootstrapState extends State<AppBootstrap>
         preferences,
         LocalFiles(Directory(path.join(support.path, 'store'))),
       );
+      // 把上次保存的无痕模式同步给内核，避免重启后短暂按普通模式落盘。
+      unawaited(
+        repository
+            .syncIncognito(local.incognitoBrowse)
+            .catchError((Object _) {}),
+      );
       // JS 沙箱：装载脚本源并挂成站源。失败不该挡启动——沙箱没有脚本时
       // 只是一类空站源，内核源照常可用。
       try {

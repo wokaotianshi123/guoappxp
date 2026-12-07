@@ -80,8 +80,18 @@ func (engine *nativeEngine) restoreProviderStates(disk nativeCatalogDisk) {
 }
 
 func (engine *nativeEngine) writeProviderStatesLocked() error {
-	body, err := json.Marshal(engine.providerStates)
-	if err != nil || len(engine.providerStates) == 0 || bytes.Equal(body, engine.providerStatesSaved) {
+	states := engine.providerStates
+	if len(engine.incognitoSources) > 0 || engine.downloader.incognitoMode() != "off" {
+		// 无痕站源的设备状态 / 目录游标不落盘（#311）。
+		states = make(map[string]json.RawMessage, len(engine.providerStates))
+		for key, value := range engine.providerStates {
+			if !engine.skipDiskSourceLocked(key) {
+				states[key] = value
+			}
+		}
+	}
+	body, err := json.Marshal(states)
+	if err != nil || len(states) == 0 || bytes.Equal(body, engine.providerStatesSaved) {
 		return err
 	}
 	if err = nativeDownloadWrite(filepath.Join(engine.directory, nativeProviderStatesFile), body); err == nil {
@@ -324,7 +334,36 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 
 func (engine *nativeEngine) writeCatalogDiskLocked() error {
 	trimNativeCatalogs(engine.catalogs)
-	body, err := json.Marshal(nativeCatalogDisk{Version: 3, Catalogs: engine.catalogs, States: engine.catalogStates, Categories: engine.categoryOptions, Recommendations: engine.recommendations})
+	// 无痕站源的目录 / 分类 / 推荐 / 站源状态一律不落盘（#311）。
+	catalogs, states := engine.catalogs, engine.catalogStates
+	categories, recommendations := engine.categoryOptions, engine.recommendations
+	if len(engine.incognitoSources) > 0 || engine.downloader.incognitoMode() != "off" {
+		catalogs = make(map[string][]LibraryDrama, len(engine.catalogs))
+		for key, value := range engine.catalogs {
+			if !engine.skipDiskSourceLocked(key) {
+				catalogs[key] = value
+			}
+		}
+		states = make(map[string]nativeCatalogState, len(engine.catalogStates))
+		for key, value := range engine.catalogStates {
+			if !engine.skipDiskSourceLocked(key) {
+				states[key] = value
+			}
+		}
+		categories = make(map[string][]Category, len(engine.categoryOptions))
+		for key, value := range engine.categoryOptions {
+			if !engine.skipDiskSourceLocked(key) {
+				categories[key] = value
+			}
+		}
+		recommendations = make(map[string]nativeRecommendationState, len(engine.recommendations))
+		for key, value := range engine.recommendations {
+			if !engine.skipDiskSourceLocked(key) {
+				recommendations[key] = value
+			}
+		}
+	}
+	body, err := json.Marshal(nativeCatalogDisk{Version: 3, Catalogs: catalogs, States: states, Categories: categories, Recommendations: recommendations})
 	if err == nil && len(body) > nativeCatalogMaxBytes {
 		err = errNativeCatalogLimit
 	}

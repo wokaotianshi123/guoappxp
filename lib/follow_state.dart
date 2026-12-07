@@ -15,7 +15,41 @@ class FollowState {
 
   int get newEpisodes =>
       readEpisodes == null ? 0 : max(0, knownEpisodes - readEpisodes!);
-  bool get hasUpdates => newEpisodes > 0;
+  bool get hasUpdates => newEpisodes > 0 || unreadSeasons.isNotEmpty;
+
+  /// 未读的后续季，按季号升序。
+  List<SeriesSeasonNotice> get unreadSeasons {
+    final list = [
+      for (final notice in seriesSeasons.values)
+        if (!notice.read) notice,
+    ]..sort((a, b) => a.season.compareTo(b.season));
+    return list;
+  }
+
+  /// 系列聚合封面的右下角标记：「在看第 N 季 / 共 M 季」（#319）。
+  ///
+  /// 只有在真有后续季（`seriesSeasons` 非空）时才显示，单季剧返回 null，
+  /// 免得每张封面都挂个「共 1 季」的废话。
+  ///
+  /// `seriesSeasons` 里存的是「当前这部剧之后」的季，所以：
+  /// - 有未读后续季 → 当前在看「最小未读季号 - 1」那一季；
+  /// - 后续季全读完 → 当前在看最后那一季。
+  String? get seasonBadge {
+    if (seriesSeasons.isEmpty) return null;
+    var latest = 0;
+    var earliestUnread = 0;
+    for (final notice in seriesSeasons.values) {
+      if (notice.season > latest) latest = notice.season;
+      if (!notice.read &&
+          (earliestUnread == 0 || notice.season < earliestUnread)) {
+        earliestUnread = notice.season;
+      }
+    }
+    if (latest < 2) return null;
+    final watching = earliestUnread > 0 ? earliestUnread - 1 : latest;
+    if (watching < 1) return null;
+    return '在看第 $watching 季 / 共 $latest 季';
+  }
 
   FollowState copyWith({
     int? knownEpisodes,
@@ -47,7 +81,10 @@ class FollowState {
   FollowState markRead() => FollowState(
     knownEpisodes: knownEpisodes,
     readEpisodes: knownEpisodes > 0 ? knownEpisodes : null,
-    seriesSeasons: seriesSeasons,
+    seriesSeasons: {
+      for (final entry in seriesSeasons.entries)
+        entry.key: entry.value.markRead(),
+    },
   );
 
   FollowState markSeriesSeasonRead(String id) =>

@@ -17,6 +17,7 @@ import '../follow/follow_page.dart';
 import '../recommend/recommend_page.dart';
 import '../mine/mine_page.dart';
 import '../modules/module_install.dart';
+import '../player/docked_playback_bar.dart';
 import '../widgets/bar_button.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
@@ -462,23 +463,35 @@ class _AppShellState extends State<AppShell> {
             ),
             bottomNavigationBar: covered
                 ? null
-                : HideOnScroll(
-                    alignment: Alignment.topCenter,
-                    enabled: !mobilePlatform,
-                    child: NavigationBar(
-                      height: 72,
-                      selectedIndex: tabs.indexOf(_tab),
-                      onDestinationSelected: (index) => _tap(tabs[index]),
-                      destinations: [
-                        for (final tab in tabs)
-                          NavigationDestination(
-                            key: ValueKey('nav-${tab.name}'),
-                            icon: _badged(tab, Icon(tab.icon)),
-                            selectedIcon: _badged(tab, Icon(tab.selectedIcon)),
-                            label: tab.label,
-                          ),
-                      ],
-                    ),
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DockedPlaybackBar(
+                        store: widget.store,
+                        bottomInset: !_barsShown.value,
+                      ),
+                      HideOnScroll(
+                        alignment: Alignment.topCenter,
+                        enabled: !mobilePlatform,
+                        child: NavigationBar(
+                          height: 72,
+                          selectedIndex: tabs.indexOf(_tab),
+                          onDestinationSelected: (index) => _tap(tabs[index]),
+                          destinations: [
+                            for (final tab in tabs)
+                              NavigationDestination(
+                                key: ValueKey('nav-${tab.name}'),
+                                icon: _badged(tab, Icon(tab.icon)),
+                                selectedIcon: _badged(
+                                  tab,
+                                  Icon(tab.selectedIcon),
+                                ),
+                                label: tab.label,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
           ),
         ),
@@ -577,12 +590,19 @@ class _AppShellState extends State<AppShell> {
                 : null,
           ),
           Expanded(
-            child: RepaintBoundary(
-              child: MediaQuery.removePadding(
-                context: context,
-                removeLeft: true,
-                child: pages,
-              ),
+            child: Column(
+              children: [
+                Expanded(
+                  child: RepaintBoundary(
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeLeft: true,
+                      child: pages,
+                    ),
+                  ),
+                ),
+                DockedPlaybackBar(store: widget.store, bottomInset: true),
+              ],
             ),
           ),
         ],

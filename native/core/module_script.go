@@ -21,6 +21,8 @@ const (
 	moduleInstanceLimit = 4
 	moduleCallTimeout   = 60 * time.Second
 	moduleQuickTimeout  = 5 * time.Second
+	// moduleRedirectLimit 是一次 host.resolveRedirects 能带的地址数量上限。
+	moduleRedirectLimit = 512
 )
 
 var moduleInvoker = goja.MustCompile("module-invoker", `(function(exports) {
@@ -157,6 +159,8 @@ type jsFetchResponse struct {
 	Body      any                 `json:"body"`
 	Blocked   bool                `json:"blocked"`
 	Oversized bool                `json:"oversized"`
+	// URL 是跟随重定向之后的最终地址，模块拿它当基准解析相对路径。
+	URL string `json:"url"`
 	// rawBody 保留原始字节，供 binary 响应直接交给模块；不参与 JSON 编解码。
 	rawBody []byte
 }
@@ -711,7 +715,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 				}
 			}
 			result := jsFetchResponse{Status: fetched.Status, Headers: fetched.Headers,
-				Blocked: fetched.Blocked, Oversized: fetched.Oversized}
+				Blocked: fetched.Blocked, Oversized: fetched.Oversized, URL: fetched.URL}
 			// 响应体默认按文本给（模块大多当字符串用）；请求声明 binary 时给真正的
 			// 字节数组，否则 gzip / AES 这类二进制响应会被转成 string 破坏掉。
 			if request.Binary {
@@ -733,6 +737,51 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		},
 		"parseUrl":      parseModuleURL,
 		"preferredSite": func() string { return p.host.PreferredSite(id) },
+		// resolveRedirects 批量解析落地地址：站源的签名短链 / 302 跳板
+		// 逐跳走 HEAD，只读 Location 头。返回顺序与入参一致；
+		// 某个地址解析失败时保留原地址（不抛错），模块自己判断要不要用。
+		"resolveRedirects": func(urls goja.Value) goja.Value {
+			var list []string
+			if err := instance.decode(urls, &list); err != nil {
+				instance.fail(err, false)
+			}
+			if len(list) > moduleRedirectLimit {
+				instance.fail(
+					fmt.Errorf("重定向解析数量超出上限 %d", moduleRedirectLimit),
+					false,
+				)
+			}
+			for _, raw := range list {
+				if err := p.allowedAddress(raw); err != nil {
+					instance.fail(err, false)
+				}
+			}
+			resolved := make([]string, len(list))
+			copy(resolved, list)
+			if len(list) == 0 {
+				return instance.vm.ToValue(resolved)
+			}
+			var wait sync.WaitGroup
+			limit := make(chan struct{}, 8)
+			for index := range list {
+				select {
+				case limit <- struct{}{}:
+				case <-instance.ctx.Done():
+					wait.Wait()
+					instance.fail(instance.ctx.Err(), false)
+				}
+				wait.Add(1)
+				go func(index int) {
+					defer wait.Done()
+					defer func() { <-limit }()
+					if final, err := p.host.ResolveRedirect(instance.ctx, list[index]); err == nil && final != "" {
+						resolved[index] = final
+					}
+				}(index)
+			}
+			wait.Wait()
+			return instance.vm.ToValue(resolved)
+		},
 		"fetchPlaylist": func(request jsPlaylistRequest) (jsPlaylist, error) {
 			return p.fetchPlaylist(instance.ctx, request)
 		},
@@ -888,9 +937,9 @@ func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []b
 		Direct: request.Direct,
 	})
 	if err != nil {
-		return jsFetchResponse{Status: response.Status, rawBody: response.Body,
+		return jsFetchResponse{Status: response.Status, rawBody: response.Body, URL: response.URL,
 			Blocked: response.Blocked, Oversized: response.Oversized}, err
 	}
 	return jsFetchResponse{Status: response.Status, Headers: response.Header, rawBody: response.Body,
-		Blocked: response.Blocked, Oversized: response.Oversized}, nil
+		URL: response.URL, Blocked: response.Blocked, Oversized: response.Oversized}, nil
 }

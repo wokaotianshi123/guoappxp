@@ -62,6 +62,13 @@ class MediaControls {
     _ => false,
   };
 
+  /// 「后台播放」开关是否有效。
+  ///
+  /// Windows 端没有可用的系统媒体会话回传通道，开关打开也没有任何实际效果，
+  /// 所以这一端直接把开关藏掉，免得用户以为开了就真能后台播（#144、#240、#244）。
+  static bool get backgroundToggleSupported =>
+      supported && defaultTargetPlatform != TargetPlatform.windows;
+
   bool _listening = false;
   Object? _owner;
   MediaCommandHandler? _handler;

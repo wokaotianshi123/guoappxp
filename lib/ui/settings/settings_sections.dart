@@ -56,10 +56,11 @@ const _decoders = {
   TelevisionDecoder.hardware: '硬解（兼容）',
   TelevisionDecoder.software: '软解（兼容）',
 };
-// 海思等设备的硬解会把画面整体染蓝，交换 U/V 平面可修正，仅 Android 提供。
-const _androidDecoders = {
-  ..._decoders,
-  TelevisionDecoder.hardwareSwapUv: '硬解（修正偏蓝）',
+// 「硬解（修正偏蓝）」已移除：它在多数设备上并不生效，还容易导致黑屏（#144、#240、#244）。
+// 现在 Android 默认走 ExoPlayer 内核，需要换色的场景由内核自己处理。
+const _androidEngines = {
+  AndroidPlayerEngine.exoplayer: 'ExoPlayer（默认）',
+  AndroidPlayerEngine.mpv: 'mpv（兼容）',
 };
 const _links = [
   [
@@ -192,10 +193,22 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
+          // Android 播放内核：默认 ExoPlayer，失败自动回退 mpv（#144）。
+          if (Platform.isAndroid)
+            ValueTile<AndroidPlayerEngine>(
+              title: '播放内核',
+              subtitle: 'ExoPlayer 支持队列无感连播与加密视频实时解密；'
+                  '遇到它处理不了的片源会自动回退 mpv',
+              options: _androidEngines,
+              value: preferences.androidEngine,
+              onChanged: (engine) => savePreferences(
+                preferences.copyWith(androidEngine: engine),
+              ),
+            ),
           ValueTile<TelevisionDecoder>(
             title: '解码方式',
             subtitle: '有声音没画面或卡顿时可换兼容方式，下次打开视频时生效',
-            options: Platform.isAndroid ? _androidDecoders : _decoders,
+            options: _decoders,
             value: preferences.televisionDecoder,
             onChanged: (decoder) => savePreferences(
               preferences.copyWith(televisionDecoder: decoder),
@@ -333,19 +346,29 @@ class SettingsSection extends StatelessWidget {
             ),
           ],
         ),
-      if (MediaControls.supported)
+      if (MediaControls.backgroundToggleSupported || !television)
         SettingsCard(
           children: [
-            SwitchTile(
-              title: '后台播放',
-              subtitle: Platform.isAndroid || Platform.isIOS
-                  ? '离开应用或锁屏后继续播放，可在通知栏、锁屏和耳机上控制'
-                  : '最小化后继续播放，可用键盘媒体键和系统媒体控件控制',
-              value: preferences.backgroundPlayback,
-              onChanged: (value) => savePreferences(
-                preferences.copyWith(backgroundPlayback: value),
+            if (MediaControls.backgroundToggleSupported)
+              SwitchTile(
+                title: '后台播放',
+                subtitle: Platform.isAndroid || Platform.isIOS
+                    ? '离开应用或锁屏后继续播放，可在通知栏、锁屏和耳机上控制'
+                    : '最小化后继续播放，可用键盘媒体键和系统媒体控件控制',
+                value: preferences.backgroundPlayback,
+                onChanged: (value) => savePreferences(
+                  preferences.copyWith(backgroundPlayback: value),
+                ),
               ),
-            ),
+            if (!television)
+              SwitchTile(
+                title: '退出播放页后继续播放',
+                subtitle: '播放中返回主界面时保持音频播放，在底部显示控制条',
+                value: preferences.keepPlayingOnExit,
+                onChanged: (value) => savePreferences(
+                  preferences.copyWith(keepPlayingOnExit: value),
+                ),
+              ),
           ],
         ),
       if (Platform.isWindows || Platform.isMacOS)

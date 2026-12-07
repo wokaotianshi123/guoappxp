@@ -276,7 +276,36 @@ func nativeDecodeCover(data []byte) []byte {
 	if nativeIsCoverImage(plain) {
 		return plain
 	}
+	// 有些站源用「首字节当密钥」的单字节 XOR 加密封面：第一个字节是 key，
+	// 剩下整段按位异或。固定密钥那套解不出来，这里补一条兜底（#325）。
+	if image, ok := nativeDecodeSingleByteXORCover(data); ok {
+		return image
+	}
 	return data
+}
+
+// nativeDecodeSingleByteXORCover 解「首字节为密钥」的单字节 XOR 封面。
+// 先用前 256 字节试解，认出图片头再整段解，避免对每个请求都全量算一遍。
+func nativeDecodeSingleByteXORCover(data []byte) ([]byte, bool) {
+	if len(data) <= 16 {
+		return nil, false
+	}
+	key := data[0]
+	payload := data[1:]
+	var header [256]byte
+	probeLen := min(len(header), len(payload))
+	for index := 0; index < probeLen; index++ {
+		header[index] = payload[index] ^ key
+	}
+	if !nativeIsCoverImage(header[:probeLen]) {
+		return nil, false
+	}
+	plain := make([]byte, len(payload))
+	copy(plain, header[:probeLen])
+	for index := probeLen; index < len(payload); index++ {
+		plain[index] = payload[index] ^ key
+	}
+	return plain, true
 }
 
 func nativeDecodeTextCover(data []byte) ([]byte, bool) {
@@ -336,6 +365,18 @@ func nativeIsCoverImage(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// clearMemory 清掉内存里的封面目录（无痕退出时用）。
+// 磁盘上的缓存文件不动——它们是无痕之前下载的。
+func (cache *nativeCoverCache) clearMemory() {
+	if cache == nil {
+		return
+	}
+	cache.mu.Lock()
+	clear(cache.entries)
+	cache.size = 0
+	cache.mu.Unlock()
 }
 
 func (cache *nativeCoverCache) prune(keep string) {

@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_build.dart';
 import '../app_device.dart';
+import '../background_playback.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
 import '../theme_color.dart';
@@ -44,6 +45,7 @@ class DuanjuApp extends StatefulWidget {
 
 class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
+  final _backgroundPlayback = BackgroundPlaybackController();
   Color? _systemColor;
   int? _profileEpoch;
   var _television = false;
@@ -70,12 +72,14 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..removeEarlyKeyEventHandler(_leaveTextField)
       ..removeEarlyKeyEventHandler(_scrollPage);
     WidgetsBinding.instance.removeObserver(this);
+    _backgroundPlayback.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _loadSystemColor();
+    _backgroundPlayback.syncAppLifecycle(state);
   }
 
   Future<void> _loadSystemColor() async {
@@ -224,6 +228,20 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     );
   }
 
+  /// 锁屏、切到电视形态、切换用户资料时，把底部停靠的会话收掉。
+  void _syncBackgroundEnvironment(LocalStore? store, bool television) {
+    if (!_backgroundPlayback.active) return;
+    final locked = store == null || store.locked;
+    final profileEpoch = store?.profileEpoch;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _backgroundPlayback.syncEnvironment(
+        locked: locked,
+        television: television,
+        profileEpoch: profileEpoch,
+      ),
+    );
+  }
+
   Widget _application(LocalStore? store) {
     _resetRoutes(store);
     final formFactor = switch (store?.displayMode) {
@@ -238,6 +256,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       unawaited(AppDevice.setTelevisionMode(television));
     }
     _television = television;
+    _syncBackgroundEnvironment(store, television);
     if (store != null) {
       _coverBlur ??= store.blurCoversButton
           ? CoverBlur.values.byName(store.blurCoversLaunch)
@@ -305,6 +324,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               formFactor: formFactor,
               systemColorAvailable: _systemColor != null,
               version: widget.version,
+              backgroundPlayback: _backgroundPlayback,
               child: CoverBlurScope(
                 mode: coverBlur,
                 enabled: !television && (store?.blurCoversButton ?? false),

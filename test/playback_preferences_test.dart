@@ -95,6 +95,38 @@ void main() {
     );
   });
 
+  test('Android 播放内核默认 ExoPlayer 并能往返序列化', () {
+    // 默认必须是 ExoPlayer：这是「设为默认」这条需求的核心（#144）。
+    expect(
+      PlaybackPreferences.fromJson(const {'speed': 1}).androidEngine,
+      AndroidPlayerEngine.exoplayer,
+    );
+    // 未知值也要退回默认，不能崩。
+    expect(
+      PlaybackPreferences.fromJson(
+        const {'androidEngine': 'unknown'},
+      ).androidEngine,
+      AndroidPlayerEngine.exoplayer,
+    );
+    // 手动切到 mpv 后要能存住。
+    const preferences = PlaybackPreferences(
+      androidEngine: AndroidPlayerEngine.mpv,
+    );
+    expect(
+      PlaybackPreferences.fromJson(preferences.toJson()).androidEngine,
+      AndroidPlayerEngine.mpv,
+    );
+  });
+
+  test('「硬解（修正偏蓝）」解码方式已移除', () {
+    // #144 / #240 / #244：这个选项在多数设备上不生效还容易黑屏，已删。
+    expect(TelevisionDecoder.values.length, 3);
+    expect(
+      TelevisionDecoder.values.map((item) => item.name).toList(),
+      ['optimized', 'hardware', 'software'],
+    );
+  });
+
   test('video fit sizes a 16:9 video inside a 400x400 box', () {
     const box = Size(400, 400);
     const video = Size(1920, 1080);

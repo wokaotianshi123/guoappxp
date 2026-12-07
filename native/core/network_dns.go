@@ -31,10 +31,19 @@ type dnsResolver struct {
 func newDNSResolver(transport *http.Transport) *dnsResolver {
 	lookupTransport := transport.Clone()
 	lookupTransport.TLSClientConfig = nil
+	lookupTransport.ResponseHeaderTimeout = 4 * time.Second
 	return &dnsResolver{
 		client: &http.Client{Transport: lookupTransport, Timeout: 4 * time.Second},
 		cache:  map[string]dnsCacheEntry{}, inFlight: map[string]chan struct{}{},
-		endpoints: []string{"https://dns.alidns.com/resolve", "https://dns.google/resolve"},
+		// 每个服务商配「域名 + IP」两个端点。系统 DNS 本身坏掉时（NODATA、
+		// 超时、被劫持），连 DoH 的域名都解析不出来，只能靠 IP 形式那条
+		// 绕开系统解析器，否则兜底等于没有（#331）。
+		endpoints: []string{
+			"https://dns.alidns.com/resolve",
+			"https://223.5.5.5/resolve",
+			"https://dns.google/resolve",
+			"https://8.8.8.8/resolve",
+		},
 	}
 }
 

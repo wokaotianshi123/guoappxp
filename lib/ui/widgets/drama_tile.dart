@@ -224,6 +224,7 @@ class ProgressPoster extends StatelessWidget {
     this.selected,
     this.badge,
     this.heroScope,
+    this.seasonBadge,
   });
   final Drama drama;
   final String? heroScope;
@@ -231,6 +232,9 @@ class ProgressPoster extends StatelessWidget {
   final String caption;
   final String? tag;
   final String? badge;
+
+  /// 系列剧聚合封面右下角的「在看第 N 季 / 共 M 季」（#319）。
+  final String? seasonBadge;
   final VoidCallback onTap;
   final VoidCallback? onMore;
   final FocusNode? focusNode;
@@ -307,6 +311,30 @@ class ProgressPoster extends StatelessWidget {
                       color: colors.onPrimary,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ),
+            if (seasonBadge case final seasonBadge? when selected == null)
+              Positioned(
+                right: 8,
+                bottom: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.62),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    seasonBadge,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
                       height: 1.3,
                     ),
                   ),

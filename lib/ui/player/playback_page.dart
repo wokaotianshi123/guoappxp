@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
+import '../../background_playback.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
@@ -50,14 +51,16 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _locked = false;
   Player? _bound;
   StreamSubscription<bool>? _playing;
+  bool _forceDispose = false;
+  BackgroundPlaybackController? _backgroundPlayback;
+  bool _televisionCached = false;
 
   PlaybackSession get _session => widget.handle.session;
 
   bool _measure() =>
       _session.aspectKnown && _session.aspectRatio >= 1 && !_session.audio;
 
-  bool get _television =>
-      AppScope.formFactorOf(context) == FormFactor.television;
+  bool get _television => _televisionCached;
 
   @override
   void initState() {
@@ -68,6 +71,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.onAction = _action;
     _bind();
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // dispose() 里不能再碰 context，依赖变化时把要用的东西先缓存下来。
+    _backgroundPlayback = AppScope.of(context).backgroundPlayback;
+    _televisionCached = AppScope.formFactorOf(context) == FormFactor.television;
+    _session.setDocked(false);
   }
 
   @override
@@ -82,8 +94,21 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
     unawaited(AppDevice.resetBrightness());
-    widget.handle.dispose();
+    if (!_dockOnExit()) widget.handle.dispose();
     super.dispose();
+  }
+
+  /// 退出播放页时是否把会话交给底部迷你控制条继续播。
+  /// 只有「退出播放页后继续播放」开着、且不是主动关播放器时才接管。
+  bool _dockOnExit() {
+    final background = _backgroundPlayback;
+    if (background == null || _forceDispose) return false;
+    if (_television) return false;
+    if (!widget.store.playbackPreferences.keepPlayingOnExit) return false;
+    if (!_session.usable || widget.store.locked) return false;
+    if (_session.paused || _session.error != null) return false;
+    background.dock(widget.handle, deferNotify: true);
+    return true;
   }
 
   void _changed() {
@@ -187,6 +212,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   }
 
   Future<void> _close() async {
+    _forceDispose = true;
     await _restore();
     if (mounted) Navigator.pop(context);
   }

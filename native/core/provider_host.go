@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -53,6 +54,9 @@ type HTTPResponse struct {
 	Body      []byte
 	Blocked   bool
 	Oversized bool
+	// URL 是跟随重定向之后的最终地址。模块拿它当基准解析相对路径，
+	// 比拿请求地址可靠（站源常有 302 到别的域名再返回内容）。
+	URL string
 }
 
 type PlaylistError struct{ Body []byte }
@@ -71,6 +75,9 @@ type Host interface {
 	RememberSite(source, site string)
 	FetchText(ctx context.Context, request TextRequest) (TextResponse, error)
 	FetchPlaylist(ctx context.Context, address, referer string, credentials *MediaCredentials) (playlist, finalURL string, err error)
+	// ResolveRedirect 取一个地址的最终落地地址（HEAD 逐跳跟随，最多 5 跳）。
+	// 站源模块用它解析签名短链 / 302 跳板，比模块自己 fetch 更快更省。
+	ResolveRedirect(ctx context.Context, raw string) (string, error)
 	LoadState(name string) ([]byte, error)
 	SaveState(name string, data []byte) error
 	PrepareWebMedia(ctx context.Context, media ProviderMedia, sourceName string) (ProviderMedia, error)
@@ -156,7 +163,9 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		defer release()
 	}
 	base := d.client
-	if input.Direct {
+	if input.Direct || base == nil {
+		// client 没装配（测试或极早期调用）时退回直连 client，
+		// 否则下面 *base 会直接空指针崩掉。
 		base = d.directClient()
 	}
 	transport := *base
@@ -183,6 +192,13 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	oversized := readErr != nil || int64(len(data)) > limit
 	blocked := catalogResponseBlockReason(response, data) != ""
 	result := HTTPResponse{Status: response.StatusCode, Header: response.Header.Clone(), Blocked: blocked}
+	if response.Request != nil && response.Request.URL != nil {
+		// 跟随重定向后的最终地址，模块拿它当基准解析相对路径。
+		result.URL = response.Request.URL.String()
+	}
+	if result.URL == "" {
+		result.URL = input.URL
+	}
 	if !oversized {
 		result.Body = data
 	}
@@ -277,6 +293,66 @@ func (d *Downloader) directClient() *http.Client {
 }
 
 const ProviderMaxBodyBytes = 20 * 1024 * 1024
+
+// ResolveRedirect 解析一个地址的最终落地地址（跟随最多 5 跳）。
+//
+// 站源模块里的「签名短链 / 302 跳板」需要拿到真实地址才能继续取流，
+// 让模块自己用 fetch 逐跳跟随既慢又会把整段响应体读进沙箱。
+// 这里只走 HEAD，只读 Location 头（#：批量重定向解析接口）。
+//
+// 跨域跳转直接返回目标地址；同域跳转继续往下跟，最多 5 跳。
+func (d *Downloader) ResolveRedirect(ctx context.Context, raw string) (string, error) {
+	if !IsProviderHTTPMediaURL(raw) {
+		return "", errors.New("重定向地址无效")
+	}
+	client := *d.directClient()
+	client.Timeout = 8 * time.Second
+	client.Jar = nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	current := raw
+	for hop := 0; hop < 5; hop++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodHead, current, nil)
+		if err != nil {
+			return "", err
+		}
+		request.Header.Set("User-Agent", UserAgent)
+		response, err := client.Do(request)
+		if err != nil {
+			if response != nil && response.Body != nil {
+				response.Body.Close()
+			}
+			return "", err
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		response.Body.Close()
+		switch response.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+			http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			location := strings.TrimSpace(response.Header.Get("Location"))
+			if location == "" {
+				return "", errors.New("重定向缺少目标地址")
+			}
+			next, err := request.URL.Parse(location)
+			if err != nil || !IsProviderHTTPMediaURL(next.String()) {
+				return "", errors.New("重定向目标地址无效")
+			}
+			target := next.String()
+			// 跨域直接返回：多跳跨域常被拿来做「跳板」，继续跟没有意义。
+			if !strings.EqualFold(next.Host, request.URL.Host) {
+				return target, nil
+			}
+			current = target
+		default:
+			if response.StatusCode >= 200 && response.StatusCode < 300 {
+				return current, nil
+			}
+			return "", fmt.Errorf("HTTP %d", response.StatusCode)
+		}
+	}
+	return "", errors.New("重定向次数过多")
+}
 
 const ProviderTimeout = 12 * time.Second
 

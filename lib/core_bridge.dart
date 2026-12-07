@@ -306,6 +306,10 @@ abstract class AppRepository {
     String cookies,
   ) async => const {};
   Future<void> initialize();
+
+  /// 同步无痕浏览模式给内核。切换或退出时传 clear=true 清掉内存痕迹。
+  Future<void> syncIncognito(String mode, {bool clear = false}) async {}
+
   Future<CatalogPage> catalog(
     String source, {
     int page = 1,
@@ -480,6 +484,15 @@ class NativeRepository extends AppRepository {
         'settings': settings.toJson(),
       }),
     );
+  }
+
+  @override
+  Future<void> syncIncognito(String mode, {bool clear = false}) async {
+    await _call({
+      'action': 'setIncognito',
+      'incognito': mode,
+      'clear': clear,
+    });
   }
 
   Future<Map<String, dynamic>> _read(

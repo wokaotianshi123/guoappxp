@@ -19,6 +19,7 @@ import 'theme_color.dart';
 const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
+const _incognitoModes = {'off', 'adult', 'all'};
 const _themeModes = {'light', 'dark', 'system'};
 const coverBlurLaunchModes = {'off': '关闭', 'adult': '仅限制级', 'all': '全部'};
 const _movedFlags = {
@@ -546,6 +547,13 @@ class LocalStore extends ChangeNotifier {
     return _displayModes.contains(value) ? value as String : 'auto';
   }
 
+  /// 无痕浏览：off / adult / all。命中的站源不落盘（观看记录、搜索记录、
+  /// 日记、本地缓存全不写），退出后自动回退到开启前的站源（#311）。
+  String get incognitoBrowse {
+    final value = _settings['incognitoBrowse'];
+    return _incognitoModes.contains(value) ? value as String : 'off';
+  }
+
   String get themeMode {
     final value = _settings['themeMode'];
     return _themeModes.contains(value) ? value as String : 'system';
@@ -718,6 +726,10 @@ class LocalStore extends ChangeNotifier {
       : Future.value();
   Future<void> setThemeMode(String value) => _themeModes.contains(value)
       ? _setting('themeMode', value)
+      : Future.value();
+  Future<void> setIncognitoBrowse(String value) =>
+      _incognitoModes.contains(value)
+      ? _setting('incognitoBrowse', value)
       : Future.value();
   Future<void> setFollowSystemColor(bool value) =>
       _setting('followSystemColor', value);
