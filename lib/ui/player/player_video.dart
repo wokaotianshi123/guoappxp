@@ -34,7 +34,14 @@ class PlayerVideo extends StatelessWidget {
     initialData: player.state.tracks,
     builder: (context, snapshot) {
       final session = handle.session;
-      return session.audio || audioOnly(snapshot.requireData)
+      // ExoPlayer 内核下 `audioOnly` 不可信：它的 Tracks 是我们自己拼的，
+      // 视频轨解码不了时也报「无视频」，会误显示封面（#292）。
+      // 这里只信「这一集本来就是音频」（session.audio），其余一律给视频区，
+      // 真播不出来由内核的无帧检测触发回退 mpv。
+      final audio = session.audio ||
+          (player.platform is! AndroidExoPlayer &&
+              audioOnly(snapshot.requireData));
+      return audio
           ? AudioArtwork(drama: session.detail.drama)
           : _video(context);
     },

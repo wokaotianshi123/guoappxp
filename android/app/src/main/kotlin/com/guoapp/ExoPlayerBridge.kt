@@ -820,6 +820,21 @@ private class ExoPlayerInstance(
             }
         }
         hasPlayableVideoTrack = hasPlayableVideo
+        // 即使视频轨不可播放，也要把轨道信息发给 Dart 侧。
+        //
+        // 以前这里直接 return，Dart 的 `state.tracks` 就停在初始空值，
+        // `audioOnly()` 判定成「有音频、无视频」→ 界面显示封面，用户以为
+        // 在放音频。现在先发 tracks（hasVideo=false 表明没有可播视频轨），
+        // 再补一条错误让 Dart 触发回退 mpv（#292）。
+        emit(
+            id,
+            mapOf(
+                "type" to "tracks",
+                "hasVideo" to hasPlayableVideo,
+                "hasAudio" to hasAudio,
+                "videoUnsupported" to (hasAnyVideo && !hasPlayableVideo),
+            ),
+        )
         if (hasAnyVideo && !hasPlayableVideo) {
             cancelFirstFrameWatchdog()
             if (!unsupportedVideoReported) {
@@ -833,14 +848,6 @@ private class ExoPlayerInstance(
             }
             return
         }
-        emit(
-            id,
-            mapOf(
-                "type" to "tracks",
-                "hasVideo" to hasPlayableVideo,
-                "hasAudio" to hasAudio,
-            ),
-        )
         emitVideoSize(player.videoSize)
         updateFirstFrameWatchdog()
     }

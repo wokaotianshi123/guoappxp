@@ -106,7 +106,12 @@ class PlaybackSession extends ChangeNotifier {
     _subscriptions.clear();
     final size = videoDisplaySize(player.state.videoParams);
     if (size != null) _videoSize = size;
-    if (audioOnly(player.state.tracks)) _audioDetected = true;
+    // ExoPlayer 的 Tracks 是自拼的，不能拿来判断「是不是音频」——
+    // 视频轨解码失败时它同样报「无视频」，一旦置真就再也回不来（#292）。
+    if (player.platform is! AndroidExoPlayer &&
+        audioOnly(player.state.tracks)) {
+      _audioDetected = true;
+    }
     _buffering(player.state.buffering);
     final stream = player.stream;
     _subscriptions.addAll([
@@ -135,7 +140,12 @@ class PlaybackSession extends ChangeNotifier {
       for (final changes in [stream.duration, stream.buffer, stream.rate])
         changes.listen((_) => _sync()),
       stream.tracks.listen((tracks) {
-        if (_audioDetected || !audioOnly(tracks)) return;
+        // 同上：ExoPlayer 的 Tracks 不能作为「纯音频」判据。
+        if (_audioDetected ||
+            player.platform is AndroidExoPlayer ||
+            !audioOnly(tracks)) {
+          return;
+        }
         _audioDetected = true;
         _notify();
       }),
@@ -600,6 +610,11 @@ class PlaybackSession extends ChangeNotifier {
     final previous = _player;
     final resumeAt = previous.state.position;
     final wasPlaying = _playIntent;
+    // 回退期间保持「加载中」而不是报错，但必须记住原来的状态以便失败时恢复。
+    _error = null;
+    _loading = true;
+    _loadingMessage = '正在切换播放内核';
+    _notify();
     try {
       final next = factory();
       _player = next;
@@ -607,18 +622,28 @@ class PlaybackSession extends ChangeNotifier {
       _bind();
       _applyVolume(_unmutedVolume);
       final plan = _plan;
-      if (plan != null) await _configure(next, plan);
-      if (resumeAt > Duration.zero) await next.seek(resumeAt);
+      if (plan == null) throw StateError('缺少播放计划');
+      await _configure(next, plan);
+      // 关键：必须真的把媒体打开。以前这里只 seek + play，
+      // 播放器是空的，界面就一直停在加载态（#292 提到的回退后卡加载）。
+      await next.open(
+        await _mediaOf(
+          plan,
+          start: resumeAt > Duration.zero ? resumeAt : null,
+        ),
+        play: wasPlaying,
+      );
       await next.setRate(_speed);
-      if (wasPlaying) {
-        await next.play();
-      } else {
-        await next.pause();
-      }
+      if (!wasPlaying) await next.pause();
+      _loading = false;
+      _acceptErrors = true;
       _health.reset();
       _notify();
     } catch (error) {
       DiaryService.add('[Play] 回退 mpv 失败：${_diagnostic('$error')}');
+      // 回退也失败：退出加载态，交给常规恢复流程，别让界面一直转圈。
+      _loading = false;
+      _notify();
       _queueRecovery('engine_fallback_failed');
     } finally {
       unawaited(previous.dispose());
@@ -957,6 +982,8 @@ class PlaybackSession extends ChangeNotifier {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
     endBoost();
     _staleAudio = false;
+    // 换一集重新给 ExoPlayer 一次机会：上一集回退过不代表这一集也不行。
+    if (index != _index) _engineFellBack = false;
     _cancelResumeWatchdog();
     if (index != _index) _online = false;
     if (recovery == null &&

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 /// 播放流的**本机 HLS 代理**，负责去广告。
 ///
 /// 为什么需要它：去广告原本只实现在 Go 核心的 `nativeOpen` 里（见
@@ -191,17 +193,26 @@ class PlaybackStreamProxy {
       return;
     }
 
+    // 字节范围分片：展开清单时把 `#br=<len>@<offset>` 挂在 URI 片段上，
+    // 这里解析出来换成 Range 请求，取原文件的对应字节。
+    final byteRange = _parseByteRange(target.fragment);
+    final fetchTarget = byteRange == null
+        ? target
+        : target.replace(fragment: '');
+
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..autoUncompress = false;
     try {
-      final upstream = await client.getUrl(target);
+      final upstream = await client.getUrl(fetchTarget);
       upstream.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       entry.headers.forEach((key, value) {
         if (value.isNotEmpty) upstream.headers.set(key, value);
       });
       final range = request.headers.value('range');
-      if (range != null && range.isNotEmpty) {
+      if (byteRange != null) {
+        upstream.headers.set(HttpHeaders.rangeHeader, byteRange);
+      } else if (range != null && range.isNotEmpty) {
         upstream.headers.set(HttpHeaders.rangeHeader, range);
       }
       final reply = await upstream.close().timeout(
@@ -257,7 +268,15 @@ class PlaybackStreamProxy {
         return;
       }
 
-      final cleaned = _filterAdSegments(text, target);
+      // 带字节范围（#EXT-X-BYTERANGE）的清单先展开成独立分片 URI。
+      //
+      // 这种清单里多个分片共用同一个文件，靠 BYTERANGE 的偏移切分。直接删片
+      // 或改 URI 都会让偏移错位，播放器会读出「半个 NAL 单元」——ExoPlayer 报
+      // `ERROR_CODE_PARSING_CONTAINER_MALFORMED: Invalid NAL length`。
+      // 展开后每个分片变成带 `?u=<原文件>&br=<len>@<offset>` 的独立地址，
+      // 代理按 Range 取对应字节，去广告逻辑照常生效。
+      final expanded = expandByteRanges(text, target);
+      final cleaned = _filterAdSegments(expanded, target);
       final rewritten = _rewritePlaylist(cleaned, target, token);
       response.headers.contentType = ContentType(
         'application',
@@ -302,6 +321,105 @@ class PlaybackStreamProxy {
   }
 
   static final _tagUri = RegExp(r'URI="([^"]*)"');
+
+  /// 清单里是否用了字节范围分片。
+  ///
+  /// 这种清单的 URI 会重复出现，内容靠 `#EXT-X-BYTERANGE:<len>[@<offset>]`
+  /// 切分。
+  @visibleForTesting
+  static bool hasByteRange(String text) {
+    for (final line in const LineSplitter().convert(text)) {
+      final trimmed = line.trim();
+      if (trimmed.length > 18 &&
+          trimmed.toUpperCase().startsWith('#EXT-X-BYTERANGE')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static final _byteRangeTag = RegExp(
+    r'^#EXT-X-BYTERANGE:\s*(\d+)(?:@(\d+))?\s*$',
+    caseSensitive: false,
+  );
+
+  static final _byteRangeFragment = RegExp(r'^br=(\d+)@(\d+)$');
+
+  /// 从 URI 片段里解出 `Range: bytes=start-end`。
+  ///
+  /// 展开后的分片地址形如 `video.ts#br=75232@0`，返回 `bytes=0-75231`；
+  /// 不是字节范围分片时返回 null。
+  @visibleForTesting
+  static String? parseByteRange(String fragment) {
+    final match = _byteRangeFragment.firstMatch(fragment.trim());
+    if (match == null) return null;
+    final length = int.tryParse(match.group(1)!);
+    final offset = int.tryParse(match.group(2)!);
+    if (length == null || offset == null || length <= 0 || offset < 0) {
+      return null;
+    }
+    return 'bytes=$offset-${offset + length - 1}';
+  }
+
+  static String? _parseByteRange(String fragment) => parseByteRange(fragment);
+
+  /// 把 `#EXT-X-BYTERANGE` 展开成分片 URI 上的 `#br=len@offset` 片段。
+  ///
+  /// 展开后每个分片都是独立的可寻址地址，去广告按 URI 指纹工作、
+  /// 代理按 Range 取字节，两边都不再依赖清单里的相对偏移。
+  ///
+  /// 偏移省略时（`#EXT-X-BYTERANGE:75232`）按规范接在上一个分片的末尾，
+  /// 同一个 URI 才延续，换了文件要重置为 0。
+  @visibleForTesting
+  static String expandByteRanges(String text, Uri base) {
+    if (!hasByteRange(text)) return text;
+    final lines = const LineSplitter().convert(text);
+    final output = <String>[];
+    String? pendingLength;
+    String? pendingOffset;
+    // 上一个分片：URI 与结束位置，用于省略偏移时续算。
+    String lastUri = '';
+    var lastEnd = 0;
+
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) {
+        output.add(line);
+        continue;
+      }
+      if (trimmed.startsWith('#')) {
+        final match = _byteRangeTag.firstMatch(trimmed);
+        if (match != null) {
+          // 先存着，等下一个 URI 行一起处理。
+          pendingLength = match.group(1);
+          pendingOffset = match.group(2);
+          continue;
+        }
+        output.add(line);
+        continue;
+      }
+      // 分片 URI 行。
+      if (pendingLength == null) {
+        output.add(line);
+        continue;
+      }
+      final length = int.tryParse(pendingLength);
+      final resolved = base.resolve(trimmed).toString();
+      final explicit = pendingOffset != null ? int.tryParse(pendingOffset) : null;
+      final offset = explicit ?? (resolved == lastUri ? lastEnd : 0);
+      pendingLength = null;
+      pendingOffset = null;
+      if (length == null || length <= 0) {
+        output.add(line);
+        continue;
+      }
+      lastUri = resolved;
+      lastEnd = offset + length;
+      // `#br=` 放在片段里，避免和查询参数打架。
+      output.add('$trimmed#br=$length@$offset');
+    }
+    return output.join('\n');
+  }
 
   String _rewriteTagUris(String line, Uri base, String token) {
     if (!line.contains('URI="')) return line;

@@ -227,11 +227,15 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       case 'tracks':
         final hasVideo = event['hasVideo'] == true;
         final hasAudio = event['hasAudio'] == true;
+        final videoUnsupported = event['videoUnsupported'] == true;
+        // 视频轨存在但解码不了时，别把 tracks 报成「纯音频」——那会让界面
+        // 切到封面，用户以为在听音频（#292）。这里保留一条视频轨，
+        // 让上层知道「有视频但播不了」，同时下面的 error 事件会触发回退。
         final tracks = Tracks(
           video: [
             VideoTrack.auto(),
             VideoTrack.no(),
-            if (hasVideo) const VideoTrack('0', null, null),
+            if (hasVideo || videoUnsupported) const VideoTrack('0', null, null),
           ],
           audio: [
             AudioTrack.auto(),
