@@ -2,13 +2,55 @@ import 'dart:typed_data';
 
 import 'models.dart' show SourceClass, sourceClassOf;
 
+/// 站源模块的动态域名策略（清单里的 `dynamicHosts`，要求模块接口版本 2）。
+///
+/// 两档语义：
+/// - `discovered`：只能从清单声明的导航页里发现域名（导航页发现背书）；
+/// - `script`：模块自己在运行时注册域名。
+///
+/// 安装页与详情页都要把这份权限摊开给用户看，`active` 是当前生效的域名。
+class DynamicHostPolicy {
+  const DynamicHostPolicy({
+    required this.mode,
+    this.sources = const [],
+    this.max = 4,
+    this.httpsOnly = true,
+    this.includeSubdomains = false,
+    this.active = const [],
+  });
+  factory DynamicHostPolicy.fromJson(Map<String, dynamic> json) =>
+      DynamicHostPolicy(
+        mode: json['mode'] as String? ?? '',
+        sources: (json['sources'] as List? ?? const [])
+            .whereType<String>()
+            .toList(),
+        max: json['max'] as int? ?? 4,
+        httpsOnly: json['httpsOnly'] != false,
+        includeSubdomains: json['includeSubdomains'] == true,
+        active: (json['active'] as List? ?? const [])
+            .whereType<String>()
+            .toList(),
+      );
+  final String mode;
+  final List<String> sources;
+  final int max;
+  final bool httpsOnly;
+  final bool includeSubdomains;
+  final List<String> active;
+
+  bool get isScript => mode == 'script';
+  bool get isDiscovered => mode == 'discovered';
+}
+
 class SourceModule {
   const SourceModule({
     required this.id,
     required this.name,
     this.version = '',
     this.description = '',
+    this.api = 1,
     this.hosts = const [],
+    this.dynamicHosts,
     this.capabilities = const [],
     this.adult = false,
     this.category = '',
@@ -25,7 +67,13 @@ class SourceModule {
     name: json['name'] as String? ?? '',
     version: json['version'] as String? ?? '',
     description: json['description'] as String? ?? '',
+    api: json['api'] as int? ?? 1,
     hosts: (json['hosts'] as List? ?? const []).whereType<String>().toList(),
+    dynamicHosts: json['dynamicHosts'] is Map<String, dynamic>
+        ? DynamicHostPolicy.fromJson(
+            json['dynamicHosts'] as Map<String, dynamic>,
+          )
+        : null,
     capabilities: (json['capabilities'] as List? ?? const [])
         .whereType<String>()
         .toList(),
@@ -45,7 +93,11 @@ class SourceModule {
   final String name;
   final String version;
   final String description;
+  final int api;
   final List<String> hosts;
+
+  /// 动态域名策略；老模块（接口版本 1）为 null，界面上不显示这一栏。
+  final DynamicHostPolicy? dynamicHosts;
   final List<String> capabilities;
   final bool adult;
 
@@ -76,6 +128,34 @@ class SourceModule {
     final key = classKey;
     return key == SourceClass.other ? '' : SourceClass.labelOf(key);
   }
+}
+
+/// 描述模块的动态域名权限，安装页与详情页共用同一段文案。
+///
+/// 文案必须让人一眼看出「这模块能自己换域名」这件事，所以脚本自注册这一档
+/// 直接写明「可自行注册任意公网域名，请仅安装信任来源的模块」。
+String describeDynamicHostPolicy(SourceModule module) {
+  final policy = module.dynamicHosts;
+  if (policy == null) return '';
+  final protocol = policy.httpsOnly ? 'HTTPS' : 'HTTP / HTTPS';
+  final summary = policy.isScript
+      ? (policy.includeSubdomains
+            ? '模块可自行注册任意 $protocol 公网域名及子域名（最多 ${policy.max} 个），请仅安装信任来源的模块'
+            : '模块可自行注册任意 $protocol 公网域名（最多 ${policy.max} 个），请仅安装信任来源的模块')
+      : (policy.includeSubdomains
+            ? '由 ${policy.sources.join('、')} 动态发现的 $protocol 公网域名及子域名（最多 ${policy.max} 个）'
+            : '由 ${policy.sources.join('、')} 动态发现的 $protocol 公网域名（最多 ${policy.max} 个）');
+  if (!module.capabilities.contains('account')) return summary;
+  return '$summary\n注意：该模块支持账号登录，账号凭证可能发往动态域名';
+}
+
+/// 是否需要在界面上标红提示：脚本自注册、允许明文 HTTP、或带账号登录。
+bool isDynamicHostWarning(SourceModule module) {
+  final policy = module.dynamicHosts;
+  if (policy == null) return false;
+  return policy.isScript ||
+      !policy.httpsOnly ||
+      module.capabilities.contains('account');
 }
 
 class ModuleIndexEntry {

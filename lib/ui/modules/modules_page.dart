@@ -524,10 +524,7 @@ class _ModulesPageState extends State<ModulesPage>
     );
     final header = [if (_error case final error?) _Note(error)];
     if (modules == null) {
-      return _list([
-        ...header,
-        if (_error == null) const _Loading(),
-      ]);
+      return _list([...header, if (_error == null) const _Loading()]);
     }
     if (modules.isEmpty) {
       return _list([
@@ -539,7 +536,9 @@ class _ModulesPageState extends State<ModulesPage>
     // 黄果类 / 成人类），没有类目声明的老模块放最后一段。
     final groups = <String, List<SourceModule>>{};
     for (final module in modules) {
-      final label = module.classLabel.isEmpty ? _unclassified : module.classLabel;
+      final label = module.classLabel.isEmpty
+          ? _unclassified
+          : module.classLabel;
       (groups[label] ??= []).add(module);
     }
     final labels = groups.keys.toList()
@@ -870,9 +869,7 @@ class _ModuleCard extends StatelessWidget {
               height: 1,
               indent: 18,
               endIndent: 18,
-              color: theme.colorScheme.outlineVariant.withValues(
-                alpha: 0.6,
-              ),
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -1105,6 +1102,7 @@ class _ModuleDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final colors = Theme.of(context).colorScheme;
     final version = module.version.isEmpty ? '未标注' : module.version;
     final capabilities = [
       for (final name in module.capabilities)
@@ -1112,17 +1110,27 @@ class _ModuleDialog extends StatelessWidget {
             !moduleIgnoredCapabilityNames.contains(name))
           moduleCapabilityNames[name] ?? name,
     ];
-    Widget section(String title, String body) => Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 4,
-        children: [
-          Text(title, style: text.labelLarge),
-          Text(body),
-        ],
-      ),
-    );
+    final dynamicHosts = module.dynamicHosts;
+    Widget section(String title, String body, {bool warning = false}) =>
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 4,
+            children: [
+              Text(
+                title,
+                style: warning
+                    ? text.labelLarge?.copyWith(color: colors.error)
+                    : text.labelLarge,
+              ),
+              Text(
+                body,
+                style: warning ? TextStyle(color: colors.error) : null,
+              ),
+            ],
+          ),
+        );
     return AlertDialog(
       title: Text(
         !install
@@ -1149,6 +1157,20 @@ class _ModuleDialog extends StatelessWidget {
               '可访问的域名',
               module.hosts.isEmpty ? '无' : module.hosts.join('\n'),
             ),
+            // 动态域名（模块接口版本 2）才有的两栏：权限说明 + 当前生效域名。
+            if (dynamicHosts != null)
+              section(
+                '动态域名',
+                describeDynamicHostPolicy(module),
+                warning: isDynamicHostWarning(module),
+              ),
+            if (!install && dynamicHosts != null)
+              section(
+                '当前动态域名',
+                dynamicHosts.active.isEmpty
+                    ? '暂无（模块尚未注册或发现域名）'
+                    : dynamicHosts.active.join('\n'),
+              ),
             section('提供的功能', ['目录、详情和播放', ...capabilities].join('、')),
           ],
         ),

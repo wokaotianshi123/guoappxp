@@ -20,12 +20,12 @@ type SourceDescriptor struct {
 	GroupName   string
 	// Category 是站源类目（shortDrama/video/huangguo/adult），界面按它把
 	// 站源菜单分段；由模块清单的 family/category 推导，编进包里的源留空。
-	Category           string
-	EntryName          string
-	Adult              bool
-	SkipVIPPrompt      bool
-	Aliases            []string
-	HostSuffixes       []string
+	Category      string
+	EntryName     string
+	Adult         bool
+	SkipVIPPrompt bool
+	Aliases       []string
+	HostSuffixes  []string
 	// Hosts 是站源声明的可访问域名（模块清单 hosts 已归一后写在这里），
 	// 供 WebView 验证桥接按域名匹配。未声明时为 nil。
 	Hosts              []string
@@ -260,6 +260,41 @@ func registeredSource(alias string) (string, bool) {
 // RegisteredSources 返回已注册站源的描述符快照。本地服务版（native/server）
 // 用它把运行时登记的站源并进自己的静态站源表。
 func RegisteredSources() []SourceDescriptor { return registeredDescriptors() }
+
+// staticOwnerForHost 找出「静态声明了该域名」的其他站源。
+// 动态域名注册时用它拦住「抢别人的域名」——一个域名只能有一个主人。
+func staticOwnerForHost(host, excludeID string) (string, bool) {
+	providerRegistry.RLock()
+	defer providerRegistry.RUnlock()
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return "", false
+	}
+	if id, ok := providerRegistry.aliases[host]; ok && id != excludeID {
+		return id, true
+	}
+	for _, id := range providerRegistry.order {
+		if id == excludeID {
+			continue
+		}
+		descriptor, ok := providerRegistry.descriptors[id]
+		if !ok {
+			continue
+		}
+		for _, suffix := range descriptor.HostSuffixes {
+			if strings.HasSuffix(host, suffix) {
+				return id, true
+			}
+		}
+		if parsed, err := url.Parse(descriptor.BaseURL); err == nil && strings.EqualFold(strings.TrimSuffix(parsed.Hostname(), "."), host) {
+			return id, true
+		}
+		if staticHostsAllow(descriptor.Hosts, host) {
+			return id, true
+		}
+	}
+	return "", false
+}
 
 func registeredDescriptors() []SourceDescriptor {
 	providerRegistry.RLock()

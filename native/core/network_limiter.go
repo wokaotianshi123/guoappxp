@@ -275,7 +275,25 @@ func (d *Downloader) doPreparedCatalogRequest(request *http.Request, timeout tim
 	if prepare != nil {
 		prepare(request)
 	}
-	response, err := d.client.Do(request)
+	client := d.client
+	// 目录/正文请求走的是共享 client，逐跳重定向校验只能按请求挂一层壳，
+	// 免得把 module 的校验规则做成影响其他站源的全局状态。
+	if validator := redirectValidatorFromContext(request.Context()); validator != nil && client != nil {
+		scoped := *client
+		previousRedirect := scoped.CheckRedirect
+		scoped.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			stripSensitiveCrossHostHeaders(next, via)
+			if err := validator(next, via); err != nil {
+				return err
+			}
+			if previousRedirect != nil {
+				return previousRedirect(next, via)
+			}
+			return nil
+		}
+		client = &scoped
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		cancel()
 		release()

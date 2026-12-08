@@ -323,7 +323,12 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	transport.MaxIdleConnsPerHost = 8
 	transport.ResponseHeaderTimeout = 20 * time.Second
-	transport.Proxy = router.proxy
+	// 动态域名请求会挂「仅公网」守卫：解析出的每个 IP 都要过公网校验，
+	// 代理只放行代理自身地址。挂在这一层，CDN 与直连通道都受影响。
+	if transport.DialContext != nil {
+		transport.DialContext = dialPublicSafeContext(transport.DialContext)
+	}
+	transport.Proxy = wrapPublicSafeProxy(router.proxy)
 	cdn := newCDNTransport(transport, newDNSResolver(transport))
 	d.client = &http.Client{Transport: newHuangguoBrowserTransport(cdn, d), Timeout: 45 * time.Second,
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {

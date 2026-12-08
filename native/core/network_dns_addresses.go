@@ -27,6 +27,24 @@ func protectedCDNHost(host string) bool {
 	return false
 }
 
+// validatePublicAddr 判定一个 IP 是否可以做「仅公网」直连的目标。
+// 内网、回环、保留网段一律拒绝——动态域名请求都过这里防 SSRF。
+func validatePublicAddr(address netip.Addr) error {
+	if !address.IsValid() || address.Zone() != "" {
+		return errors.New("地址无效")
+	}
+	address = address.Unmap()
+	if !address.IsGlobalUnicast() || address.IsPrivate() {
+		return fmt.Errorf("非公网地址：%s", address)
+	}
+	for _, network := range nonPublicCDNNetworks {
+		if network.Contains(address) {
+			return fmt.Errorf("保留地址：%s", address)
+		}
+	}
+	return nil
+}
+
 func validateCDNAddresses(addresses []string) error {
 	if len(addresses) == 0 {
 		return errors.New("CDN 没有可用的公网地址")
@@ -36,14 +54,8 @@ func validateCDNAddresses(addresses []string) error {
 		if err != nil || address.Zone() != "" {
 			return errors.New("CDN 返回无效地址")
 		}
-		address = address.Unmap()
-		if !address.IsGlobalUnicast() || address.IsPrivate() {
-			return fmt.Errorf("CDN 返回非公网地址：%s", address)
-		}
-		for _, network := range nonPublicCDNNetworks {
-			if network.Contains(address) {
-				return fmt.Errorf("CDN 返回保留地址：%s", address)
-			}
+		if err := validatePublicAddr(address); err != nil {
+			return fmt.Errorf("CDN 返回%w", err)
 		}
 	}
 	return nil

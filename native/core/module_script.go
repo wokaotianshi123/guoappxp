@@ -146,11 +146,13 @@ type jsFetchRequest struct {
 	TimeoutMS       int64  `json:"timeoutMs"`
 	Limit           int64  `json:"limit"`
 	FollowRedirects bool   `json:"followRedirects"`
-	AnyStatus       bool   `json:"anyStatus"`
-	AcceptStatus    []int  `json:"acceptStatus"`
-	Ticket          uint64 `json:"ticket"`
-	Background      bool   `json:"background"`
-	Direct          bool   `json:"direct"`
+	// NoRedirect 只取响应（不跟随跳转），模块接口版本 2 起可用。
+	NoRedirect   bool   `json:"noRedirect"`
+	AnyStatus    bool   `json:"anyStatus"`
+	AcceptStatus []int  `json:"acceptStatus"`
+	Ticket       uint64 `json:"ticket"`
+	Background   bool   `json:"background"`
+	Direct       bool   `json:"direct"`
 }
 
 type jsFetchResponse struct {
@@ -752,7 +754,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 				)
 			}
 			for _, raw := range list {
-				if err := p.allowedAddress(raw); err != nil {
+				if _, err := p.allowedAddress(raw); err != nil {
 					instance.fail(err, false)
 				}
 			}
@@ -776,6 +778,11 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 					defer func() { <-limit }()
 					if final, err := p.host.ResolveRedirect(instance.ctx, list[index]); err == nil && final != "" {
 						resolved[index] = final
+						// 导航页的跳转结果也是「发现背书」的来源：
+						// 站源在导航页里拿到落地域名后可以直接 setDynamicHosts。
+						if p.isDiscoverySource(list[index]) {
+							p.recordDiscoveredURL(list[index], final)
+						}
 					}
 				}(index)
 			}
@@ -827,6 +834,20 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		},
 	}
 	maps.Copy(members, p.hostUtilities(instance))
+	// 动态域名（模块接口版本 2）：脚本自己注册当前可用域名。
+	// 清单没声明 dynamicHosts 时这三个成员不存在，脚本一用就报错，
+	// 而不是悄悄拿到空数组继续跑。
+	if p.module.manifest.DynamicHosts != nil {
+		members["setDynamicHosts"] = func(hosts []string) ([]string, error) {
+			return p.setDynamicHosts(hosts)
+		}
+		members["dynamicHosts"] = func() []string {
+			return p.module.dynamicHostsSnapshot()
+		}
+		members["discoveredHosts"] = func() []string {
+			return p.module.discoveredHostsSnapshot()
+		}
+	}
 	for name, member := range members {
 		_ = host.Set(name, member)
 	}
@@ -868,15 +889,136 @@ func parseModuleURL(raw string) (jsURL, error) {
 		Path: address.Path, Query: address.RawQuery, Fragment: address.Fragment, UserInfo: address.User != nil, Href: address.String()}, nil
 }
 
-func (p *jsProvider) allowedAddress(raw string) error {
+// allowedAddress 校验地址在模块白名单内，第二个返回值表示它走的是动态域名。
+// 动态域名的请求还要额外挂「仅公网」守卫，防 SSRF。
+func (p *jsProvider) allowedAddress(raw string) (bool, error) {
 	address, err := url.Parse(raw)
 	if err != nil || address.Scheme != "https" && address.Scheme != "http" || address.Hostname() == "" {
-		return errors.New("请求地址无效")
+		return false, errors.New("请求地址无效")
 	}
-	if !p.module.allowsHost(address.Hostname()) {
-		return fmt.Errorf("模块清单未声明访问 %s", address.Hostname())
+	if allowed, dynamic := p.module.allowsURL(address); allowed {
+		return dynamic, nil
 	}
-	return nil
+	if p.module.allowsDynamicHost(address.Hostname()) {
+		if address.User != nil {
+			return false, errors.New("动态域名请求不能包含认证信息")
+		}
+		if p.module.manifest.DynamicHosts.httpsOnly() && !strings.EqualFold(address.Scheme, "https") {
+			return false, fmt.Errorf("动态域名 %s 仅允许 HTTPS 访问", address.Hostname())
+		}
+		if !isStandardPort(strings.ToLower(address.Scheme), address.Port()) {
+			return false, fmt.Errorf("动态域名 %s 不允许使用非标准端口", address.Hostname())
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("模块清单未声明访问 %s", address.Hostname())
+}
+
+// isDiscoverySource 判断这次请求是不是清单声明的「导航页」之一。
+// 只有导航页的响应才允许发现新域名（导航页发现背书）。
+func (p *jsProvider) isDiscoverySource(rawURL string) bool {
+	cfg := p.module.manifest.DynamicHosts
+	return cfg != nil && cfg.Mode == dynamicHostModeDiscovered && sourceMatchesURL(cfg.Sources, rawURL)
+}
+
+func (p *jsProvider) recordDiscoveredURL(baseURL, rawRef string) {
+	cfg := p.module.manifest.DynamicHosts
+	if cfg == nil || cfg.Mode != dynamicHostModeDiscovered {
+		return
+	}
+	if host := extractDiscoveredHostFromURL(baseURL, rawRef, cfg.httpsOnly()); host != "" {
+		p.module.recordDiscoveredHosts(host)
+	}
+}
+
+// recordDiscoveredResponse 从导航页响应里收集候选域名：Location 头、最终地址、
+// 以及正文里的 URL（只扫文本类响应，最多 4MB）。
+func (p *jsProvider) recordDiscoveredResponse(requestURL string, response HTTPResponse, binary bool) {
+	cfg := p.module.manifest.DynamicHosts
+	if cfg == nil || cfg.Mode != dynamicHostModeDiscovered {
+		return
+	}
+	base := response.URL
+	if base == "" {
+		base = requestURL
+	}
+	headers := http.Header(response.Header)
+	for _, location := range headers.Values("Location") {
+		p.recordDiscoveredURL(base, location)
+	}
+	p.recordDiscoveredURL("", response.URL)
+	if !binary && len(response.Body) > 0 {
+		p.module.recordDiscoveredHosts(extractDiscoveredHosts(response.Body, headers.Get("Content-Type"), cfg.httpsOnly())...)
+	}
+}
+
+// setDynamicHosts 是 host.setDynamicHosts 的实现：校验 + 落盘 + 失效旧的重定向。
+func (p *jsProvider) setDynamicHosts(rawHosts []string) ([]string, error) {
+	var persist func([]string) error
+	downloader, hasDownloader := p.host.(*Downloader)
+	if hasDownloader {
+		persist = func(hosts []string) error {
+			return downloader.saveModuleDynamicHosts(p.module, hosts)
+		}
+	}
+	updated, err := p.module.setDynamicHosts(rawHosts, persist)
+	if err != nil {
+		return nil, err
+	}
+	if hasDownloader {
+		// 旧的首选站点可能已经被换掉了，失效掉免得之后直接打空域名。
+		if preferred := downloader.PreferredSite(p.module.manifest.ID); preferred != "" {
+			if _, allowedErr := p.allowedAddress(preferred); allowedErr != nil {
+				downloader.RememberSite(p.module.manifest.ID, "")
+			}
+		}
+	}
+	return updated, nil
+}
+
+// redirectValidator 逐跳校验重定向目标。
+//
+// 全版本统一走这里：普通模块只认清单静态域名；导航页（discovered）额外允许
+// 把「公网正规域名」登记为候选——这正是「导航页发现背书」的落点。跨到动态
+// 域名或导航页跳转时给请求挂上「仅公网」守卫。
+func (p *jsProvider) redirectValidator() func(*http.Request, []*http.Request) error {
+	return func(next *http.Request, via []*http.Request) error {
+		if next == nil || next.URL == nil {
+			return errors.New("重定向目标地址无效")
+		}
+		startURL := ""
+		if len(via) > 0 && via[0].URL != nil {
+			startURL = via[0].URL.String()
+		}
+		if p.isDiscoverySource(startURL) {
+			if len(via) >= dynamicRedirectHopLimit {
+				return errors.New("导航源重定向次数过多")
+			}
+			cfg := p.module.manifest.DynamicHosts
+			if allowed, dynamic := p.module.allowsURL(next.URL); allowed {
+				p.recordDiscoveredURL("", next.URL.String())
+				if dynamic {
+					*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
+				}
+				return nil
+			}
+			host := extractDiscoveredHostFromURL("", next.URL.String(), cfg.httpsOnly())
+			if host == "" {
+				return fmt.Errorf("导航源重定向目标不允许：%s", next.URL.Hostname())
+			}
+			p.module.recordDiscoveredHosts(host)
+			*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
+			return nil
+		}
+		dynamic, err := p.allowedAddress(next.URL.String())
+		if err != nil {
+			return err
+		}
+		if dynamic {
+			*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
+		}
+		return nil
+	}
 }
 
 func (p *jsProvider) fetchPlaylist(ctx context.Context, request jsPlaylistRequest) (jsPlaylist, error) {
@@ -886,14 +1028,26 @@ func (p *jsProvider) fetchPlaylist(ctx context.Context, request jsPlaylistReques
 }
 
 func (p *jsProvider) fetchText(ctx context.Context, request jsTextRequest) (jsTextResponse, error) {
-	if err := p.allowedAddress(request.URL); err != nil {
+	dynamic, err := p.allowedAddress(request.URL)
+	if err != nil {
 		return jsTextResponse{}, err
 	}
+	discoverySource := p.isDiscoverySource(request.URL)
+	usePublicOnly := dynamic
 	var mirrors []string
 	for _, mirror := range request.Mirrors {
-		if p.allowedAddress(mirror) == nil {
-			mirrors = append(mirrors, mirror)
+		mirrorDynamic, mirrorErr := p.allowedAddress(mirror)
+		if mirrorErr != nil {
+			continue
 		}
+		// 导航页的镜像也必须是导航页，否则等于给了模块一条绕过发现背书的私路。
+		if discoverySource && !p.isDiscoverySource(mirror) {
+			continue
+		}
+		if mirrorDynamic {
+			usePublicOnly = true
+		}
+		mirrors = append(mirrors, mirror)
 	}
 	// 模块把 fetch 的写法套在 fetchText 上时（带 method / headers / anyStatus /
 	// limit / followRedirects / timeoutMs），改走 fetch 通道，这样响应码与响应头
@@ -912,8 +1066,19 @@ func (p *jsProvider) fetchText(ctx context.Context, request jsTextRequest) (jsTe
 			Body: string(response.rawBody), URL: request.URL, Status: response.Status, Headers: response.Headers,
 		}, err
 	}
-	response, err := p.host.FetchText(ctx, TextRequest{URL: request.URL, Referer: request.Referer, UserAgent: request.UserAgent,
+	reqCtx := withRedirectValidator(ctx, p.redirectValidator())
+	if usePublicOnly {
+		reqCtx = withPublicNetworkOnly(reqCtx)
+	}
+	response, err := p.host.FetchText(reqCtx, TextRequest{URL: request.URL, Referer: request.Referer, UserAgent: request.UserAgent,
 		Cookie: request.Cookie, NoCache: request.NoCache, Body: moduleBody(request.Body), Mirrors: mirrors})
+	if err == nil && discoverySource {
+		p.recordDiscoveredURL("", response.URL)
+		if response.Body != "" {
+			p.module.recordDiscoveredHosts(extractDiscoveredHosts(
+				[]byte(response.Body), "", p.module.manifest.DynamicHosts.httpsOnly())...)
+		}
+	}
 	return jsTextResponse{Body: response.Body, URL: response.URL, Status: 200}, err
 }
 
@@ -924,18 +1089,27 @@ func (request jsTextRequest) usesFetchShape() bool {
 }
 
 func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []byte) (jsFetchResponse, error) {
-	if err := p.allowedAddress(request.URL); err != nil {
+	dynamic, err := p.allowedAddress(request.URL)
+	if err != nil {
 		return jsFetchResponse{}, err
 	}
 	if request.Background {
 		ctx = context.WithValue(ctx, BackgroundCatalogKey{}, true)
 	}
+	// noRedirect 只在接口版本 2 的模块上认，老模块别因为这个字段改变行为。
+	noRedirect := request.NoRedirect && p.module.manifest.API >= 2
+	discoverySource := p.isDiscoverySource(request.URL)
 	response, err := p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: request.Method, URL: request.URL, Header: request.Headers,
 		Body: body, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, Limit: request.Limit,
-		FollowRedirects: request.FollowRedirects, AnyStatus: request.AnyStatus, AcceptJSONStatus: request.AcceptStatus, Ticket: request.Ticket,
-		Direct: request.Direct,
+		FollowRedirects: request.FollowRedirects, NoRedirect: noRedirect, AnyStatus: request.AnyStatus,
+		AcceptJSONStatus: request.AcceptStatus, Ticket: request.Ticket, Direct: request.Direct,
+		PublicNetworkOnly: dynamic, ValidateRedirect: p.redirectValidator(),
 	})
+	// 导航页的响应是「发现背书」的输入：Location、最终地址、正文里的域名都算。
+	if discoverySource {
+		p.recordDiscoveredResponse(request.URL, response, request.Binary)
+	}
 	if err != nil {
 		return jsFetchResponse{Status: response.Status, rawBody: response.Body, URL: response.URL,
 			Blocked: response.Blocked, Oversized: response.Oversized}, err

@@ -87,7 +87,7 @@ func (entry moduleIndexEntry) usable() bool {
 		return moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 			strings.TrimSpace(entry.ManifestURL) != ""
 	}
-	return entry.API == moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
+	return entry.API >= moduleMinAPIVersion && entry.API <= moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) && entry.safePath() &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
 }

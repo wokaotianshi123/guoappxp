@@ -24,14 +24,26 @@ const (
 
 var modulePackageToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+type nativeModuleDynamicHosts struct {
+	Mode              string   `json:"mode"`
+	Sources           []string `json:"sources,omitempty"`
+	Max               int      `json:"max"`
+	HTTPSOnly         bool     `json:"httpsOnly"`
+	IncludeSubdomains bool     `json:"includeSubdomains,omitempty"`
+	// Active 是当前生效的动态域名（已注册 / 已发现的落地域名），详情页展示用。
+	Active []string `json:"active,omitempty"`
+}
+
 type nativeModuleInfo struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Version      string   `json:"version"`
-	Description  string   `json:"description"`
-	Hosts        []string `json:"hosts"`
-	Capabilities []string `json:"capabilities"`
-	Adult        bool     `json:"adult"`
+	ID           string                    `json:"id"`
+	Name         string                    `json:"name"`
+	Version      string                    `json:"version"`
+	Description  string                    `json:"description"`
+	API          int                       `json:"api,omitempty"`
+	Hosts        []string                  `json:"hosts"`
+	DynamicHosts *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
+	Capabilities []string                  `json:"capabilities"`
+	Adult        bool                      `json:"adult"`
 	// Group / GroupName / Category 是模块作为站源时的分组与类目，
 	// 供模块页与站源菜单展示（推导规则见 ModuleManifest.sourceClass）。
 	Group     string `json:"group"`
@@ -48,10 +60,34 @@ type nativeModuleInfo struct {
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
+	var dynamic *nativeModuleDynamicHosts
+	if cfg := manifest.DynamicHosts; cfg != nil {
+		dynamic = &nativeModuleDynamicHosts{
+			Mode:              cfg.Mode,
+			Sources:           cfg.Sources,
+			Max:               cfg.effectiveMax(),
+			HTTPSOnly:         cfg.httpsOnly(),
+			IncludeSubdomains: cfg.IncludeSubdomains,
+		}
+	}
 	return nativeModuleInfo{ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Description: manifest.Description,
-		Hosts: manifest.Hosts, Capabilities: manifest.Capabilities, Adult: *manifest.Adult,
+		API: manifest.API, Hosts: manifest.Hosts, DynamicHosts: dynamic, Capabilities: manifest.Capabilities, Adult: *manifest.Adult,
 		Group: manifest.Group, GroupName: manifest.GroupName, Category: manifest.sourceClass(),
 		IDJLogin: manifest.IDJLogin, IDJLoginURL: manifest.IDJLoginURL, IDJCapabilities: manifest.IDJCapabilities}
+}
+
+// activeModuleDynamicHosts 取模块当前生效的动态域名：优先读运行中的实例，
+// 实例还没建起来（刚装完 / 未加载）时退回磁盘上的持久化记录。
+func (engine *nativeEngine) activeModuleDynamicHosts(module *jsModule) []string {
+	if module == nil || module.manifest.DynamicHosts == nil {
+		return nil
+	}
+	if p, ok := engine.downloader.provider(module.manifest.ID); ok {
+		if active, ok := p.(*jsProvider); ok {
+			return active.module.dynamicHostsSnapshot()
+		}
+	}
+	return engine.downloader.readStoredDynamicHosts(module)
 }
 
 func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
@@ -73,6 +109,9 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 			continue
 		}
 		info := moduleInfo(module.manifest)
+		if info.DynamicHosts != nil {
+			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
+		}
 		if !registeredProviderSource(module.manifest.ID) {
 			info.Error = "模块未能加载，详见诊断日志"
 		}
@@ -166,6 +205,7 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 		if err := os.RemoveAll(filepath.Join(d.moduleRoot(), name)); err != nil {
 			return err
 		}
+		d.removeModuleDynamicHosts(name)
 		if err := d.markBundledRemoved(name, true); err != nil {
 			return err
 		}

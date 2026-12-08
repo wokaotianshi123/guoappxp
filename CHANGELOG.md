@@ -1,5 +1,28 @@
 # 更新日志
 
+## 2.1.33+161
+
+从 guoappxpx 移植站源模块接口第 2 版与动态域名机制，并给全版本模块请求补上逐跳重定向白名单校验与公网直连防 SSRF。**这次只改了 Go 核心与 Flutter 界面；`moduleAPIVersion` 从 1 提到 2，接口版本 1 的老模块照常安装运行。**
+
+**Go 核心（`native/core`）**
+
+- **模块接口第 2 版**：`moduleAPIVersion` 升到 2，同时保留 `moduleMinAPIVersion = 1`。清单接口版本在 1~2 之间都接受（报错文案变成「支持 1~2」），商店索引 `usable()` 也按区间校验，版本 3 的清单与索引条目仍然拒绝。
+- **新增动态域名（`dynamicHosts`）**：清单可声明两档策略——`discovered` 只允许从清单写明的导航页里发现域名（导航页发现背书），`script` 由模块运行时自行注册。新增 `module_dynamic_hosts.go`：域名归一化与公共后缀收窄（`www.` 前缀、`*.pages.dev` 这类共享后缀按租户收窄）、`setDynamicHosts` / `dynamicHosts` / `discoveredHosts` 三个宿主接口、按清单指纹持久化到 `modules/.dynamic-hosts/`、清单策略变化后旧记录自动失效。接口版本 1 的模块看不到这三个成员。
+- **动态域名接入各条链路**：站源解析（`ProviderSourceForURL` → `MatchesHost`）、指纹通道 `browser.source()`、媒体鉴权 `AuthorizesMedia`（动态域名按 `allowsURL` 的严格规则判协议/端口/认证信息）。一个域名只能有一个主人：`staticOwnerForHost` 拦住动态注册抢静态站源已声明的域名。
+- **全版本逐跳重定向白名单校验**：`host.fetch` 跟随跳转时每一跳都重新过清单白名单，跨域自动砍掉 `Authorization` / `Cookie` 等敏感头；接口版本 1 的老模块同样受约束。`host.fetchText` 走目录请求通道时也挂同一套校验。新增 `noRedirect`（只取 302 与 `Location`，仅接口版本 2 可用）与 `resolveRedirects` 的发现记录。
+- **公网直连防 SSRF**：带 `onlyPublic` 语义的请求在拨号层逐个校验解析出的 IP（`dialPublicSafeContext`），代理只放行代理自身地址（`wrapPublicSafeProxy`）；DNS 回解析到内网、`localhost`、保留后缀都直接失败。这套守卫覆盖直连 client、CDN 钉住通道、指纹通道与本机服务版共享 transport，指纹通道的 tls-client 拨号栈也单独挂了一份。
+- **模块安装 / 详情带出动态域名权限**：`prepareModule` 与 `modules()` 返回 `api` 与 `dynamicHosts`（含 `active` 当前生效域名）；卸载时清掉持久化记录；`.dynamic-hosts` 目录不会被模块扫描器当成模块。
+
+**App（Flutter）**
+
+- `SourceModule` 新增 `api` 与 `dynamicHosts`，新增 `DynamicHostPolicy` 解析；`describeDynamicHostPolicy` / `isDynamicHostWarning` 统一生成安装页与详情页文案。
+- 安装确认与模块详情新增「动态域名」一栏；详情页多了「当前动态域名」（列出已注册 / 已发现且正在生效的域名）。脚本自注册、允许明文 HTTP、带账号能力的模块标红提示。
+
+**测试**
+
+- Go 新增 `module_dynamic_hosts_test.go`：清单校验与接口版本门控、域名归一化与子域收窄、导航页发现端到端、脚本模式持久化与重启恢复、策略变更失效、全版本逐跳白名单、公网守卫拦私网 / 放行代理、索引接受 1~2 拒绝未来版本。
+- Flutter 新增 `DynamicHostPolicy` 解析与文案测试。
+
 ## 2.1.32+160
 
 修复 Android ExoPlayer 内核在字节范围清单（`#EXT-X-BYTERANGE`）上必然失败的问题：诊断里会看到 `ERROR_CODE_PARSING_CONTAINER_MALFORMED: Invalid NAL length`，然后自动回退 mpv。**去广告功能保留**，没有为了修这个把过滤关掉。

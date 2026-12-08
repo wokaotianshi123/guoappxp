@@ -130,7 +130,9 @@ func (p *jsProvider) RestoreCatalogState(raw json.RawMessage) {
 }
 
 func (p *jsProvider) AuthorizesMedia(address *url.URL) bool {
-	if address == nil || !p.module.allowsHost(address.Hostname()) {
+	// 动态域名要按 allowsURL 的严格规则判（协议、端口、认证信息），
+	// 光看域名会把 http:// 的地址也放进来。
+	if allowed, _ := p.module.allowsURL(address); !allowed {
 		return false
 	}
 	for _, path := range p.module.manifest.MediaAuthPaths {

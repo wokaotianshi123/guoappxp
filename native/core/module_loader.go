@@ -18,13 +18,14 @@ import (
 )
 
 const (
-	moduleAPIVersion  = 1
-	moduleRuntimeJS   = "js"
-	moduleDirectory   = "modules"
-	moduleManifest    = "manifest.json"
-	moduleEntry       = "main.js"
-	moduleEntryBytes  = 4 << 20
-	moduleStatePrefix = "module-"
+	moduleMinAPIVersion = 1
+	moduleAPIVersion    = 2
+	moduleRuntimeJS     = "js"
+	moduleDirectory     = "modules"
+	moduleManifest      = "manifest.json"
+	moduleEntry         = "main.js"
+	moduleEntryBytes    = 4 << 20
+	moduleStatePrefix   = "module-"
 )
 
 var moduleIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -80,16 +81,17 @@ type ModuleRanking struct {
 }
 
 type ModuleManifest struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Version           string   `json:"version"`
-	Description       string   `json:"description"`
-	Runtime           string   `json:"runtime"`
-	API               int      `json:"api"`
-	Hosts             []string `json:"hosts"`
-	Capabilities      []string `json:"capabilities"`
-	Adult             *bool    `json:"adult"`
-	AllowEmptyCatalog bool     `json:"allowEmptyCatalog"`
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Version           string              `json:"version"`
+	Description       string              `json:"description"`
+	Runtime           string              `json:"runtime"`
+	API               int                 `json:"api"`
+	Hosts             []string            `json:"hosts"`
+	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
+	Capabilities      []string            `json:"capabilities"`
+	Adult             *bool               `json:"adult"`
+	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 
 	// Group/GroupName 是「同一入口的多个条目归一组」的老写法；Category/Family
 	// 是 guoappcheng 商店清单的分组字段（category 取 shortDrama/video/adult，
@@ -140,6 +142,12 @@ type jsModule struct {
 	program      *goja.Program
 	capabilities map[reflect.Type]bool
 	active       atomic.Pointer[jsProvider]
+
+	// 动态域名（模块接口版本 2）：dynamicEntries 是当前生效的白名单，
+	// discovered 是导航页发现到的域名及其过期时间，两者都按清单指纹持久化。
+	dynamicMu      sync.RWMutex
+	dynamicEntries []dynamicHostEntry
+	discovered     map[string]time.Time
 
 	// 清单原文与按原文解出来的通用结构：第三方商店的模块在 JS 里用
 	// host.manifest() 读 config / base 这类本站结构里没有的字段，只能给原文。
@@ -216,14 +224,17 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 	if manifest.Runtime != moduleRuntimeJS {
 		return nil, fmt.Errorf("不支持的模块运行时 %q", manifest.Runtime)
 	}
-	if manifest.API != moduleAPIVersion {
-		return nil, fmt.Errorf("模块接口版本为 %d，当前应用支持 %d", manifest.API, moduleAPIVersion)
+	if manifest.API < moduleMinAPIVersion || manifest.API > moduleAPIVersion {
+		return nil, fmt.Errorf("模块接口版本为 %d，当前应用支持 %d~%d", manifest.API, moduleMinAPIVersion, moduleAPIVersion)
 	}
 	// guoappcheng 商店的模块清单普遍不写 adult。缺省按「非限制级」处理，
 	// 否则整批模块会因为缺这一个字段装不上；写了就必须是布尔值。
 	if manifest.Adult == nil {
 		adult := false
 		manifest.Adult = &adult
+	}
+	if err := validateDynamicHosts(&manifest); err != nil {
+		return nil, err
 	}
 	capabilities := map[reflect.Type]bool{}
 	for _, name := range manifest.Capabilities {
@@ -330,6 +341,10 @@ func (module *jsModule) descriptor() SourceDescriptor {
 	for _, ranking := range module.manifest.Rankings {
 		rankings = append(rankings, RankingBoard{ID: ranking.ID, Source: module.manifest.ID, Name: ranking.Name, Description: ranking.Description})
 	}
+	var matchesHost func(string) bool
+	if module.manifest.DynamicHosts != nil {
+		matchesHost = module.allowsDynamicHost
+	}
 	return SourceDescriptor{
 		Rankings:          rankings,
 		ID:                module.manifest.ID,
@@ -347,6 +362,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		Aliases:            module.manifest.Aliases,
 		Hosts:              module.manifest.Hosts,
 		HostSuffixes:       module.manifest.HostSuffixes,
+		MatchesHost:        matchesHost,
 		BaseURL:            module.manifest.effectiveBaseURL(),
 		NoHostRotation:     module.manifest.NoHostRotation,
 		KeepDetailEpisodes: module.manifest.KeepDetailEpisodes,
@@ -370,17 +386,7 @@ func (manifest ModuleManifest) effectiveBaseURL() string {
 }
 
 func (module *jsModule) allowsHost(host string) bool {
-	host = strings.ToLower(host)
-	for _, pattern := range module.manifest.Hosts {
-		pattern = strings.ToLower(strings.TrimSpace(pattern))
-		if suffix, wildcard := strings.CutPrefix(pattern, "*"); wildcard && strings.HasPrefix(suffix, ".") && strings.HasSuffix(host, suffix) {
-			return true
-		}
-		if pattern != "" && pattern == host {
-			return true
-		}
-	}
-	return false
+	return module.allowsStaticHost(host) || module.allowsDynamicHost(host)
 }
 
 func (d *Downloader) loadModules() {
@@ -429,6 +435,7 @@ func (d *Downloader) registerModuleLocked(name string) {
 		d.recordModuleFailure(name, err)
 		return
 	}
+	d.loadModuleDynamicHosts(module)
 	Register(module.descriptor(), module.provider)
 	loadedModules.ids[module.manifest.ID] = true
 }

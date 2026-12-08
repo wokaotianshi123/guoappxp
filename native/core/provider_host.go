@@ -43,9 +43,15 @@ type HTTPRequest struct {
 
 	AcceptJSONStatus []int
 	FollowRedirects  bool
-	AnyStatus        bool
-	Direct           bool
-	Ticket           uint64
+	// NoRedirect 只取响应头不跟随跳转（模块接口版本 2 起支持）。
+	NoRedirect bool
+	AnyStatus  bool
+	Direct     bool
+	// PublicNetworkOnly 表示这次请求只允许连公网（动态域名用）。
+	PublicNetworkOnly bool
+	Ticket            uint64
+	// ValidateRedirect 逐跳校验重定向目标（模块接口版本 2 的白名单校验）。
+	ValidateRedirect func(*http.Request, []*http.Request) error
 }
 
 type HTTPResponse struct {
@@ -138,6 +144,9 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
+	if input.PublicNetworkOnly {
+		ctx = withPublicNetworkOnly(ctx)
+	}
 	var payload io.Reader
 	if input.Body != nil {
 		payload = bytes.NewReader(input.Body)
@@ -169,13 +178,33 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		base = d.directClient()
 	}
 	transport := *base
-	if !input.FollowRedirects {
+	switch {
+	case input.NoRedirect:
+		// 只拿状态码与 Location：站源的签名短链要模块自己决定下一跳。
+		transport.Jar = nil
+		transport.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	case !input.FollowRedirects:
 		origin := ProviderMediaOrigin(request.URL)
 		transport.Jar = nil
 		previousRedirect := transport.CheckRedirect
 		transport.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 5 || ProviderMediaOrigin(next.URL) != origin {
 				return fmt.Errorf("%s接口重定向地址异常", input.Label)
+			}
+			if previousRedirect != nil {
+				return previousRedirect(next, via)
+			}
+			return nil
+		}
+	case input.ValidateRedirect != nil:
+		// 逐跳校验：每一跳都要重新过模块清单的白名单，跨域还要砍掉凭证头。
+		previousRedirect := transport.CheckRedirect
+		transport.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			stripSensitiveCrossHostHeaders(next, via)
+			if err := input.ValidateRedirect(next, via); err != nil {
+				return err
 			}
 			if previousRedirect != nil {
 				return previousRedirect(next, via)
@@ -208,7 +237,9 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	if d.limiter != nil {
 		d.limiter.observe(request, response)
 	}
-	if !input.AnyStatus && (response.StatusCode < 200 || response.StatusCode >= 300 || blocked) {
+	// NoRedirect 时 3xx 是正常结果（模块要读 Location），不能当错误抛。
+	isRedirect := input.NoRedirect && response.StatusCode >= 300 && response.StatusCode < 400
+	if !input.AnyStatus && !isRedirect && (response.StatusCode < 200 || response.StatusCode >= 300 || blocked) {
 		return result, d.catalogResponseError(request, response, data)
 	}
 	if oversized {
@@ -276,8 +307,13 @@ func (d *Downloader) directClient() *http.Client {
 		if d.cfg.InsecureTLS {
 			transport.TLSClientConfig.InsecureSkipVerify = true
 		}
+		// 动态域名请求挂「仅公网」守卫后，连接层要按解析出的 IP 逐个校验，
+		// 代理只放行代理自身地址，否则 DNS 回解析就能绕过域名白名单打内网。
+		if transport.DialContext != nil {
+			transport.DialContext = dialPublicSafeContext(transport.DialContext)
+		}
 		if d.proxyRouter != nil {
-			transport.Proxy = d.proxyRouter.proxy
+			transport.Proxy = wrapPublicSafeProxy(d.proxyRouter.proxy)
 		}
 		d.direct = &http.Client{
 			Transport: transport,

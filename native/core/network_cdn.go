@@ -150,14 +150,16 @@ func (transport *cdnTransport) pinnedTransport(host string, proxyURL *url.URL, r
 		pinned.TLSClientConfig = &tls.Config{}
 	}
 	pinned.TLSClientConfig.ServerName = host
-	pinned.Proxy = http.ProxyURL(proxyURL)
+	// 「仅公网」守卫也要盖到钉住的 CDN 通道上，否则动态域名可以借 CDN
+	// 通道绕开域名校验去打内网。
+	pinned.Proxy = wrapPublicSafeProxy(http.ProxyURL(proxyURL))
 	if proxyURL != nil && proxyURL.Scheme == "https" {
 		plainProxy := *proxyURL
 		plainProxy.Scheme = "http"
 		if plainProxy.Port() == "" {
 			plainProxy.Host = net.JoinHostPort(proxyURL.Hostname(), "443")
 		}
-		pinned.Proxy = http.ProxyURL(&plainProxy)
+		pinned.Proxy = wrapPublicSafeProxy(http.ProxyURL(&plainProxy))
 		pinned.DialContext = transport.tlsProxyDialer(proxyURL.Hostname())
 	}
 	if len(transport.transports) >= 32 {
@@ -178,6 +180,7 @@ func (transport *cdnTransport) tlsProxyDialer(host string) func(context.Context,
 			dialer := &net.Dialer{Timeout: 10 * time.Second}
 			dial = dialer.DialContext
 		}
+		dial = dialPublicSafeContext(dial)
 		connection, err := dial(ctx, network, address)
 		if err != nil {
 			return nil, err

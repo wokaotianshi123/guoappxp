@@ -3,6 +3,7 @@ package core
 import (
 	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -63,6 +64,11 @@ func (transport *huangguoBrowserTransport) source(address *url.URL) string {
 				return descriptor.ID
 			}
 		}
+		// 动态域名（模块接口版本 2）：注册过的域名也要走指纹通道，
+		// 否则换域名后模块声明 browserFingerprint 就白声明了。
+		if descriptor.MatchesHost != nil && descriptor.MatchesHost(hostname) {
+			return descriptor.ID
+		}
 		// hostSuffixes 声明的是「子域名」，写法可以是 .example.com 或 example.com，
 		// 两者都按后缀匹配；媒体 CDN（如 *.mxcontent.net）也靠它走指纹通道。
 		for _, suffix := range descriptor.HostSuffixes {
@@ -83,18 +89,26 @@ func (transport *huangguoBrowserTransport) source(address *url.URL) string {
 
 func (transport *huangguoBrowserTransport) createClient(proxy string) (browserHTTPClient, error) {
 	idleTimeout := 90 * time.Second
+	// 指纹通道有自己的拨号栈，net/http 的 Transport 设置传不进去：
+	// 直连时必须在这里挂「仅公网」守卫，否则动态域名可以靠 DNS 回解析打内网。
+	dialer := net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	options := []tlsclient.HttpClientOption{
 		tlsclient.WithClientProfile(profiles.Chrome_150),
 		tlsclient.WithRandomTLSExtensionOrder(),
 		tlsclient.WithDisableHttp3(),
 		tlsclient.WithNotFollowRedirects(),
 		tlsclient.WithTimeoutSeconds(45),
-		tlsclient.WithProxyUrl(proxy),
 		tlsclient.WithCookieJar(tlsclient.NewCookieJar()),
 		tlsclient.WithTransportOptions(&tlsclient.TransportOptions{
 			IdleConnTimeout: &idleTimeout, MaxIdleConns: 8, MaxIdleConnsPerHost: 4,
 			MaxResponseHeaderBytes: 1 << 20,
 		}),
+	}
+	if proxy != "" {
+		// 走代理时目标域名由代理解析，本机拨号只有代理地址，不能套公网守卫。
+		options = append(options, tlsclient.WithProxyUrl(proxy), tlsclient.WithDialer(dialer))
+	} else {
+		options = append(options, tlsclient.WithDialContext(dialPublicSafeContext(dialer.DialContext)))
 	}
 	if transport.insecure {
 		options = append(options, tlsclient.WithInsecureSkipVerify())
@@ -180,6 +194,13 @@ func standardBrowserHeaders(headers fhttp.Header) http.Header {
 func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if !transport.matches(request) {
 		return transport.base.RoundTrip(request)
+	}
+	// 指纹通道走的是 tls-client 自己的拨号栈，net/http 那层公网守卫管不到，
+	// 只能在这层先卡死域名（动态域名请求必然是正规公网域名）。
+	if requiresPublicNetworkOnly(request.Context()) {
+		if _, hostErr := normalizeDynamicHost(request.URL.Hostname()); hostErr != nil {
+			return nil, hostErr
+		}
 	}
 	client, err := transport.client(request)
 	if err != nil {
