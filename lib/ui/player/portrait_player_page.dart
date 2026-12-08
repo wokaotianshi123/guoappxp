@@ -583,26 +583,32 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ),
           FadePresence(
             duration: Motion.medium,
-            child: waiting
-                ? current
+            child: current
+                ? session.loading
                       ? PlaybackLoading(session: session)
-                      : Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 16,
-                            children: [
-                              Text(
-                                '第 ${session.detail.episodes[index].number} 集',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const CircularProgressIndicator(),
-                            ],
-                          ),
+                      : session.ready && session.stalled
+                      ? const IgnorePointer(
+                          child: Center(child: CircularProgressIndicator()),
                         )
+                      : null
+                : player == null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 16,
+                      children: [
+                        Text(
+                          '第 ${session.detail.episodes[index].number} 集',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const CircularProgressIndicator(),
+                      ],
+                    ),
+                  )
                 : null,
           ),
           if (current) ...[
@@ -715,14 +721,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ),
             ),
           ),
-        ),
-        FadePresence(
-          duration: Motion.medium,
-          child: session.ready && session.stalled
-              ? const IgnorePointer(
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : null,
         ),
         FadePresence(
           duration: Motion.medium,

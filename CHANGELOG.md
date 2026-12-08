@@ -1,5 +1,14 @@
 # 更新日志
 
+## 2.1.34+162
+
+修复 Android 播放官方免费短剧时 ExoPlayer 报 `Invalid NAL length` 后反复回退 mpv，以及播放页加载圈的残影。**开发快照，需 Android 实机复测。**
+
+- **加密片源直接走 mpv**：官方免费短剧会给部分片源下发内容密钥（CENC / `spade`），ExoPlayer 没有挂 DRM 会话，把密文当 NAL 解析就会报 `ERROR_CODE_PARSING_CONTAINER_MALFORMED: Invalid NAL length`。现在播放计划带 `decryptionKey` 时在打开前就换成 mpv，不再先报错再回退。
+- **回退只尝试一次**：回退判据加上「当前确实是 ExoPlayer」；换到 mpv 后 mpv 的报错不会再被记成「ExoPlayer 失败」，切集也不会把已回退的会话重新交给 ExoPlayer。
+- **加密片源不预入队**：下一集带密钥时不交给 ExoPlayer 队列预入，切集走常规流程交给 mpv。
+- **加载圈残影**：播放页原来同时挂着「加载遮罩的转圈」和「卡顿时的转圈」，加载遮罩淡入/淡出时两个转圈叠在一起，看着像残影。现在竖屏、横屏、电视、桌面播放页都只保留一个转圈：加载时用加载遮罩，出图后卡顿才换成单个转圈，两者不再交叉淡入淡出。加载遮罩的模糊封面和转圈也各自加了 `RepaintBoundary`。
+
 ## 2.1.33+161
 
 从 guoappxpx 移植站源模块接口第 2 版与动态域名机制，并给全版本模块请求补上逐跳重定向白名单校验与公网直连防 SSRF。**这次只改了 Go 核心与 Flutter 界面；`moduleAPIVersion` 从 1 提到 2，接口版本 1 的老模块照常安装运行。**

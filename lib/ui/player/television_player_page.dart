@@ -463,16 +463,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       duration: Motion.medium,
                       child: _session.loading
                           ? PlaybackLoading(session: _session)
+                          : _session.ready && _session.stalled
+                          ? const Center(child: CircularProgressIndicator())
                           : null,
                     ),
                     if (_session.routeNotice case final notice?)
                       PlayerRouteNoticeBadge(text: notice, bottom: 96),
-                    FadePresence(
-                      duration: Motion.medium,
-                      child: _session.ready && _session.stalled
-                          ? const Center(child: CircularProgressIndicator())
-                          : null,
-                    ),
                     FadePresence(
                       child: !_visible && _seekShown
                           ? const _Shade(top: false)

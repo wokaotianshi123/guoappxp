@@ -596,7 +596,20 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   bool get _canFallbackEngine =>
-      !_engineFellBack && _nativeFallback != null && !_closed;
+      !_engineFellBack &&
+      _nativeFallback != null &&
+      !_closed &&
+      _player.platform is AndroidExoPlayer;
+
+  /// 片源自带内容密钥（官方免费短剧的 CENC/`spade` 加密）。
+  ///
+  /// ExoPlayer 没有挂 DRM 会话，解不了这类片源，拿到的密文会被当成
+  /// NAL 解析并报 `Invalid NAL length`；mpv 能把密钥交给 FFmpeg。
+  /// 这种片源直接换内核，别先让 ExoPlayer 报一次错再回退。
+  bool _needsMpvEngine(PlaybackPlan plan) =>
+      plan.decryptionKey.isNotEmpty &&
+      !_engineFellBack &&
+      _nativeFallback != null;
 
   /// 把当前会话切到 mpv 内核，从当前位置接着播。
   ///
@@ -605,6 +618,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _fallbackEngine(String reason) async {
     final factory = _nativeFallback;
     if (factory == null || _engineFellBack || _closed) return;
+    if (_player.platform is! AndroidExoPlayer) return;
     _engineFellBack = true;
     DiaryService.add('[Play] ExoPlayer 失败（$reason），改用 mpv 继续播放');
     final previous = _player;
@@ -648,6 +662,22 @@ class PlaybackSession extends ChangeNotifier {
     } finally {
       unawaited(previous.dispose());
     }
+  }
+
+  /// 加密片源在打开前直接换成 mpv，不触发 ExoPlayer 的解析错误。
+  void _adoptMpvForPlan(PlaybackPlan plan) {
+    if (!_needsMpvEngine(plan)) return;
+    final factory = _nativeFallback;
+    if (factory == null || _closed) return;
+    final previous = _player;
+    _engineFellBack = true;
+    final next = factory();
+    _player = next;
+    _standby = null;
+    _bind();
+    _applyVolume(_unmutedVolume);
+    unawaited(previous.dispose());
+    DiaryService.add('[Play] 片源自带内容密钥，直接使用 mpv 内核播放');
   }
 
   void _completed(bool completed) {
@@ -983,7 +1013,10 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     _staleAudio = false;
     // 换一集重新给 ExoPlayer 一次机会：上一集回退过不代表这一集也不行。
-    if (index != _index) _engineFellBack = false;
+    // 只有当前确实还是 ExoPlayer 时才重置——已经换成 mpv 的会话别再回到 Exo。
+    if (index != _index && _player.platform is AndroidExoPlayer) {
+      _engineFellBack = false;
+    }
     _cancelResumeWatchdog();
     if (index != _index) _online = false;
     if (recovery == null &&
@@ -1081,6 +1114,7 @@ class PlaybackSession extends ChangeNotifier {
           return;
         }
         if (plan.url.isEmpty) throw AppFailure('站源未返回播放地址，请重试');
+        _adoptMpvForPlan(plan);
         await _configure(player, plan);
         await _limitCache(player, !_engaged);
         await _selectAudio(player, true);
@@ -1250,6 +1284,12 @@ class PlaybackSession extends ChangeNotifier {
         online: _online,
       );
       if (plan == null) return;
+      // 加密片源交给 mpv 解，ExoPlayer 队列装进去只会报 NAL 损坏；
+      // 不预入队，切集时走常规 play() 再换内核。
+      if (plan.decryptionKey.isNotEmpty) {
+        unawaited(_release(plan.session));
+        return;
+      }
       _standbyIndex = next;
       _standbyPlan = plan;
       unawaited(_primeQueue(queue, plan, next));

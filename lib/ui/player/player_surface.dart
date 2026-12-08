@@ -403,14 +403,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   onSecondaryTap: widget.fullscreen ? null : widget.onWide,
                 ),
               ),
-            FadePresence(
-              duration: Motion.medium,
-              child: _session.ready && _session.stalled
-                  ? const IgnorePointer(
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  : null,
-            ),
             _pausedMark(_session.ready && _session.paused),
             FadePresence(
               scaleFrom: .9,
@@ -475,6 +467,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               duration: Motion.medium,
               child: _session.loading
                   ? PlaybackLoading(session: _session)
+                  : _session.ready && _session.stalled
+                  ? const IgnorePointer(
+                      child: Center(child: CircularProgressIndicator()),
+                    )
                   : null,
             ),
             FadePresence(
@@ -1266,31 +1262,35 @@ class PlaybackLoading extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         ColoredBox(color: Colors.black.withValues(alpha: .88)),
-        CoverBackdrop(
-          drama: session.detail.drama,
-          sigma: 28,
-          opacity: .55,
-          overlay: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.black.withValues(alpha: .45),
-              Colors.black.withValues(alpha: .75),
-            ],
+        RepaintBoundary(
+          child: CoverBackdrop(
+            drama: session.detail.drama,
+            sigma: 28,
+            opacity: .55,
+            overlay: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: .45),
+                Colors.black.withValues(alpha: .75),
+              ],
+            ),
           ),
         ),
         Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: 16),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
-            ],
+          child: RepaintBoundary(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                ),
+              ],
+            ),
           ),
         ),
       ],
