@@ -1,5 +1,6 @@
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_session.dart';
+import 'package:duanju_app/playback_stream_proxy.dart';
 import 'package:duanju_app/ui/player/level_drag.dart';
 import 'package:duanju_app/ui/player/swipe_controls.dart';
 import 'package:flutter/material.dart';
@@ -39,6 +40,10 @@ class _Repository extends FakeRepository {
 
 void main() {
   final calls = <String>[];
+
+  // 去广告代理会 bind 本机端口，FakeAsync 会把它当泄漏 Timer 报错。
+  setUpAll(() => PlaybackStreamProxy.disabled = true);
+  tearDownAll(() => PlaybackStreamProxy.disabled = false);
 
   setUp(() {
     calls.clear();

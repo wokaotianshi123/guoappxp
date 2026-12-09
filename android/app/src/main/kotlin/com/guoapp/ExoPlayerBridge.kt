@@ -47,6 +47,8 @@ import kotlin.math.roundToInt
 private const val DEFAULT_PROGRESS_INTERVAL_MS = 500L
 private const val MIN_PROGRESS_INTERVAL_MS = 100L
 private const val MAX_PROGRESS_INTERVAL_MS = 5_000L
+// 缓冲时位置不会动，轮询拉长到至少 1 秒，省掉一半空转（动态采样）。
+private const val BUFFERING_PROGRESS_INTERVAL_MS = 1_000L
 
 @OptIn(UnstableApi::class)
 class ExoPlayerBridge(
@@ -345,7 +347,7 @@ private class ExoPlayerInstance(
             if (disposed) return
             emitProgress(force = false)
             if (shouldPollProgress()) {
-                handler.postDelayed(this, progressIntervalMs)
+                handler.postDelayed(this, pollDelayMs())
             }
         }
     }
@@ -517,7 +519,12 @@ private class ExoPlayerInstance(
 
     fun setProgressInterval(intervalMs: Long) {
         if (disposed) return
-        progressIntervalMs = intervalMs.coerceIn(MIN_PROGRESS_INTERVAL_MS, MAX_PROGRESS_INTERVAL_MS)
+        // 0 = 关闭轮询（页面不需要进度时用），其余夹到 [100, 5000]。
+        progressIntervalMs = if (intervalMs <= 0L) {
+            0L
+        } else {
+            intervalMs.coerceIn(MIN_PROGRESS_INTERVAL_MS, MAX_PROGRESS_INTERVAL_MS)
+        }
         updateProgressPolling()
     }
 
@@ -600,13 +607,26 @@ private class ExoPlayerInstance(
     }
 
     private fun shouldPollProgress(): Boolean {
-        return !disposed && (player.isPlaying || player.playbackState == Player.STATE_BUFFERING)
+        if (disposed || progressIntervalMs <= 0L) return false
+        return player.isPlaying || player.playbackState == Player.STATE_BUFFERING
+    }
+
+    /// 本次轮询该隔多久。
+    ///
+    /// 缓冲阶段位置不动，按默认间隔醒来就是空跑；拉长到 1 秒起步，
+    /// 既不影响进度条（缓冲时本来就该停着），又省掉一半唤醒。
+    private fun pollDelayMs(): Long {
+        return if (player.playbackState == Player.STATE_BUFFERING) {
+            maxOf(progressIntervalMs, BUFFERING_PROGRESS_INTERVAL_MS)
+        } else {
+            progressIntervalMs
+        }
     }
 
     private fun updateProgressPolling() {
         handler.removeCallbacks(progressPoller)
         if (shouldPollProgress()) {
-            handler.postDelayed(progressPoller, progressIntervalMs)
+            handler.postDelayed(progressPoller, pollDelayMs())
         }
     }
 

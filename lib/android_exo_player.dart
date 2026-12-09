@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -352,14 +353,40 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     return _channel.invokeMapMethod<String, Object?>('diagnostics', {'id': id});
   }
 
+  /// 动态进度采样：按 UI 需要调整进度事件的推送频率。
+  ///
+  /// - 播放页可见 → 500ms，进度条与弹幕都靠它；
+  /// - 离开播放页（底部迷你条 / 后台）→ 2s，只够保存进度和画细进度条；
+  /// - 传 [Duration.zero] → 完全关闭轮询。
+  ///
+  /// 引擎侧还会在缓冲阶段自动再拉长一档，避免位置不动时空转。
   Future<void> setProgressInterval(Duration interval) async {
+    _progressInterval = interval;
     final id = await _requireId();
-    if (id == null) return;
+    if (id == null) {
+      // 引擎还没就绪（create 还在路上）：等下一帧再试一次，别把采样设置丢了。
+      SchedulerBinding.instance.addPostFrameCallback((_) async {
+        final next = await _requireId();
+        if (next == null) return;
+        try {
+          await _channel.invokeMethod<void>('setProgressInterval', {
+            'id': next,
+            'intervalMs': interval.inMilliseconds,
+          });
+        } catch (_) {}
+      });
+      return;
+    }
     await _channel.invokeMethod<void>('setProgressInterval', {
       'id': id,
       'intervalMs': interval.inMilliseconds,
     });
   }
+
+  Duration _progressInterval = const Duration(milliseconds: 500);
+
+  /// 当前设置的进度推送间隔（重连 / 重新就绪后由调用方恢复）。
+  Duration get progressInterval => _progressInterval;
 
   @override
   Future<void> play() async {

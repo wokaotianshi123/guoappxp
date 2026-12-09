@@ -29,22 +29,31 @@ class PlayerVideo extends StatelessWidget {
   final VideoFit fit;
 
   @override
-  Widget build(BuildContext context) => StreamBuilder(
-    stream: player.stream.tracks,
-    initialData: player.state.tracks,
-    builder: (context, snapshot) {
-      final session = handle.session;
-      // ExoPlayer 内核下 `audioOnly` 不可信：它的 Tracks 是我们自己拼的，
-      // 视频轨解码不了时也报「无视频」，会误显示封面（#292）。
-      // 这里只信「这一集本来就是音频」（session.audio），其余一律给视频区，
-      // 真播不出来由内核的无帧检测触发回退 mpv。
-      final audio = session.audio ||
-          (player.platform is! AndroidExoPlayer &&
-              audioOnly(snapshot.requireData));
-      return audio
-          ? AudioArtwork(drama: session.detail.drama)
-          : _video(context);
-    },
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: handle.session,
+    builder: (context, _) => StreamBuilder(
+      stream: player.stream.tracks,
+      initialData: player.state.tracks,
+      builder: (context, snapshot) {
+        final session = handle.session;
+        // 加载中先给黑底，不要继续显示上一集/上一次的最后一帧。
+        // 换集时播放器实例是复用的（队列推进、standby 交换都不换 Player），
+        // 纹理里还留着旧画面，遮罩淡入的那几百毫秒就会看到「卡在上一帧」(任务 4)。
+        if (session.loading) {
+          return const ColoredBox(color: Colors.black);
+        }
+        // ExoPlayer 内核下 `audioOnly` 不可信：它的 Tracks 是我们自己拼的，
+        // 视频轨解码不了时也报「无视频」，会误显示封面（#292）。
+        // 这里只信「这一集本来就是音频」（session.audio），其余一律给视频区，
+        // 真播不出来由内核的无帧检测触发回退 mpv。
+        final audio = session.audio ||
+            (player.platform is! AndroidExoPlayer &&
+                audioOnly(snapshot.requireData));
+        return audio
+            ? AudioArtwork(drama: session.detail.drama)
+            : _video(context);
+      },
+    ),
   );
 
   Widget _video(BuildContext context) {
@@ -230,9 +239,20 @@ class _ExoVideoState extends State<_ExoVideo> {
   final _subscriptions = <StreamSubscription<dynamic>>[];
   bool _wakelock = false;
 
+  /// 播放页可见时的进度采样间隔。离开页面（底部控制条 / 后台）会降到
+  /// [_idleProgressInterval]，够保存进度就行，别一直 500ms 唤醒。
+  static const _activeProgressInterval = Duration(milliseconds: 500);
+  static const _idleProgressInterval = Duration(seconds: 2);
+
   @override
   void initState() {
     super.initState();
+    // 播放页挂上了：按正常频率推进度。
+    unawaited(
+      widget.platform
+          .setProgressInterval(_activeProgressInterval)
+          .catchError((Object _) {}),
+    );
     _bind();
   }
 
@@ -250,6 +270,13 @@ class _ExoVideoState extends State<_ExoVideo> {
   void dispose() {
     _unbind(widget.session);
     unawaited(WakelockPlus.disable().catchError((Object _) {}));
+    // 离开播放页：进度改低频采样。会话可能还在后台 / 迷你条继续播，
+    // 不能直接关掉轮询，否则保存进度会拿到旧位置。
+    unawaited(
+      widget.platform
+          .setProgressInterval(_idleProgressInterval)
+          .catchError((Object _) {}),
+    );
     super.dispose();
   }
 
@@ -303,9 +330,13 @@ class _ExoVideoState extends State<_ExoVideo> {
       builder: (context, _) {
         final surfaceViewId = platform.surfaceViewId.value;
         if (surfaceViewId != null) {
-          return _ExoSurfaceView(
-            key: ValueKey(surfaceViewId),
-            playerId: surfaceViewId,
+          // SurfaceView 也要按比例：默认原视频比例，不拉伸（任务 5）。
+          return _fitted(
+            context,
+            _ExoSurfaceView(
+              key: ValueKey(surfaceViewId),
+              playerId: surfaceViewId,
+            ),
           );
         }
         final textureId = platform.textureId.value;
@@ -344,9 +375,45 @@ class _ExoVideoState extends State<_ExoVideo> {
             ),
           );
         }
-        if (rotation % 360 == 0) return content;
-        return RotatedBox(quarterTurns: (rotation ~/ 90) % 4, child: content);
+        if (rotation % 360 != 0) {
+          content = RotatedBox(quarterTurns: (rotation ~/ 90) % 4, child: content);
+        }
+        return _fitted(context, content);
       },
+    );
+  }
+
+  /// 按 [VideoFit] 把画面摆进容器。
+  ///
+  /// 默认 `VideoFit.auto` 会保持原视频比例（等比缩放到容器内），
+  /// 不再直接铺满容器——铺满就是拉伸，人物会被拉扁（任务 5）。
+  /// 容器尺寸算好之后用 `OverflowBox` 居中裁剪，和 mpv 路径保持同一套算法。
+  Widget _fitted(BuildContext context, Widget child) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return ColoredBox(
+      color: Colors.black,
+      child: StreamBuilder(
+        stream: widget.player.stream.videoParams,
+        initialData: widget.player.state.videoParams,
+        builder: (context, snapshot) => LayoutBuilder(
+          builder: (context, constraints) {
+            final box = constraints.biggest;
+            final source = videoDisplaySize(snapshot.requireData);
+            final size = source == null || !box.isFinite || box.isEmpty
+                ? box
+                : widget.fit.size(box, source, ratio);
+            return ClipRect(
+              child: OverflowBox(
+                minWidth: size.width,
+                maxWidth: size.width,
+                minHeight: size.height,
+                maxHeight: size.height,
+                child: child,
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }

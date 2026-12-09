@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +15,7 @@ import 'diary_service.dart';
 import 'local_files.dart';
 import 'js_source/js_source_gateway.dart';
 import 'js_source/js_source_service.dart';
+import 'media_engine.dart';
 import 'py_source/py_source_gateway.dart';
 import 'py_source/py_source_service.dart';
 import 'local_store.dart';
@@ -65,15 +65,10 @@ Future<void> main() async {
     await restoreWindowOnTop();
     await restoreBossKey();
   }
-  // 部分电视盒子 / 32 位设备加载 libmpv 会失败。以前这里抛异常会停在 runApp
-  // 之前（黑屏，用户看到的就是「打开就闪退」）；现在只记录，界面照常打开，
-  // 真正起播时再把失败原因显示在播放页。
-  try {
-    MediaKit.ensureInitialized();
-  } catch (error, stack) {
-    DiaryService.add('[Media] 播放内核初始化失败：$error');
-    debugPrint('MediaKit 初始化失败: $error\n$stack');
-  }
+  // 媒体引擎（libmpv）不在启动路径上初始化：它同步加载几十 MB 的原生库，
+  // 会把首帧拖后几百毫秒。改成首帧渲染完再预热，真正起播前由
+  // `MediaEngine.ensureMediaEngine()` 兜底（见 lib/media_engine.dart）。
+  // 老电视盒子加载失败也不再卡在 runApp 之前，起播时才显示原因。
   final device = await AppDevice.detect();
   final rendering = Platform.isAndroid
       ? ', 渲染: ${await AppDevice.compatibleRendering() ? 'skia' : 'impeller'}'
@@ -83,6 +78,13 @@ Future<void> main() async {
     '平台: ${Platform.operatingSystem}$rendering',
   );
   runApp(AppBootstrap(device: device));
+  // 首帧之后预热，和启动解耦。
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    Future<void>.delayed(
+      const Duration(milliseconds: 250),
+      MediaEngine.prewarm,
+    );
+  });
 }
 
 class AppBootstrap extends StatefulWidget {
@@ -143,13 +145,19 @@ class _AppBootstrapState extends State<AppBootstrap>
   Future<void> _initialize() async {
     setState(() => error = null);
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await _refreshDevice();
-      await repository.initialize();
-      // Android 上把 TVBox .jar Spider 插件桥接的端口登记给核心；
-      // 其它平台没有 DexClassLoader，这里会直接跳过。
+      // 这五件事互不依赖，全部并行：内核初始化、偏好读取、support 目录、
+      // 设备探测、两个沙箱挂载。以前是一条串行链，启动耗时基本等于它们之和。
+      final preferencesFuture = SharedPreferences.getInstance();
+      final supportFuture = getApplicationSupportDirectory();
+      final repositoryFuture = repository.initialize();
+      final deviceFuture = _refreshDevice();
+      final sandboxesFuture = _attachSandboxes();
+
+      final preferences = await preferencesFuture;
+      final support = await supportFuture;
+      // 内核起来之后才能登记 Spider 桥（它要从 repository 拿源列表）。
+      await repositoryFuture;
       await WebViewBridge.ensureSpiderBridge(repository);
-      final support = await getApplicationSupportDirectory();
       final local = await LocalStore.open(
         preferences,
         LocalFiles(Directory(path.join(support.path, 'store'))),
@@ -160,24 +168,8 @@ class _AppBootstrapState extends State<AppBootstrap>
             .syncIncognito(local.incognitoBrowse)
             .catchError((Object _) {}),
       );
-      // JS 沙箱：装载脚本源并挂成站源。失败不该挡启动——沙箱没有脚本时
-      // 只是一类空站源，内核源照常可用。
-      try {
-        final jsService = JsSourceService();
-        await JsSourceGateway.instance.attach(jsService);
-        JsSourceService.current ??= jsService;
-      } catch (error) {
-        DiaryService.add('[JS] 沙箱初始化失败：$error');
-      }
-      // PY 沙箱：导入的 .py 源挂成站源。运行时缺失（非 Android）时也能
-      // 列出已导入的源，只是执行舞台回报不可用。
-      try {
-        final pyService = PySourceService();
-        await PySourceGateway.instance.attach(pyService);
-        PySourceService.current ??= pyService;
-      } catch (error) {
-        DiaryService.add('[PY] 沙箱初始化失败：$error');
-      }
+      await deviceFuture;
+      await sandboxesFuture;
       if (!mounted) return;
       setState(() {
         store = local;
@@ -188,6 +180,33 @@ class _AppBootstrapState extends State<AppBootstrap>
     } catch (failure) {
       if (mounted) setState(() => error = failure);
     }
+  }
+
+  /// 两个沙箱互不依赖，并行挂载。
+  ///
+  /// 失败不该挡启动——沙箱没有脚本时只是一类空站源，内核源照常可用。
+  Future<void> _attachSandboxes() async {
+    Future<void> attachJs() async {
+      try {
+        final jsService = JsSourceService();
+        await JsSourceGateway.instance.attach(jsService);
+        JsSourceService.current ??= jsService;
+      } catch (error) {
+        DiaryService.add('[JS] 沙箱初始化失败：$error');
+      }
+    }
+
+    Future<void> attachPy() async {
+      try {
+        final pyService = PySourceService();
+        await PySourceGateway.instance.attach(pyService);
+        PySourceService.current ??= pyService;
+      } catch (error) {
+        DiaryService.add('[PY] 沙箱初始化失败：$error');
+      }
+    }
+
+    await Future.wait([attachJs(), attachPy()]);
   }
 
   @override

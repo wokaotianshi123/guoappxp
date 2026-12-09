@@ -578,7 +578,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
               drama: drama,
               radius: 10,
               details: false,
-              heroScope: 'drama',
             ),
           ),
         ),

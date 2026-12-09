@@ -183,10 +183,12 @@ func (stream *nativeStreamServer) nativeServeDecrypted(ctx context.Context, writ
 	defer response.Body.Close()
 	respond()
 	buffer := make([]byte, 64<<10)
+	// 顺序读，记住上次落在哪个 sample，省掉每块的二分查找。
+	cursor := 0
 	for offset := start; offset <= end; {
 		size, err := io.ReadFull(response.Body, buffer[:min(int64(len(buffer)), end-offset+1)])
 		if size > 0 {
-			layout.apply(offset, buffer[:size])
+			layout.applyAt(offset, buffer[:size], &cursor)
 			if _, writeErr := writer.Write(buffer[:size]); writeErr != nil {
 				return
 			}

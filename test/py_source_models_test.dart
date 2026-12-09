@@ -52,6 +52,28 @@ class Spider:
         pyNameFromScript('meta = {"name": "字典名", "id": "x"}\nclass Spider:\n    pass\n'),
         '字典名',
       );
+      // 单引号、大写键、跨行字典都得吃得下。
+      expect(pyNameFromScript("meta = {'name': '单引号字典'}\n"), '单引号字典');
+      expect(pyNameFromScript('META = {"NAME": "大写键"}\n'), '大写键');
+      expect(
+        pyNameFromScript('meta = {\n    "id": "x",\n    "name": "多行字典",\n}\n'),
+        '多行字典',
+      );
+    });
+
+    test('meta 里取不到有效名字时退回文件名', () {
+      // 内嵌转义引号会在第一个引号处截断，剩下的尾巴以反斜杠结尾，不能当名字。
+      expect(pyNameFromScript('meta = {"name": "带转义\\"引号"}\n'), '');
+      expect(pyNameFromScript('meta = {"id": "x"}\n'), '');
+      // 方法优先于 meta，裸 name 优先于 meta。
+      expect(
+        pyNameFromScript(
+          'class Spider:\n    def getName(self):\n        return "方法优先"\n'
+          'meta = {"name": "字典名"}\n',
+        ),
+        '方法优先',
+      );
+      expect(pyNameFromScript('name = "裸名字"\nmeta = {"name": "字典名"}\n'), '裸名字');
     });
 
     test('不会误取别的方法的 return', () {

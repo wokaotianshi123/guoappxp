@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -198,7 +199,6 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
   Timer? _pulse;
   Timer? _nextFlight;
   final _clock = ValueNotifier<double>(0);
-  final _items = <String, Widget>{};
   Object? _layout;
   List<DanmakuFlight> _schedule = const [];
   int _revision = -1;
@@ -357,7 +357,6 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
     );
     if (_layout != layout) {
       _layout = layout;
-      _items.clear();
       _schedule = planDanmaku(
         controller.items,
         width: widget.width,
@@ -386,82 +385,145 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
           )
         : null;
     final (first, last) = _window;
-    final shown = _schedule.sublist(first, last);
-    _items.removeWhere((id, _) => !shown.any((flight) => flight.item.id == id));
     return RepaintBoundary(
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          for (final flight in shown)
-            _items[flight.item.id] ??= Positioned(
-              key: ValueKey('danmaku-item-${flight.item.id}'),
-              left: 0,
-              top: 8 + flight.lane * widget.rowHeight,
-              width: flight.width,
-              height: widget.rowHeight,
-              child: _DanmakuSlide(
-                clock: _clock,
-                startMs: flight.item.timeMs,
-                lifetimeMs: _lifetimeMs,
-                travel: widget.width + flight.width,
-                origin: widget.width,
-                child: RepaintBoundary(
-                  child: _DanmakuText(
-                    text: flight.text,
-                    style: fill,
-                    outline: outline,
-                    scaler: widget.scaler,
-                  ),
-                ),
-              ),
-            ),
-        ],
+      // 单层预烘焙画布：所有弹幕画在一个 RenderBox 里，每条预先烘焙成
+      // `ui.Image`，逐帧只做 drawImage。原来是每条弹幕一个 Positioned +
+      // RepaintBoundary + RenderProxyBox，N 条就是 N 套布局与合成开销。
+      child: _DanmakuCanvas(
+        clock: _clock,
+        schedule: _schedule,
+        window: (first, last),
+        laneWidth: widget.width,
+        rowHeight: widget.rowHeight,
+        lifetimeMs: _lifetimeMs,
+        fontSize: widget.fontSize,
+        style: style,
+        fill: fill,
+        outline: outline,
+        scaler: widget.scaler,
       ),
     );
   }
 }
 
-class _DanmakuSlide extends SingleChildRenderObjectWidget {
-  const _DanmakuSlide({
+/// 一条弹幕烘焙后的位图。
+class _BakedDanmaku {
+  _BakedDanmaku({required this.image, required this.pad});
+
+  /// 预渲染好的位图（含描边与阴影的留白）。
+  final ui.Image image;
+
+  /// 位图四周的留白（逻辑像素）。绘制时要把画面左移这么多。
+  final double pad;
+}
+
+class _DanmakuCanvas extends LeafRenderObjectWidget {
+  const _DanmakuCanvas({
     required this.clock,
-    required this.startMs,
+    required this.schedule,
+    required this.window,
+    required this.laneWidth,
+    required this.rowHeight,
     required this.lifetimeMs,
-    required this.travel,
-    required this.origin,
-    required super.child,
+    required this.fontSize,
+    required this.style,
+    required this.fill,
+    required this.outline,
+    required this.scaler,
   });
+
   final ValueListenable<double> clock;
-  final int startMs;
+  final List<DanmakuFlight> schedule;
+  final (int, int) window;
+  final double laneWidth;
+  final double rowHeight;
   final int lifetimeMs;
-  final double travel;
-  final double origin;
+  final double fontSize;
+  final DanmakuStyle style;
+  final TextStyle fill;
+  final TextStyle? outline;
+  final TextScaler scaler;
 
   @override
-  _RenderDanmakuSlide createRenderObject(BuildContext context) =>
-      _RenderDanmakuSlide(clock, startMs, lifetimeMs, travel, origin);
+  _RenderDanmakuCanvas createRenderObject(BuildContext context) =>
+      _RenderDanmakuCanvas(
+        clock: clock,
+        schedule: schedule,
+        window: window,
+        laneWidth: laneWidth,
+        rowHeight: rowHeight,
+        lifetimeMs: lifetimeMs,
+        fontSize: fontSize,
+        style: style,
+        fill: fill,
+        outline: outline,
+        scaler: scaler,
+        dpr: MediaQuery.devicePixelRatioOf(context),
+      );
 
   @override
   void updateRenderObject(
     BuildContext context,
-    _RenderDanmakuSlide renderObject,
+    _RenderDanmakuCanvas renderObject,
   ) {
     renderObject
       ..clock = clock
-      ..startMs = startMs
+      ..schedule = schedule
+      ..window = window
+      ..laneWidth = laneWidth
+      ..rowHeight = rowHeight
       ..lifetimeMs = lifetimeMs
-      ..travel = travel
-      ..origin = origin;
+      ..fontSize = fontSize
+      ..style = style
+      ..fill = fill
+      ..outline = outline
+      ..scaler = scaler
+      ..dpr = MediaQuery.devicePixelRatioOf(context);
   }
 }
 
-class _RenderDanmakuSlide extends RenderProxyBox {
-  _RenderDanmakuSlide(
-    this._clock,
-    this._startMs,
-    this._lifetimeMs,
-    this._travel,
-    this._origin,
+/// 单层弹幕画布。
+///
+/// 每条弹幕第一次进入可视窗口时烘焙成 [ui.Image]，之后每一帧只做
+/// `drawImage`——不再为每条弹幕建 Widget / RenderObject / RepaintBoundary。
+/// 滚出窗口的位图会被回收，内存随并发弹幕数（而不是总弹幕数）增长。
+class _RenderDanmakuCanvas extends RenderBox {
+  _RenderDanmakuCanvas({
+    required ValueListenable<double> clock,
+    required List<DanmakuFlight> schedule,
+    required (int, int) window,
+    required double laneWidth,
+    required double rowHeight,
+    required int lifetimeMs,
+    required double fontSize,
+    required DanmakuStyle style,
+    required TextStyle fill,
+    required TextStyle? outline,
+    required TextScaler scaler,
+    required double dpr,
+  }) : _clock = clock,
+       _schedule = schedule,
+       _window = window,
+       _laneWidth = laneWidth,
+       _rowHeight = rowHeight,
+       _lifetimeMs = lifetimeMs,
+       _fontSize = fontSize,
+       _style = style,
+       _fill = fill,
+       _outline = outline,
+       _scaler = scaler,
+       _dpr = dpr;
+
+  final _sprites = <String, _BakedDanmaku>{};
+  final _fillPainter = TextPainter(
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
   );
+  final _strokePainter = TextPainter(
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  );
+  final _paint = Paint()..filterQuality = FilterQuality.low;
 
   ValueListenable<double> _clock;
   set clock(ValueListenable<double> value) {
@@ -472,10 +534,33 @@ class _RenderDanmakuSlide extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  int _startMs;
-  set startMs(int value) {
-    if (value == _startMs) return;
-    _startMs = value;
+  List<DanmakuFlight> _schedule;
+  set schedule(List<DanmakuFlight> value) {
+    if (identical(value, _schedule)) return;
+    _schedule = value;
+    _clearSprites();
+    markNeedsPaint();
+  }
+
+  (int, int) _window;
+  set window((int, int) value) {
+    if (value == _window) return;
+    _window = value;
+    _evictOutOfWindow();
+    markNeedsPaint();
+  }
+
+  double _laneWidth;
+  set laneWidth(double value) {
+    if (value == _laneWidth) return;
+    _laneWidth = value;
+    markNeedsPaint();
+  }
+
+  double _rowHeight;
+  set rowHeight(double value) {
+    if (value == _rowHeight) return;
+    _rowHeight = value;
     markNeedsPaint();
   }
 
@@ -486,19 +571,62 @@ class _RenderDanmakuSlide extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  double _travel;
-  set travel(double value) {
-    if (value == _travel) return;
-    _travel = value;
+  double _fontSize;
+  set fontSize(double value) {
+    if (value == _fontSize) return;
+    _fontSize = value;
+    _clearSprites();
     markNeedsPaint();
   }
 
-  double _origin;
-  set origin(double value) {
-    if (value == _origin) return;
-    _origin = value;
+  DanmakuStyle _style;
+  set style(DanmakuStyle value) {
+    if (value == _style) return;
+    _style = value;
+    _clearSprites();
     markNeedsPaint();
   }
+
+  TextStyle _fill;
+  set fill(TextStyle value) {
+    if (value == _fill) return;
+    _fill = value;
+    _clearSprites();
+    markNeedsPaint();
+  }
+
+  TextStyle? _outline;
+  set outline(TextStyle? value) {
+    if (value == _outline) return;
+    _outline = value;
+    _clearSprites();
+    markNeedsPaint();
+  }
+
+  TextScaler _scaler;
+  set scaler(TextScaler value) {
+    if (value == _scaler) return;
+    _scaler = value;
+    _clearSprites();
+    markNeedsPaint();
+  }
+
+  double _dpr;
+  set dpr(double value) {
+    if (value == _dpr) return;
+    _dpr = value;
+    _clearSprites();
+    markNeedsPaint();
+  }
+
+  @override
+  bool get isRepaintBoundary => true;
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
 
   @override
   void attach(PipelineOwner owner) {
@@ -513,51 +641,110 @@ class _RenderDanmakuSlide extends RenderProxyBox {
   }
 
   @override
-  void paint(PaintingContext context, Offset offset) {
-    final child = this.child;
-    if (child == null) return;
-    final progress = ((_clock.value - _startMs) / _lifetimeMs).clamp(0.0, 1.0);
-    context.paintChild(child, offset + Offset(_origin - _travel * progress, 0));
+  void dispose() {
+    _clock.removeListener(markNeedsPaint);
+    _clearSprites();
+    _fillPainter.dispose();
+    _strokePainter.dispose();
+    super.dispose();
   }
-}
 
-class _DanmakuText extends StatelessWidget {
-  const _DanmakuText({
-    required this.text,
-    required this.style,
-    required this.outline,
-    required this.scaler,
-  });
-  final String text;
-  final TextStyle style;
-  final TextStyle? outline;
-  final TextScaler scaler;
+  void _clearSprites() {
+    for (final sprite in _sprites.values) {
+      sprite.image.dispose();
+    }
+    _sprites.clear();
+  }
+
+  /// 滚出可视窗口的位图立刻释放，别让整部剧的弹幕都堆在内存里。
+  void _evictOutOfWindow() {
+    if (_sprites.isEmpty || _schedule.isEmpty) return;
+    final (first, last) = _window;
+    if (first >= last) {
+      _clearSprites();
+      return;
+    }
+    final alive = <String>{};
+    for (var i = first; i < last; i++) {
+      alive.add(_schedule[i].item.id);
+    }
+    _sprites.removeWhere((id, sprite) {
+      if (alive.contains(id)) return false;
+      sprite.image.dispose();
+      return true;
+    });
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final label = Text(
-      text,
-      style: style,
-      textScaler: scaler,
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      softWrap: false,
+  void paint(PaintingContext context, Offset offset) {
+    final (first, last) = _window;
+    if (first >= last || _schedule.isEmpty) return;
+    final canvas = context.canvas;
+    final now = _clock.value;
+    final lifetime = _lifetimeMs;
+    final laneWidth = _laneWidth;
+    final rowHeight = _rowHeight;
+
+    canvas.save();
+    canvas.clipRect(offset & size);
+    canvas.translate(offset.dx, offset.dy);
+    for (var i = first; i < last; i++) {
+      final flight = _schedule[i];
+      var sprite = _sprites[flight.item.id];
+      if (sprite == null) {
+        sprite = _bake(flight);
+        if (sprite == null) continue;
+        _sprites[flight.item.id] = sprite;
+      }
+      final progress = ((now - flight.item.timeMs) / lifetime).clamp(0.0, 1.0);
+      final x = laneWidth - (laneWidth + flight.width) * progress;
+      final y = 8.0 + flight.lane * rowHeight;
+      canvas.drawImage(
+        sprite.image,
+        Offset(x - sprite.pad, y - sprite.pad),
+        _paint,
+      );
+    }
+    canvas.restore();
+  }
+
+  /// 把一条弹幕渲染成位图：描边画一遍、填充再画一遍，整块存下来复用。
+  _BakedDanmaku? _bake(DanmakuFlight flight) {
+    final outline = _outline;
+    _fillPainter
+      ..text = TextSpan(text: flight.text, style: _fill)
+      ..textScaler = _scaler
+      ..layout();
+    final textWidth = _fillPainter.width;
+    final textHeight = _fillPainter.height;
+    if (textWidth <= 0 || textHeight <= 0) return null;
+    if (outline != null) {
+      _strokePainter
+        ..text = TextSpan(text: flight.text, style: outline)
+        ..textScaler = _scaler
+        ..layout();
+    }
+
+    final pad =
+        (_style.stroke * 0.5 + (_style.hasShadow ? _style.shadow * 2.5 : 0) + 2)
+            .ceilToDouble();
+    final logicalW = textWidth + pad * 2;
+    final logicalH = textHeight + pad * 2;
+    final pixelW = (logicalW * _dpr).ceil().clamp(1, 4096);
+    final pixelH = (logicalH * _dpr).ceil().clamp(1, 512);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, pixelW.toDouble(), pixelH.toDouble()),
     );
-    final outline = this.outline;
-    if (outline == null) return label;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Text(
-          text,
-          style: outline,
-          textScaler: scaler,
-          textDirection: TextDirection.ltr,
-          maxLines: 1,
-          softWrap: false,
-        ),
-        label,
-      ],
-    );
+    canvas.scale(_dpr, _dpr);
+    canvas.translate(pad, pad);
+    if (outline != null) _strokePainter.paint(canvas, Offset.zero);
+    _fillPainter.paint(canvas, Offset.zero);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(pixelW, pixelH);
+    picture.dispose();
+    return _BakedDanmaku(image: image, pad: pad);
   }
 }

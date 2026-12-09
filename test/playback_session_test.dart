@@ -3,7 +3,9 @@ import 'dart:ui';
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/playback_session.dart';
+import 'package:duanju_app/playback_stream_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -110,6 +112,11 @@ Future<void> _settle(FakePlayer player) async {
 }
 
 void main() {
+  // 去广告代理会 bind 本机端口，FakeAsync 会把它当泄漏 Timer 报错。
+  // 这两个用例测的是播放流程本身，代理有自己的单测（stream_proxy_byterange_test）。
+  setUpAll(() => PlaybackStreamProxy.disabled = true);
+  tearDownAll(() => PlaybackStreamProxy.disabled = false);
+
   test('blocked words saved elsewhere reach the playing session', () async {
     final store = await openStore();
     final (session, _) = await _open(_PlaybackRepository(), store);
@@ -180,6 +187,13 @@ void main() {
   test('a player error switches to the other route at the same spot', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();
+    // 默认内核是 compat：报错时先「重开同一地址」自愈，不换线。
+    // 这个用例测的是换线，所以显式切到 native 管线。
+    await store.setPlaybackPreferences(
+      store.playbackPreferences.copyWith(
+        playbackEngine: PlaybackEngine.native,
+      ),
+    );
     final (session, player) = await _open(repository, store);
 
     player.progress(_seconds(20), duration: _seconds(100));

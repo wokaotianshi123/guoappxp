@@ -882,7 +882,8 @@ class _DetailPageState extends State<DetailPage> {
       child: DramaCover(
         drama: drama,
         radius: m.coverRadius,
-        heroScope: 'drama',
+        // 详情页封面不参与 Hero 过渡：打开时飞入、返回时飞出会拖慢首屏，
+        // 长按返回还会看到封面往回缩，直接去掉（任务 3）。
       ),
     ),
   );

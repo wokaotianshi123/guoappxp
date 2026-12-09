@@ -23,6 +23,14 @@ class PlaybackStreamProxy {
 
   static final PlaybackStreamProxy instance = PlaybackStreamProxy._();
 
+  /// 单元测试里置 true：直接返回原地址，不建 HttpServer。
+  ///
+  /// 去广告代理会真的 bind 一个本机端口，`testWidgets` 的 FakeAsync 会把它
+  /// 内部的 idleTimeout 定时器当成「泄漏的 Timer」，测试直接挂。测试关心的是
+  /// 播放流程，不是代理本身（代理有自己的单测），所以这里留一个显式开关。
+  @visibleForTesting
+  static bool disabled = false;
+
   HttpServer? _server;
   Future<HttpServer>? _starting;
   final Map<String, _ProxyEntry> _entries = {};
@@ -46,7 +54,7 @@ class PlaybackStreamProxy {
     required bool enabled,
     Map<String, String> headers = const {},
   }) async {
-    if (!enabled) return url;
+    if (!enabled || disabled) return url;
     final trimmed = url.trim();
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
       return url;

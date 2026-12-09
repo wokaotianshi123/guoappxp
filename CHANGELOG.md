@@ -1,5 +1,74 @@
 # 更新日志
 
+## 2.1.37+165
+
+Android ExoPlayer 的零拷贝输出与动态进度采样落地。零拷贝路径移植时就已正确（硬解走原生 SurfaceView 直通、软解才走 ImageReader，不会误走自定义 ImageReader 表面），这次补齐的是动态进度采样。**Kotlin 改动本机无 Android SDK，无法编译验证，需实机跑 `flutter build apk`。**
+
+**Android ExoPlayer**
+
+- **动态进度采样**（`ExoPlayerBridge.kt` + `android_exo_player.dart` + `player_video.dart`）：以前进度轮询固定 500ms，且 `setProgressInterval` 在 Dart 侧定义了却从未被调用，永远按默认频率唤醒。现在：
+  - **按 UI 场景分档**：播放页可见 → 500ms（进度条、弹幕都靠它）；离开播放页（底部迷你条 / 后台）→ 2s，只够保存进度和画细进度条；传 `Duration.zero` 可完全关闭。由 `_ExoVideo` 在 `initState` / `dispose` 时驱动。
+  - **引擎侧缓冲自动降频**：缓冲阶段位置不会动，按 500ms 醒来就是空跑；引擎在 `STATE_BUFFERING` 时自动把间隔拉长到至少 1s，省掉一半空转，进度条本来就该停着。
+  - **就绪后重试**：`setProgressInterval` 在引擎 `create` 还在路上时先记下间隔，下一帧再补发一次，避免播放页挂载时引擎未就绪导致设置丢失。
+  - `emitProgress` 已有值去重（位置/缓冲/时长都没变就不发），结合降频后，后台播放的唤醒次数显著下降。
+
+- **零拷贝纹理输出**：核对确认移植的实现已达标——硬解且 API 30+ 走原生 `SurfaceView`（`setVideoSurface` 直通，零拷贝、支持帧率匹配）；非 30 硬解走 `TextureRegistry.SurfaceProducer`（SurfaceTexture，同样零拷贝）；只有软解才走 `ImageReader`（需要帧交付拷贝）。`useImageReader` 带 `software &&` 门槛，硬解不会误走 ImageReader 表面（#292）。
+
+**修复**
+
+- **去广告代理污染单测**（`playback_stream_proxy.dart`）：代理会真的 `bind` 一个本机端口，`testWidgets` 的 FakeAsync 把 `HttpServer` 内部的 idleTimeout 定时器当成「泄漏的 Timer」，`player_swipe_levels_test` 直接挂；`playback_session_test` 则因为地址被改写成 `127.0.0.1:port/hls/...` 而对不上断言。新增 `PlaybackStreamProxy.disabled` 测试开关（`@visibleForTesting`），播放流程类单测显式关掉，代理自身的行为仍由 `stream_proxy_byterange_test` 覆盖。
+- **播放器报错换线的用例前提变了**（`playback_session_test.dart`）：`playbackEngine` 默认是 `compat`，报错时先「用同一地址重开」自愈，本来就不换线。该用例改成显式切到 `native` 管线再断言换线，而不是改断言迁就。
+- **py 源 `meta` 字典取不到显示名**（`py_source_models.dart`）：`meta = {"name": "…", "id": "…"}` 这种新式写法（CatVod 规范）以前解析不出来，导入后显示的是文件名。`pyNameFromScript` 补上 meta 字典分支，键名大小写都吃。
+
+**测试**
+
+- Dart 侧静态分析 0 error / 0 warning；全量 66 个测试文件回归，56 个文件 388 项全部通过。
+- 8 个 widget 测试文件因本机 Flutter SDK 的 `ink_sparkle.frag` shader 编译失败（`impellerc`：`Included file not found: flutter/runtime_effect.glsl`）无法运行，属 SDK 环境问题，与本轮改动无关（这 8 个在改动前同样跑不起来）。
+- Kotlin 改动无本地编译环境，仅做括号配平与逻辑核对。
+
+## 2.1.36+164
+
+启动与重建再优化一批：媒体引擎惰性初始化、启动链并行、应用配置走窄通道（状态重建隔离）。**这几项都能在本机静态分析 + 单测验证，不需要实机。**
+
+**启动性能**
+
+- **媒体引擎（libmpv）改成惰性初始化**：以前 `main()` 一上来就 `MediaKit.ensureInitialized()`，它会同步加载几十 MB 的原生库，Windows 上直接把首帧拖后几百毫秒。现在改成首帧渲染完再预热（`lib/media_engine.dart`），真正创建播放器前由 `PlaybackHandle` 兜底拉起。老电视盒子加载失败也不再卡在 `runApp` 之前，起播时才显示原因。
+- **启动链并行**：原来 `_initialize()` 是一条串行链——偏好 → 设备探测 → 内核 → Spider 桥 → support 目录 → LocalStore → JS 沙箱 → PY 沙箱，每步都等上一步。现在这五件事（内核初始化、偏好读取、support 目录、设备探测、两个沙箱）同时启动，只保留真实依赖的先后：Spider 桥等内核、LocalStore 等偏好 + 目录。启动耗时从「求和」变成「取最大」。
+- 两个沙箱也改成互不依赖并行挂载。
+
+**状态重建隔离**
+
+- **应用配置改走窄通道**（`LocalStore.appConfig`）：以前 `app.dart` 顶层监听整个 store，任何一次 `_notify()`——保存进度（每 5 秒一次）、追剧更新、下载状态——都会重建 `MaterialApp` + `AppScope` + 外壳整棵树。现在拆成两条通道：`appConfig` 只在「外观 / 身份 / 站源」这类配置签名变化时才发，顶层只监听它；页面照旧监听整个 store，行为不变。
+- 签名用字符串拼接而不是 record：`SourceSite.values` 每次 `arrange()` 都会重建列表实例，放进 record 会按引用比较、永远判成「变了」，等于没隔离。
+- 加载完成时记一次签名基线，避免第一处 `_notify()` 因为 key 为空而误判「配置变了」。
+
+**测试**
+
+- 新增 5 项配置窄通道测试：主题 / 显示模式变化会触发、保存进度与追剧更新不触发、相同配置重复设置不重复触发。
+
+## 2.1.35+163
+
+性能与播放体验一批：单层预烘焙弹幕引擎、Go CENC 流式解密、切网/切后台恢复、详情页封面去掉飞入飞出、播放默认原比例、加载态不再露上一帧（#292、#336）。**iOS 画中画、Windows 切集闪退、ExoPlayer 零拷贝仍需对应平台实机验证。**
+
+**性能**
+
+- **弹幕改成单层预烘焙渲染引擎**（`lib/ui/player/danmaku_overlay.dart`）：原来是每条弹幕一个 `Positioned` + `RepaintBoundary` + `RenderProxyBox` + 两个 `Text`（描边一层、填充一层），N 条弹幕就是 N 套布局与合成开销，密集弹幕时掉帧明显。现在是**一个** `RenderBox`：每条弹幕第一次进可视窗口时用 `PictureRecorder` 烘焙成 `ui.Image`，之后每帧只 `drawImage`。滚出窗口的位图立刻 `dispose`，内存随并发弹幕数增长而不是总弹幕数。
+- **Go 核心 CENC 流式解密**（`native/core/media_cenc.go`）：①`cipher.NewCTR` 每次调用都分配上下文，流式播放每 64KB 就要解一次，用 `sync.Pool` 复用 counter/密钥流缓冲；②小数据块（<128 字节）改成手工按块 XOR，不再建 XOF 对象；③新增 `applyAt(offset, data, cursor)`，顺序读时从上次的 sample 往后走，省掉每块的二分查找。计数器进位改用 `bits.Add64`，2^64 处不会回绕错位。流式调用点（`app_stream_cenc.go`）已切到游标版本。
+
+**修复**
+
+- **切网 / 切后台后播放一直转圈**（#336）：`_loader.load()` 在切换网络后可能永久挂起，`_loading` 卡在 true。①解析播放地址加了 25 秒超时，超时抛 `AppFailure` 走常规恢复；②记录 `_loadingSince`，回到前台时如果还在加载且已超过 8 秒，自动重新解析一次当前集。
+- **点击播放时画面卡在上一帧**：换集时播放器实例是复用的（队列推进、standby 交换都不换 `Player`），纹理里还留着旧画面。现在 `PlayerVideo` 在 `session.loading` 时直接给黑底，不再渲染旧帧，遮罩淡入期间也不会露出上一集最后一帧。
+- **详情页封面飞入 / 飞出动画已移除**：`DramaCover` 在详情页不再带 `heroScope`，打开时不做 Hero 过渡、返回时不飞回去。首屏少一个跨页动画，返回也不用等封面缩回。电视版详情页同步处理。
+
+**播放比例**
+
+- **默认按原视频比例显示，不再拉伸**：Android ExoPlayer 内核的 `_ExoVideo` 之前完全没用 `fit` 参数，纹理/PlatformView 直接铺满容器 —— 那就是拉伸，人物会被拉扁。现在和 mpv 路径共用同一套算法：按 `VideoFit.size()` 算出等比尺寸，再 `OverflowBox` 居中裁剪。默认 `VideoFit.auto` 即原比例，SurfaceView 与纹理两条路径都生效。
+
+**测试**
+
+- 新增 8 项弹幕排布测试：分轨、去重、空白丢弃、超长截断、非法宽度、轨道满丢弃、飞行宽度。
+
 ## 2.1.34+162
 
 修复 Android 播放官方免费短剧时 ExoPlayer 报 `Invalid NAL length` 后反复回退 mpv，以及播放页加载圈的残影。**开发快照，需 Android 实机复测。**

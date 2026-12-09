@@ -61,7 +61,8 @@ class PlaybackSession extends ChangeNotifier {
   }) : _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch,
-       _nativeFallback = nativeFallback {    final preferences = store.playbackPreferences;
+       _nativeFallback = nativeFallback {
+    final preferences = store.playbackPreferences;
     _speed = preferences.speed;
     _quality = preferences.quality;
     _danmakuEnabled = preferences.danmaku;
@@ -247,6 +248,9 @@ class PlaybackSession extends ChangeNotifier {
   bool _foreground = true;
   bool _visible = true;
   bool _docked = false;
+
+  /// 这一轮加载是什么时候开始的。切前台时用它判断加载是不是卡死了。
+  DateTime? _loadingSince;
   bool _playIntent = true;
   bool _pendingError = false;
   bool _boosting = false;
@@ -1061,6 +1065,7 @@ class PlaybackSession extends ChangeNotifier {
     final keepRoute = _plan?.routeIndex ?? 0;
     _index = index;
     _loading = true;
+    _loadingSince = DateTime.now();
     _error = null;
     _localFailure = false;
     _loginRequired = false;
@@ -1097,15 +1102,22 @@ class PlaybackSession extends ChangeNotifier {
             }
           : warmed != null
           ? await _loader.use(warmed)
-          : await _loader.load(
-              detail.drama,
-              detail.episodes[index],
-              quality: _quality,
-              online: _online,
-              adBlock: store.playbackPreferences.adBlock,
-              routeIndex: keepRoute,
-              force: recovery == PlaybackRecoveryAction.refresh,
-            );
+          : await _loader
+                .load(
+                  detail.drama,
+                  detail.episodes[index],
+                  quality: _quality,
+                  online: _online,
+                  adBlock: store.playbackPreferences.adBlock,
+                  routeIndex: keepRoute,
+                  force: recovery == PlaybackRecoveryAction.refresh,
+                )
+                // 切网 / 切后台后，底层 HTTP 请求可能一直挂着不返回。
+                // 没有超时兜底的话 `_loading` 永远为真，界面就一直转圈（#336）。
+                .timeout(
+                  const Duration(seconds: 25),
+                  onTimeout: () => throw AppFailure('解析播放地址超时，请检查网络后重试'),
+                );
       if (prepared == null) return;
       final plan = prepared;
       await _serialize(() async {
@@ -1166,7 +1178,8 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  Future<void> _swap(int index, bool playWhenReady) async {    final plan = _standbyPlan!;
+  Future<void> _swap(int index, bool playWhenReady) async {
+    final plan = _standbyPlan!;
     final next = _standby!;
     final previous = _player;
     final previousPlan = _plan;
@@ -1923,7 +1936,29 @@ class PlaybackSession extends ChangeNotifier {
     } else {
       _holdNetworkSpeed();
       if (_pendingError) _queueRecovery('foreground_pending_error');
+      // 切网 / 切后台回来时，之前挂起的加载请求多半已经死了。
+      // 超过 8 秒还在加载就重来一次，别让用户一直看转圈（#336）。
+      if (_loading && _openedIndex != _index) {
+        final stalled = _loadingSince != null &&
+            DateTime.now().difference(_loadingSince!) >
+                const Duration(seconds: 8);
+        if (stalled) {
+          DiaryService.add('[Play] 回到前台仍在加载，重新解析播放');
+          unawaited(_reloadAfterForeground());
+        }
+      }
     }
+  }
+
+  /// 回到前台后重新拉一次当前集，专治切网导致请求悬挂（#336）。
+  Future<void> _reloadAfterForeground() async {
+    if (_closed || !_loading) return;
+    _loadingSince = DateTime.now();
+    final index = _index;
+    final position = _resumePosition;
+    try {
+      await play(index, position: position, playWhenReady: _playIntent);
+    } catch (_) {}
   }
 
   void _setVisible(bool visible) {

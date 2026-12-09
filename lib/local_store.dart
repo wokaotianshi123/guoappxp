@@ -63,6 +63,11 @@ Map<String, Object?> _map(Object? value) =>
 Iterable<Map<String, dynamic>> _rows(Object? value) =>
     _list(value).whereType<Map>().map(Map<String, dynamic>.from);
 
+/// 只用于「应用配置变化」的窄通道，避免高频状态回调重建整棵树。
+class _AppConfigNotifier extends ChangeNotifier {
+  void emit() => notifyListeners();
+}
+
 class LocalStore extends ChangeNotifier {
   LocalStore._(this.preferences, this.files, this._pinHasher);
 
@@ -73,6 +78,9 @@ class LocalStore extends ChangeNotifier {
   }) async {
     final store = LocalStore._(preferences, files, pinHasher ?? hashProfilePin);
     await store._initialize();
+    // 加载完成后再记基线：否则第一处 _notify() 会因为 key 是 null 而误判
+    // 「配置变了」，白重建一次整棵树。
+    store._appConfigKey = store._appConfigSignature();
     return store;
   }
 
@@ -93,6 +101,10 @@ class LocalStore extends ChangeNotifier {
   bool _disposed = false;
   bool _erased = false;
   String? _configurationError;
+
+  /// 只发「应用配置变化」的窄通道。顶层 UI 监听它，避免进度/追剧更新触发全树重建。
+  final _appConfig = _AppConfigNotifier();
+  Object? _appConfigKey;
   int _epoch = 0;
   int _failures = 0;
   DateTime _retryAfter = DateTime(2000);
@@ -308,8 +320,42 @@ class LocalStore extends ChangeNotifier {
   }
 
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    // 只有「应用外观 / 身份 / 站源」这类配置变化才唤醒整棵树。
+    //
+    // 以前任何一次 `_notify()`（保存进度、追剧更新、下载状态……）都会让
+    // `app.dart` 顶层的 ListenableBuilder 重建 MaterialApp + AppScope + 外壳，
+    // 属于典型的全树重建。现在拆成两条通道：
+    // - `appConfig`：配置签名变了才发，顶层只监听这个；
+    // - `notifyListeners()`：所有页面照旧监听，行为不变。
+    final signature = _appConfigSignature();
+    final changed = signature != _appConfigKey;
+    _appConfigKey = signature;
+    if (changed) _appConfig.emit();
+    notifyListeners();
   }
+
+  /// 只反映「会影响整棵 UI 结构 / 主题」的配置。
+  ///
+  /// 进度、追剧、下载这些高频变化不进签名——它们由页面各自监听 store 处理。
+  ///
+  /// 站源用 id 串而不是 `SourceSite.values`：后者是每次 `arrange()` 重建的
+  /// 新列表实例，放进签名里会按引用比较、永远判成「变了」，等于没隔离。
+  String _appConfigSignature() =>
+      '${locked ? 1 : 0}'
+      '|$_epoch'
+      '|$displayMode'
+      '|$themeMode'
+      '|${followSystemColor ? 1 : 0}'
+      '|${themeColor.name}'
+      '|${pureBlack ? 1 : 0}'
+      '|${blurCoversButton ? 1 : 0}'
+      '|$blurCoversLaunch'
+      '|${blurAllCovers ? 1 : 0}'
+      '|${historyTab ? 1 : 0}'
+      '|${sideBarExpanded ? 1 : 0}'
+      '|$source'
+      '|${SourceSite.values.map((site) => site.id).join(",")}';
 
   /// 已登记的本地自定义源（原生核心为准，这里只缓存展示用）。
   List<CustomSourceSite> _customSources = [];
@@ -392,6 +438,10 @@ class LocalStore extends ChangeNotifier {
       _profiles.firstWhere((profile) => profile.id == _current);
   bool get locked => _locked || _configurationError != null;
   int get profileEpoch => _epoch;
+
+  /// 窄通道：只在应用配置变化时通知。顶层 UI 监听这个而不是整个 store。
+  Listenable get appConfig => _appConfig;
+
   bool get forceLogin {
     if (_configurationError != null) return true;
     final admin = _profiles.firstWhere((profile) => profile.admin);

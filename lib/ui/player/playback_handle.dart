@@ -6,6 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../android_exo_player.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
+import '../../media_engine.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
@@ -42,6 +43,9 @@ class PlaybackHandle {
     bool preopen = true,
     bool television = false,
   }) {
+    // 媒体引擎改成惰性初始化了，这里必须兜底：没起来就现场拉起，
+    // 拉不起来直接抛，让上层显示「播放内核初始化失败」而不是崩溃。
+    MediaEngine.ensureMediaEngineSync();
     final preferences = store.playbackPreferences;
     final decoder = preferences.televisionDecoder;
     final useExoPlayer =

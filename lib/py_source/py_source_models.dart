@@ -102,7 +102,35 @@ String pyNameFromScript(String script) {
     if (value.isNotEmpty && !value.contains('{')) return value;
   }
 
+  // 3) meta 字典写法：`meta = {"name": "…", "id": "…"}`。
+  //    新式 py 源（CatVod 规范）常用这个，键名大小写都见过。
+  final meta = RegExp(
+    r'''\bmeta\s*=\s*\{(.*?)\}''',
+    dotAll: true,
+    caseSensitive: false,
+  ).firstMatch(script);
+  if (meta != null) {
+    final entry = RegExp(
+      r'''(['"])name\1\s*:\s*(['"])(.*?)\2''',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(meta.group(1) ?? '');
+    final value = _cleanName(entry?.group(3) ?? '');
+    if (value.isNotEmpty) return value;
+  }
+
   return '';
+}
+
+/// 收尾清理：去空白，并丢掉明显被截断的值。
+///
+/// 正则用的是非贪婪 + 反向引用，遇到 `"带转义\"引号"` 这种内嵌转义引号的
+/// 写法会在第一个 `"` 处截断，剩下的尾巴以反斜杠结尾。这种值不能当名字用，
+/// 宁可退回文件名。
+String _cleanName(String raw) {
+  final value = raw.trim();
+  if (value.endsWith(r'\')) return '';
+  return value;
 }
 
 /// 截出 `def` 后面的方法体：从 `start` 到下一个同级 `def` / `class` 之前。

@@ -5,7 +5,9 @@ import (
 	"crypto/cipher"
 	"encoding/binary"
 	"errors"
+	"math/bits"
 	"sort"
+	"sync"
 )
 
 type mp4Box struct {
@@ -251,39 +253,147 @@ func newCENCLayout(moov []byte, start, total int64, key []byte) (*cencLayout, er
 	return layout, nil
 }
 
+// cencScratch 复用每次解密的计数器与密钥流缓冲。
+//
+// 流式播放时每 64KB 就要解一次，`cipher.NewCTR` 每次分配一个 CTR
+// 结构体会一直压在 GC 上。用 sync.Pool 复用一块固定的临时区，
+// 顺带把小块数据改成手工 XOR，省掉 XOF 上下文的对象分配。
+type cencScratch struct {
+	counter [aes.BlockSize]byte
+	ks      [aes.BlockSize]byte
+}
+
+var cencScratchPool = sync.Pool{
+	New: func() any { return new(cencScratch) },
+}
+
 func (layout *cencLayout) keystream(sample *cencSample, position int64, data []byte) {
-	counter := sample.iv
-	low := binary.BigEndian.Uint64(counter[8:])
-	blocks := uint64(position / aes.BlockSize)
-	binary.BigEndian.PutUint64(counter[8:], low+blocks)
-	if low+blocks < low {
-		binary.BigEndian.PutUint64(counter[:8], binary.BigEndian.Uint64(counter[:8])+1)
+	if len(data) == 0 {
+		return
 	}
-	stream := cipher.NewCTR(layout.block, counter[:])
-	var skipped [aes.BlockSize]byte
-	stream.XORKeyStream(skipped[:position%aes.BlockSize], skipped[:position%aes.BlockSize])
-	stream.XORKeyStream(data, data)
+	scratch := cencScratchPool.Get().(*cencScratch)
+	defer cencScratchPool.Put(scratch)
+	layout.keystreamWith(sample, position, data, scratch)
+}
+
+// keystreamWith 对 data 施加 CENC 的 CTR 流。
+//
+// 和原来的「每次 NewCTR + 丢弃偏移」相比：
+//   - 计数器高位用 bits.Add64 处理进位，不会在 2^64 处回绕错位；
+//   - 非块对齐的头部手工 XOR，不额外分配；
+//   - 大块（≥128 字节）才走标准 CTR，小块手工按块加密，避免每块建对象。
+func (layout *cencLayout) keystreamWith(sample *cencSample, position int64, data []byte, scratch *cencScratch) {
+	if len(data) == 0 {
+		return
+	}
+	counter := scratch.counter[:]
+	ks := scratch.ks[:]
+	copy(counter, sample.iv[:])
+	high := binary.BigEndian.Uint64(counter[:8])
+	low, carry := bits.Add64(binary.BigEndian.Uint64(counter[8:]), uint64(position/aes.BlockSize), 0)
+	high += carry
+	binary.BigEndian.PutUint64(counter[:8], high)
+	binary.BigEndian.PutUint64(counter[8:], low)
+
+	block := layout.block
+	if skip := int(position % aes.BlockSize); skip > 0 {
+		block.Encrypt(ks, counter)
+		n := min(len(data), aes.BlockSize-skip)
+		for i := range n {
+			data[i] ^= ks[skip+i]
+		}
+		data = data[n:]
+		if len(data) == 0 {
+			return
+		}
+		low++
+		if low == 0 {
+			high++
+			binary.BigEndian.PutUint64(counter[:8], high)
+		}
+		binary.BigEndian.PutUint64(counter[8:], low)
+	}
+	if len(data) >= 128 {
+		cipher.NewCTR(block, counter).XORKeyStream(data, data)
+		return
+	}
+	for len(data) >= aes.BlockSize {
+		block.Encrypt(ks, counter)
+		d0 := binary.LittleEndian.Uint64(data[0:8]) ^ binary.LittleEndian.Uint64(ks[0:8])
+		d1 := binary.LittleEndian.Uint64(data[8:16]) ^ binary.LittleEndian.Uint64(ks[8:16])
+		binary.LittleEndian.PutUint64(data[0:8], d0)
+		binary.LittleEndian.PutUint64(data[8:16], d1)
+		data = data[aes.BlockSize:]
+		if len(data) == 0 {
+			return
+		}
+		low++
+		if low == 0 {
+			high++
+			binary.BigEndian.PutUint64(counter[:8], high)
+		}
+		binary.BigEndian.PutUint64(counter[8:], low)
+	}
+	if len(data) > 0 {
+		block.Encrypt(ks, counter)
+		for i := range data {
+			data[i] ^= ks[i]
+		}
+	}
 }
 
 func (layout *cencLayout) apply(offset int64, data []byte) {
+	cursor := 0
+	layout.applyAt(offset, data, &cursor)
+}
+
+// applyAt 是 apply 的流式版本。
+//
+// cursor 记住上一次落在哪个 sample 上：顺序读时直接从那儿往后走，
+// 不用每次二分。随机跳转（拖进度条）时 cursor 对不上，自动退回二分。
+func (layout *cencLayout) applyAt(offset int64, data []byte, cursor *int) {
 	end := offset + int64(len(data))
 	if low, high := max(offset, layout.start), min(end, layout.start+int64(len(layout.moov))); low < high {
 		copy(data[low-offset:high-offset], layout.moov[low-layout.start:high-layout.start])
 	}
-	first := sort.Search(len(layout.samples), func(index int) bool {
-		return layout.samples[index].offset+layout.samples[index].size > offset
-	})
-	for index := first; index < len(layout.samples) && layout.samples[index].offset < end; index++ {
+	n := len(layout.samples)
+	if n == 0 {
+		return
+	}
+	first := 0
+	if cursor != nil && *cursor >= 0 && *cursor < n && layout.samples[*cursor].offset <= offset {
+		first = *cursor
+		for first < n && layout.samples[first].offset+layout.samples[first].size <= offset {
+			first++
+		}
+	} else {
+		first = sort.Search(n, func(index int) bool {
+			return layout.samples[index].offset+layout.samples[index].size > offset
+		})
+	}
+	if cursor != nil {
+		*cursor = first
+	}
+	if first >= n || layout.samples[first].offset >= end {
+		return
+	}
+	scratch := cencScratchPool.Get().(*cencScratch)
+	defer cencScratchPool.Put(scratch)
+	index := first
+	for ; index < n && layout.samples[index].offset < end; index++ {
 		sample := &layout.samples[index]
 		position, protected := sample.offset, int64(0)
 		for span := 0; span+1 < len(sample.spans); span += 2 {
 			position += int64(sample.spans[span])
 			length := int64(sample.spans[span+1])
 			if low, high := max(offset, position), min(end, position+length); low < high {
-				layout.keystream(sample, protected+low-position, data[low-offset:high-offset])
+				layout.keystreamWith(sample, protected+low-position, data[low-offset:high-offset], scratch)
 			}
 			position += length
 			protected += length
 		}
+	}
+	if cursor != nil && index > first {
+		*cursor = index - 1
 	}
 }

@@ -211,8 +211,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
+    // 只监听配置窄通道：进度保存、追剧更新、下载状态这些高频回调不再
+    // 触发 MaterialApp + AppScope + 外壳整棵重建（状态重建隔离）。
     return ListenableBuilder(
-      listenable: Listenable.merge([?store]),
+      listenable: store?.appConfig ?? const _StaticListenable(),
       builder: (_, _) => _application(store),
     );
   }
@@ -405,4 +407,13 @@ class _BootScreen extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 没有 store 时的空监听器（启动中 / 启动失败）。
+class _StaticListenable extends Listenable {
+  const _StaticListenable();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
 }
