@@ -68,4 +68,46 @@ void main() {
     await store.setSourceEnabled(jsOfficial, false);
     expect(store.source, hongguoSourceId);
   });
+
+  group('内置 py 源', () {
+    const pyPan = 'py:wangpan';
+
+    /// 模拟 `PySourceGateway.refreshSources` 注册内置网盘源。
+    void installPyPan() => SourceSite.installPy([
+      const SourceSite(
+        pyPan,
+        '网盘',
+        '',
+        available: true,
+        pagedSearch: true,
+        searchSuggestions: false,
+        recommends: false,
+        danmaku: true,
+        vipPrompt: false,
+        category: '',
+      ),
+    ]);
+
+    tearDown(() => SourceSite.installPy(const []));
+
+    test('装上就默认可见，不用手动开开关', () async {
+      installPyPan();
+      final store = await openStore();
+
+      // 非限制级源默认开启：`sourceEnabled` 只看 adult 标记。
+      expect(store.sourceEnabled(pyPan), isTrue);
+      expect(store.allowsSource(pyPan), isTrue);
+      expect(store.sources.map((site) => site.id), contains(pyPan));
+    });
+
+    test('关掉之后保持关闭，不会被重新装回来', () async {
+      installPyPan();
+      final store = await openStore();
+      await store.setSourceEnabled(pyPan, false);
+
+      expect(store.sourceEnabled(pyPan), isFalse);
+      expect(store.allowsSource(pyPan), isFalse);
+      expect(store.sources.map((site) => site.id), isNot(contains(pyPan)));
+    });
+  });
 }

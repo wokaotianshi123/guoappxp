@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:duanju_app/py_source/py_source_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -134,6 +136,35 @@ class Spider:
     test('不给脚本时保持原行为', () {
       final result = pyMetaFromFileName('demo.py');
       expect(result.meta!.name, 'demo');
+    });
+  });
+
+  group('内置网盘源', () {
+    test('随包的 wangpan.py 能解析出显示名与稳定标识', () {
+      final script = File('assets/py/wangpan.py').readAsStringSync();
+      // 必须是合法的 TVBox py 蜘蛛，否则沙箱加载会直接失败。
+      expect(script.contains('class Spider'), isTrue);
+      final result = pyMetaFromFileName('wangpan.py', script: script);
+      expect(result.meta, isNotNull);
+      // 显示名来自脚本自己的 getName()，不是文件名。
+      expect(result.meta!.name, '网盘');
+      // 标识来自文件名，脚本改名也不会让已有开关/记录失联。
+      expect(result.meta!.id, 'wangpan');
+      expect(result.meta!.sourceId, 'py:wangpan');
+    });
+
+    test('内置源已登记进 pubspec 的 assets', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      // 漏登记的话 `rootBundle.loadString` 运行时会抛异常，内置源等于没打进去。
+      expect(pubspec.contains('assets/py/wangpan.py'), isTrue);
+    });
+
+    test('脚本的 getName 在聚合模式下返回「网盘」', () {
+      final script = File('assets/py/wangpan.py').readAsStringSync();
+      // 播种后沙箱按 `getName()` 取名；这条守住「聚合模式」那个分支没被改坏。
+      expect(script.contains('return "网盘"'), isTrue);
+      // 免登专站模式会拼成「UC+夸克免登」这类名字，分隔符不能丢。
+      expect(script.contains('"+".join(sorted(self.mode_pans))'), isTrue);
     });
   });
 }

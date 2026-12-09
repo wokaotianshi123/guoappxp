@@ -1,5 +1,29 @@
 # 更新日志
 
+## 2.1.38+166
+
+内置「网盘」py 源（22 站聚合 + 5 个免登直链引擎），装上就默认可见。
+
+**PY 沙箱**
+
+- **新增随包内置 py 源通路**（`py_source_service.dart` + `pubspec.yaml` + `assets/py/wangpan.py`）：以前 py 沙箱只有「从订阅 / 网址导入」一条路，内置脚本没法直接带进包。现在 `initialize()` 先把 `assets/py/wangpan.py` 播种到应用支持目录的 `py_sources/`，再由原有的 `_scan()` 自然收录，最后经 `PySourceGateway.refreshSources()` 注册成 `py:wangpan`。
+  - **只播种一次**：版本号记在 SharedPreferences，播过就不再动——用户删掉内置源是明确意图，不能每次启动又给装回来。内置脚本内容有更新时把 `bundledVersion` 加一，老版本号对不上会覆盖重播。
+  - **失败不挡启动**：资源缺失或缺少 `class Spider` 只写日记并跳过写盘，沙箱照常起来，用户仍可手动导入。
+- **默认可见**：注册时 `available: true` 且不带 adult 标记，`LocalStore.sourceEnabled` 默认就是开启，不用手动拨开关；用户关掉后按开关记录保持关闭。
+
+**网盘源本身**（`assets/py/wangpan.py`，4375 行）
+
+- 22 个聚合站（玩偶 / 木偶 / 多多 / 欧歌 / 二小 / 虎斑 / 快映 / 花卷 / 卡卡 / 即刻 / 指南 / 双星 / 爱盼 / 觅盘 / 趣盘 / 盘搜 / 大盘搜 / 皮搜 / 小云搜 / 花园 / dmhy / BBS），搜索一次搜全部，结果角标带站名。
+- 五个免登直链引擎：UC（`pr=UCBrowser&fr=wechat`）、夸克（`pr=pc&fr=wechat`）、小飞机（302 直链）、蓝奏云（过 `acw_sc__v2` 挑战）、移动云盘（HLS m3u8，播放时现取）。
+- 夸克游客直链单连接限速，脚本内置本地并发流代理（96 线程、64KiB 块、48MiB 有界预读、慢块补拉），对播放器暴露标准 Range/206。
+- 依赖 `requests`，已在内置 CPython 的依赖清单里（`scripts/build_windows.py` / `prepare_ios_python.py`），无需额外打包。
+
+**测试**
+
+- 新增内置源测试：元信息解析（显示名取脚本 `getName()`、标识取文件名保持稳定）、`pubspec.yaml` assets 登记、`getName` 两个分支。
+- 新增默认可见测试：装上即 `sourceEnabled` / `allowsSource` / `sources` 三处均为真；手动关掉后保持关闭不被重新装回。
+- Dart 静态分析 0 error / 0 warning。
+
 ## 2.1.37+165
 
 Android ExoPlayer 的零拷贝输出与动态进度采样落地。零拷贝路径移植时就已正确（硬解走原生 SurfaceView 直通、软解才走 ImageReader，不会误走自定义 ImageReader 表面），这次补齐的是动态进度采样。**Kotlin 改动本机无 Android SDK，无法编译验证，需实机跑 `flutter build apk`。**

@@ -5,10 +5,12 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../diary_service.dart';
 import '../subscription_models.dart';
 import 'py_source_models.dart';
 
@@ -25,6 +27,15 @@ class PySourceService extends ChangeNotifier {
   static PySourceService? current;
   static const _activeSourceKey = 'py_source_active_id';
   static const _dirName = 'py_sources';
+
+  /// 随包内置的 py 源：`assets/py/<文件名>` → 首次启动时播种到 `py_sources/`。
+  ///
+  /// 播种一次就记在 SharedPreferences 里，之后用户删掉不会再自己长回来；
+  /// 内置脚本内容升级时版本号跟着变，会重新播种并覆盖旧文件。
+  static const _bundledAsset = 'assets/py/wangpan.py';
+  static const _bundledFileName = 'wangpan.py';
+  static const _bundledVersionKey = 'py_bundled_wangpan_version';
+  static const bundledVersion = 1;
 
   SharedPreferences? _preferences;
   Directory? _directory;
@@ -86,6 +97,7 @@ class PySourceService extends ChangeNotifier {
     if (_initialized) return Future.value();
     return _initializing ??= _withLoading(() async {
       _preferences ??= await SharedPreferences.getInstance();
+      await _seedBundled();
       await _scan();
       final saved = _preferences?.getString(_activeSourceKey) ?? '';
       _activeSourceId = _sources.any((source) => source.id == saved)
@@ -94,6 +106,36 @@ class PySourceService extends ChangeNotifier {
       _initialized = true;
       _changed();
     }).whenComplete(() => _initializing = null);
+  }
+
+  /// 把随包内置的 py 源播种到脚本目录。
+  ///
+  /// 只播种一次：记版本号，播种过就不再动——用户删掉内置源是明确意图，
+  /// 不能每次启动又给装回来。内置脚本内容有更新时把 [bundledVersion] 加一，
+  /// 老版本号对不上就会覆盖重播一次。
+  Future<void> _seedBundled() async {
+    final preferences = _preferences;
+    if (preferences == null) return;
+    if (preferences.getInt(_bundledVersionKey) == bundledVersion) return;
+    try {
+      final script = normalizePyScript(
+        await rootBundle.loadString(_bundledAsset),
+      );
+      if (!script.contains('class Spider')) {
+        // 内置资源损坏时不写盘，否则沙箱会收进一个加载不起来的源。
+        DiaryService.add('[PY] 内置源缺少 class Spider，跳过播种');
+        return;
+      }
+      final directory = await _root();
+      await File(
+        p.join(directory.path, _bundledFileName),
+      ).writeAsString(script, flush: true);
+      await preferences.setInt(_bundledVersionKey, bundledVersion);
+      DiaryService.add('[PY] 已内置 ${_bundledFileName}');
+    } catch (error) {
+      // 播种失败不该挡住沙箱启动：用户仍可手动导入。
+      DiaryService.add('[PY] 内置源播种失败：$error');
+    }
   }
 
   Future<void> _scan() async {
