@@ -49,6 +49,13 @@ class _PlaybackPageState extends State<PlaybackPage> {
   MediaQueryData? _media;
   bool _shown = false;
   bool _locked = false;
+
+  /// 首帧加载期间只构建一层极简加载页，不搭整棵播放页 widget 树。
+  ///
+  /// 详情页 → 播放页的转场动画靠 Ticker 逐帧推进，UI 线程越轻越不容易掉帧。
+  /// 加载这几秒里把 SurfaceView、控制浮层、弹幕画布全撤掉，转场就能走完；
+  /// 会话和播放器照常在后台加载，[PlaybackSession.loading] 一变就切回来。
+  bool _bareLoading = false;
   Player? _bound;
   StreamSubscription<bool>? _playing;
   bool _forceDispose = false;
@@ -66,6 +73,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void initState() {
     super.initState();
     _session.addListener(_changed);
+    _bareLoading = _session.loading;
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
@@ -116,10 +124,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _sync();
     final wide = _measure();
     final audio = _session.audio;
-    if (wide != _wideVideo || audio != _audio) {
+    final loading = _session.loading;
+    if (wide != _wideVideo || audio != _audio || loading != _bareLoading) {
       setState(() {
         _wideVideo = wide;
         _audio = audio;
+        _bareLoading = loading;
       });
     }
     if (_session.locked != _locked) {
@@ -273,6 +283,13 @@ class _PlaybackPageState extends State<PlaybackPage> {
         ? TraversalEdgeBehavior.parentScope
         // 其余形态保持默认（到边就停），不要在播放页里绕圈跳到别的控件上。
         : TraversalEdgeBehavior.stop;
+    // 首帧加载：屏上只留一层极简加载动画，其他显示全部撤掉。
+    // 详情页 → 播放页的转场动画在这几秒里跑，UI 线程越轻越不容易冻在中途。
+    // 会话仍在后台加载，loading 一结束 _changed() 就会切回完整播放页。
+    // PiP / 迷你窗形态不走这条（那时页面本来就不可见）。
+    if (_bareLoading && !shown) {
+      return _bareLoadingPage();
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -297,6 +314,33 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 )
               : PictureInPictureView(handle: widget.handle),
       ],
+    );
+  }
+
+  /// 加载期间的唯一一层 UI：不建 PlayerVideo / 弹幕 / 控制浮层。
+  Widget _bareLoadingPage() {
+    final message = _session.loadingMessage.isEmpty
+        ? '正在缓冲视频…'
+        : _session.loadingMessage;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Material(
+        color: Colors.black,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
