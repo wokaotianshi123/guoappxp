@@ -88,7 +88,7 @@ enum VideoFit {
 }
 
 const danmakuScaleMin = .6;
-const danmakuScaleMax = 2.0;
+const danmakuScaleMax = 1.6;
 
 const danmakuStrokeMin = 0.0;
 const danmakuStrokeMax = 6.0;
