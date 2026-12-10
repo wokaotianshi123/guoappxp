@@ -16,7 +16,6 @@ import '../settings/source_account_view.dart';
 import '../settings/settings_page.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
-import '../widgets/cover_backdrop.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../../cast/cast_controller.dart';
 import '../../cast/cast_sheet.dart';
@@ -1253,47 +1252,33 @@ class PlaybackLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 首帧渲染前一直显示模糊封面 + 实时状态：纯黑屏会让用户以为卡死了，
-    // 尤其在切线路 / 换清晰度时这段等待更明显。
+    // 加载中只盖一层纯色遮罩 + 状态文字。
+    //
+    // 原来是「模糊封面」：CoverBackdrop 全屏高斯模糊（sigma 28）+ 封面图网络
+    // 加载。转场动画恰好也在 session.loading 这几秒跑，每帧全屏模糊直接把
+    // 帧率打穿，播放页就冻在滑进来的半路上（看起来像卡在详情页），等加载
+    // 结束遮罩撤掉才继续走完。纯色遮罩几乎没有合成开销。
     final message = session.loadingMessage.isEmpty
         ? '正在缓冲视频…'
         : session.loadingMessage;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ColoredBox(color: Colors.black.withValues(alpha: .88)),
-        RepaintBoundary(
-          child: CoverBackdrop(
-            drama: session.detail.drama,
-            sigma: 28,
-            opacity: .55,
-            overlay: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withValues(alpha: .45),
-                Colors.black.withValues(alpha: .75),
-              ],
-            ),
+    return ColoredBox(
+      color: Colors.black.withValues(alpha: .78),
+      child: Center(
+        child: RepaintBoundary(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+              ),
+            ],
           ),
         ),
-        Center(
-          child: RepaintBoundary(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

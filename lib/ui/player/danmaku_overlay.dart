@@ -416,13 +416,26 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
 
 /// 一条弹幕烘焙后的位图。
 class _BakedDanmaku {
-  _BakedDanmaku({required this.image, required this.pad});
+  _BakedDanmaku({
+    required this.image,
+    required this.pad,
+    required this.width,
+    required this.height,
+  });
 
   /// 预渲染好的位图（含描边与阴影的留白）。
+  ///
+  /// 注意：位图本身是**物理像素**尺寸（烘焙时按 dpr 放大过），
+  /// 绘制时必须缩回 [width] × [height] 的逻辑尺寸，否则整条弹幕会被放大
+  /// dpr 倍，行距就完全对不上了。
   final ui.Image image;
 
   /// 位图四周的留白（逻辑像素）。绘制时要把画面左移这么多。
   final double pad;
+
+  /// 位图对应的逻辑宽高（含留白）。
+  final double width;
+  final double height;
 }
 
 class _DanmakuCanvas extends LeafRenderObjectWidget {
@@ -707,9 +720,18 @@ class _RenderDanmakuCanvas extends RenderBox {
       final progress = ((now - flight.item.timeMs) / lifetime).clamp(0.0, 1.0);
       final x = laneWidth - (laneWidth + flight.width) * progress;
       final y = 8.0 + flight.lane * rowHeight;
-      canvas.drawImage(
+      // 位图是按 dpr 烘焙的物理像素，这里必须缩回逻辑尺寸再画。
+      // 之前直接 drawImage 等于把物理像素当逻辑像素用，整条弹幕被放大 dpr 倍，
+      // 行距按逻辑算的，弹幕就互相压住（调到 60% 也只是从 3 倍降到 1.8 倍）。
+      canvas.drawImageRect(
         sprite.image,
-        Offset(x - sprite.pad, y - sprite.pad),
+        Rect.fromLTWH(
+          0,
+          0,
+          sprite.image.width.toDouble(),
+          sprite.image.height.toDouble(),
+        ),
+        Rect.fromLTWH(x - sprite.pad, y - sprite.pad, sprite.width, sprite.height),
         _paint,
       );
     }
@@ -753,6 +775,11 @@ class _RenderDanmakuCanvas extends RenderBox {
     final picture = recorder.endRecording();
     final image = picture.toImageSync(pixelW, pixelH);
     picture.dispose();
-    return _BakedDanmaku(image: image, pad: pad);
+    return _BakedDanmaku(
+      image: image,
+      pad: pad,
+      width: logicalW,
+      height: logicalH,
+    );
   }
 }

@@ -36,12 +36,6 @@ class PlayerVideo extends StatelessWidget {
       initialData: player.state.tracks,
       builder: (context, snapshot) {
         final session = handle.session;
-        // 加载中先给黑底，不要继续显示上一集/上一次的最后一帧。
-        // 换集时播放器实例是复用的（队列推进、standby 交换都不换 Player），
-        // 纹理里还留着旧画面，遮罩淡入的那几百毫秒就会看到「卡在上一帧」(任务 4)。
-        if (session.loading) {
-          return const ColoredBox(color: Colors.black);
-        }
         // ExoPlayer 内核下 `audioOnly` 不可信：它的 Tracks 是我们自己拼的，
         // 视频轨解码不了时也报「无视频」，会误显示封面（#292）。
         // 这里只信「这一集本来就是音频」（session.audio），其余一律给视频区，
@@ -430,25 +424,34 @@ class _ExoSurfaceView extends StatelessWidget {
   final int playerId;
 
   @override
-  Widget build(BuildContext context) => PlatformViewLink(
-    viewType: _viewType,
-    surfaceFactory: (context, controller) => AndroidViewSurface(
-      controller: controller as AndroidViewController,
-      gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
-      hitTestBehavior: PlatformViewHitTestBehavior.opaque,
-    ),
-    onCreatePlatformView: (params) {
-      final controller = PlatformViewsService.initExpensiveAndroidView(
-        id: params.id,
+  Widget build(BuildContext context) => IgnorePointer(
+    child: ExcludeFocus(
+      child: PlatformViewLink(
         viewType: _viewType,
-        layoutDirection: TextDirection.ltr,
-        creationParams: {'playerId': playerId},
-        creationParamsCodec: const StandardMessageCodec(),
-        onFocus: () => params.onFocusChanged(true),
-      );
-      controller.addOnPlatformViewCreatedListener(params.onPlatformViewCreated);
-      controller.create();
-      return controller;
-    },
+        surfaceFactory: (context, controller) => AndroidViewSurface(
+          controller: controller as AndroidViewController,
+          gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+          // transparent：让点击穿透到上层的播放控制层。opaque 会把整块
+          // SurfaceView 吃掉手势，播放页的单击/双击/长按全部失效。
+          hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+        ),
+        onCreatePlatformView: (params) {
+          final controller = PlatformViewsService.initExpensiveAndroidView(
+            id: params.id,
+            viewType: _viewType,
+            layoutDirection:
+                Directionality.maybeOf(context) ?? TextDirection.ltr,
+            creationParams: {'playerId': playerId},
+            creationParamsCodec: const StandardMessageCodec(),
+            onFocus: () => params.onFocusChanged(true),
+          );
+          controller.addOnPlatformViewCreatedListener(
+            params.onPlatformViewCreated,
+          );
+          unawaited(controller.create());
+          return controller;
+        },
+      ),
+    ),
   );
 }
