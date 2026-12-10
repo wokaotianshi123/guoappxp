@@ -28,6 +28,7 @@ List<DanmakuFlight> planDanmaku(
   required int rows,
   required double Function(String) measure,
   int lifetimeMs = danmakuLifetimeMs,
+  double minGap = 24,
 }) {
   if (!width.isFinite || width <= 0 || rows < 1) return const [];
   final lanes = List<DanmakuFlight?>.filled(
@@ -61,8 +62,8 @@ List<DanmakuFlight> planDanmaku(
       final gap = item.timeMs - previous.item.timeMs;
       if (gap >= lifetimeMs) return true;
       return (width + previous.width) * gap / lifetimeMs - previous.width >=
-              24 &&
-          width - (width + size) * (lifetimeMs - gap) / lifetimeMs >= 24;
+              minGap &&
+          width - (width + size) * (lifetimeMs - gap) / lifetimeMs >= minGap;
     });
     if (lane < 0) continue;
     final flight = DanmakuFlight(item, text, lane, size);
@@ -140,9 +141,15 @@ class DanmakuOverlay extends StatelessWidget {
           );
           final width = math.min(box.width, shown.width);
           final height = math.min(box.height, shown.height);
-          final fontSize = (width < 600 ? 16.0 : 20.0) * style.scale;
-          final scaler = MediaQuery.textScalerOf(context);
-          final rowHeight = scaler.scale(fontSize) * 1.5;
+          final base = width < 600 ? 15.0 : 18.0;
+          final scaler = MediaQuery.textScalerOf(
+            context,
+          ).clamp(maxScaleFactor: 1.1);
+          final fontSize = math.min(base * style.scale, height * 0.1);
+          final textHeight = scaler.scale(fontSize) * 1.2;
+          final decoration =
+              style.stroke + (style.hasShadow ? style.shadow * 1.5 : 0);
+          final rowHeight = textHeight + math.max(6.0, decoration) + 6.0;
           final rows = ((height * style.coverage.fraction - 8) / rowHeight)
               .floor()
               .clamp(0, danmakuMaxRows);
@@ -362,6 +369,7 @@ class _DanmakuLayerState extends State<_DanmakuLayer>
         width: widget.width,
         rows: widget.rows,
         lifetimeMs: _lifetimeMs,
+        minGap: math.max(24.0, widget.scaler.scale(widget.fontSize)),
         measure: (text) {
           final painter = TextPainter(
             text: TextSpan(text: text, style: fill),

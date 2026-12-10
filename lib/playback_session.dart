@@ -1085,7 +1085,7 @@ class PlaybackSession extends ChangeNotifier {
         await saveProgress();
         if (!_current(ticket)) return;
         _openedIndex = -1;
-        await player.stop();
+        await player.pause();
         final previous = _plan;
         _plan = null;
         if (recovery == PlaybackRecoveryAction.alternative) {
@@ -1118,7 +1118,10 @@ class PlaybackSession extends ChangeNotifier {
                   const Duration(seconds: 25),
                   onTimeout: () => throw AppFailure('解析播放地址超时，请检查网络后重试'),
                 );
-      if (prepared == null) return;
+      if (prepared == null) {
+        unawaited(player.stop());
+        return;
+      }
       final plan = prepared;
       await _serialize(() async {
         if (!_current(ticket)) {
