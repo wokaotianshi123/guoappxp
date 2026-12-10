@@ -674,13 +674,26 @@ class PlaybackSession extends ChangeNotifier {
     final factory = _nativeFallback;
     if (factory == null || _closed) return;
     final previous = _player;
+    final oldStandby = _standby;
     _engineFellBack = true;
     final next = factory();
     _player = next;
-    _standby = null;
+    // ExoPlayer 内核没有独立待机播放器（构造时 standby 为 null）。加密片源
+    // 切到 mpv 后必须补建一个，否则 _prime() 既进不了队列分支（mpv 不是队列
+    // 内核），待机分支又因 standby == null 直接 return —— 每集都要重新 open，
+    // 无感连播就断了。mpv 的 _configure 会带 decryption_key，待机播放器照样
+    // 能解这类 CENC 片源，预开后由 _swap() 无感交换。
+    if (oldStandby == null) {
+      _standby = factory();
+      _standbyIndex = -1;
+      _standbyPlan = null;
+      _standbyOpen = false;
+      _standbyAt = DateTime(2000);
+    }
     _bind();
     _applyVolume(_unmutedVolume);
     unawaited(previous.dispose());
+    if (oldStandby != null) unawaited(oldStandby.dispose());
     DiaryService.add('[Play] 片源自带内容密钥，直接使用 mpv 内核播放');
   }
 
