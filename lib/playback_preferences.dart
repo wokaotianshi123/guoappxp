@@ -4,6 +4,13 @@ import 'dart:ui' show Size;
 import 'catalog_sort.dart';
 
 const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
+// 细粒度倍速（#350）：0.5~3 倍、0.05 步长连续可调。离散菜单仍用 playbackSpeeds，
+// 播放设置面板用下面的范围 + snap 提供滑块。
+const minPlaybackSpeed = 0.5;
+const maxPlaybackSpeed = 3.0;
+const playbackStepsPerUnit = 20;
+double snapPlaybackSpeed(double speed) =>
+    (speed * playbackStepsPerUnit).round() / playbackStepsPerUnit;
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
 const danmakuColors = [
   0xFFFFFFFF,
@@ -303,7 +310,11 @@ class PlaybackPreferences {
     final preload = value['preload'] as bool? ?? true;
     final danmakuScale = (value['danmakuScale'] as num? ?? 1).toDouble();
     final danmakuColor = value['danmakuColor'] as int? ?? 0xFFFFFFFF;
-    if (!playbackSpeeds.contains(speed) || quality < 0 || quality > 4320) {
+    if (!speed.isFinite ||
+        speed < minPlaybackSpeed ||
+        speed > maxPlaybackSpeed ||
+        quality < 0 ||
+        quality > 4320) {
       throw const FormatException('播放偏好无效');
     }
     return PlaybackPreferences(

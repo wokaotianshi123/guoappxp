@@ -1,6 +1,9 @@
 package core
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,6 +72,7 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"rankings":        {reflect.TypeFor[Ranker]()},
 	"seasons":         {reflect.TypeFor[SeasonProvider]()},
 	"cover":           {reflect.TypeFor[CoverResolver]()},
+	"coverDecrypt":    {reflect.TypeFor[CoverDecryptProvider]()},
 	"metadata":        {reflect.TypeFor[MetadataEnricher]()},
 	"catalogState":    {reflect.TypeFor[CatalogStateful]()},
 	"mediaAuth":       {reflect.TypeFor[MediaAuthorizer]()},
@@ -114,8 +118,9 @@ type ModuleManifest struct {
 	ContinuousFeed     bool   `json:"continuousFeed"`
 	BrowserFingerprint bool   `json:"browserFingerprint"`
 
-	Rankings       []ModuleRanking `json:"rankings"`
-	MediaAuthPaths []string        `json:"mediaAuthPaths"`
+	Rankings         []ModuleRanking `json:"rankings"`
+	SearchCategories []Category      `json:"searchCategories"`
+	MediaAuthPaths   []string        `json:"mediaAuthPaths"`
 
 	// IDJType 标出模块来自 iDuanJu 插件（video/shortdrama/comic/live）。
 	// 本站自己的模块清单不写这个字段，值为空表示普通模块。
@@ -253,6 +258,9 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 			capabilities[capability] = true
 		}
 	}
+	if capabilities[reflect.TypeFor[CoverDecryptProvider]()] && manifest.API < 2 {
+		return nil, errors.New("coverDecrypt 能力需要 api 为 2")
+	}
 	if capabilities[reflect.TypeFor[MediaAuthorizer]()] != (len(manifest.MediaAuthPaths) > 0) {
 		return nil, errors.New("媒体鉴权能力与 mediaAuthPaths 须同时声明")
 	}
@@ -267,6 +275,20 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 			return nil, errors.New("榜单缺少标识、名称或标识重复")
 		}
 		rankings[ranking.ID] = true
+	}
+	// 搜索分类（#350）：须同时声明 search 能力，标识合法且不重复。
+	if len(manifest.SearchCategories) > 0 && !capabilities[reflect.TypeFor[Searcher]()] {
+		return nil, errors.New("声明 searchCategories 时须同时声明 search 能力")
+	}
+	searchCategories := map[string]bool{}
+	for index := range manifest.SearchCategories {
+		id := strings.TrimSpace(manifest.SearchCategories[index].ID)
+		name := strings.TrimSpace(manifest.SearchCategories[index].Name)
+		if id == "" || name == "" || len(id) > 128 || strings.ContainsAny(id, "|/\\\x00\r\n") || searchCategories[id] {
+			return nil, errors.New("搜索分类缺少标识、名称或标识无效重复")
+		}
+		searchCategories[id] = true
+		manifest.SearchCategories[index] = Category{ID: id, Name: name}
 	}
 	if len(code) > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
@@ -347,6 +369,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 	}
 	return SourceDescriptor{
 		Rankings:          rankings,
+		SearchCategories:  append([]Category(nil), module.manifest.SearchCategories...),
 		ID:                module.manifest.ID,
 		Name:              module.manifest.Name,
 		Description:       module.manifest.Description,
@@ -451,4 +474,141 @@ func moduleConflict(manifest ModuleManifest) error {
 
 func (d *Downloader) recordModuleFailure(module string, err error) {
 	d.recordDiagnostic(diagnosticEvent{Time: time.Now(), Level: "error", Event: "module_load", Source: module, Message: err.Error()})
+}
+
+// ---- coverDecrypt 规则校验（从 guoappxpx #348 移植）----
+
+const (
+	coverDecryptMaxRules     = 4
+	coverDecryptMaxXORKeyLen = 256
+	coverDecryptDefaultText  = 4096
+)
+
+var coverDecryptBlockCache = struct {
+	sync.RWMutex
+	blocks map[string]cipher.Block
+}{blocks: map[string]cipher.Block{}}
+
+func cachedCoverAESBlock(key []byte) (cipher.Block, error) {
+	id := string(key)
+	coverDecryptBlockCache.RLock()
+	block, ok := coverDecryptBlockCache.blocks[id]
+	coverDecryptBlockCache.RUnlock()
+	if ok {
+		return block, nil
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	coverDecryptBlockCache.Lock()
+	if len(coverDecryptBlockCache.blocks) >= 64 {
+		clear(coverDecryptBlockCache.blocks)
+	}
+	coverDecryptBlockCache.blocks[id] = block
+	coverDecryptBlockCache.Unlock()
+	return block, nil
+}
+
+func prepareCoverDecrypt(decrypt *CoverDecrypt) error {
+	if decrypt == nil {
+		return errors.New("coverDecrypt 项无效")
+	}
+	if decrypt.Limit < 0 {
+		return errors.New("coverDecrypt.limit 不能为负数")
+	}
+	switch decrypt.Type {
+	case "aes-cbc":
+		key, err := hex.DecodeString(decrypt.Key)
+		if err != nil || (len(key) != 16 && len(key) != 24 && len(key) != 32) {
+			return errors.New("coverDecrypt.key 须为 16、24 或 32 字节的十六进制字符串")
+		}
+		iv, err := hex.DecodeString(decrypt.IV)
+		if err != nil || len(iv) != aes.BlockSize {
+			return errors.New("coverDecrypt.iv 须为 16 字节的十六进制字符串")
+		}
+		if decrypt.Padding != "" && decrypt.Padding != "pkcs7" && decrypt.Padding != "none" {
+			return fmt.Errorf("coverDecrypt.padding 只支持 pkcs7 或 none，不支持 %q", decrypt.Padding)
+		}
+		if decrypt.Limit != 0 {
+			return errors.New("coverDecrypt 为 aes-cbc 时不支持 limit")
+		}
+		block, err := cachedCoverAESBlock(key)
+		if err != nil {
+			return err
+		}
+		decrypt.block = block
+		decrypt.keyBytes = key
+		decrypt.ivBytes = iv
+		return nil
+	case "aes-ecb":
+		key, err := hex.DecodeString(decrypt.Key)
+		if err != nil || (len(key) != 16 && len(key) != 24 && len(key) != 32) {
+			return errors.New("coverDecrypt.key 须为 16、24 或 32 字节的十六进制字符串")
+		}
+		if decrypt.IV != "" {
+			return errors.New("coverDecrypt 为 aes-ecb 时不能声明 iv")
+		}
+		if decrypt.Padding != "" && decrypt.Padding != "none" && decrypt.Padding != "pkcs7" {
+			return fmt.Errorf("coverDecrypt.padding 只支持 none 或 pkcs7，不支持 %q", decrypt.Padding)
+		}
+		if decrypt.Limit != 0 {
+			return errors.New("coverDecrypt 为 aes-ecb 时不支持 limit")
+		}
+		block, err := cachedCoverAESBlock(key)
+		if err != nil {
+			return err
+		}
+		decrypt.block = block
+		decrypt.keyBytes = key
+		decrypt.ivBytes = nil
+		return nil
+	case "xor":
+		key, err := hex.DecodeString(decrypt.Key)
+		if err != nil || len(key) == 0 || len(key) > coverDecryptMaxXORKeyLen {
+			return fmt.Errorf("coverDecrypt.key 须为 1 到 %d 字节的十六进制字符串", coverDecryptMaxXORKeyLen)
+		}
+		if decrypt.IV != "" {
+			return errors.New("coverDecrypt 为 xor 时不能声明 iv")
+		}
+		if decrypt.Padding != "" {
+			return errors.New("coverDecrypt 为 xor 时不能声明 padding")
+		}
+		decrypt.block = nil
+		decrypt.keyBytes = key
+		decrypt.ivBytes = nil
+		return nil
+	case "text-xor":
+		key, err := hex.DecodeString(decrypt.Key)
+		if err != nil || len(key) != 1 {
+			return errors.New("coverDecrypt 为 text-xor 时 key 须为 1 字节的十六进制字符串")
+		}
+		if decrypt.IV != "" {
+			return errors.New("coverDecrypt 为 text-xor 时不能声明 iv")
+		}
+		if decrypt.Padding != "" {
+			return errors.New("coverDecrypt 为 text-xor 时不能声明 padding")
+		}
+		decrypt.block = nil
+		decrypt.keyBytes = key
+		decrypt.ivBytes = nil
+		return nil
+	default:
+		return fmt.Errorf("coverDecrypt 只支持 aes-cbc、aes-ecb、xor 或 text-xor，不支持 %q", decrypt.Type)
+	}
+}
+
+func validateCoverDecryptRules(rules []CoverDecrypt) error {
+	if len(rules) == 0 {
+		return nil
+	}
+	if len(rules) > coverDecryptMaxRules {
+		return fmt.Errorf("coverDecrypt 最多声明 %d 条规则", coverDecryptMaxRules)
+	}
+	for index := range rules {
+		if err := prepareCoverDecrypt(&rules[index]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

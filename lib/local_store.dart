@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_sort.dart';
 import 'diary_service.dart';
+import 'drama_skip_range.dart';
 import 'download_preferences.dart';
 import 'follow_state.dart';
 import 'hongguo_series.dart';
@@ -758,6 +759,56 @@ class LocalStore extends ChangeNotifier {
         .toList();
   }
 
+  // ---- 按剧独立记忆的跳过片头片尾（#344，从 guoappxpx 移植）----
+
+  Map<String, Map<String, int>> _cleanDramaSkips(Object? raw) {
+    final cleaned = <String, Map<String, int>>{};
+    if (raw is! Map) return cleaned;
+    for (final entry in raw.entries) {
+      if (cleaned.length >= dramaSkipMaxEntries) break;
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || key.isEmpty || value is! Map) continue;
+      final range = DramaSkipRange.fromJson(Map<String, dynamic>.from(value));
+      if (!range.isEmpty) cleaned[key] = range.toJson();
+    }
+    return cleaned;
+  }
+
+  DramaSkipRange dramaSkip(String dramaId) {
+    if (locked || dramaId.isEmpty) return DramaSkipRange.none;
+    final raw = _userSettings['dramaSkips'];
+    if (raw is! Map) return DramaSkipRange.none;
+    final entry = raw[dramaId];
+    if (entry is! Map) return DramaSkipRange.none;
+    try {
+      return DramaSkipRange.fromJson(Map<String, dynamic>.from(entry));
+    } catch (_) {
+      return DramaSkipRange.none;
+    }
+  }
+
+  Future<void> setDramaSkip(String dramaId, DramaSkipRange range) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError('当前用户已变更，请重试');
+      if (dramaId.isEmpty) return;
+      final clean = range.normalized();
+      final next = <String, Map<String, int>>{};
+      if (!clean.isEmpty) next[dramaId] = clean.toJson();
+      final existing = _cleanDramaSkips(_userSettings['dramaSkips']);
+      for (final entry in existing.entries) {
+        if (entry.key == dramaId) continue;
+        if (next.length >= dramaSkipMaxEntries) break;
+        next[entry.key] = entry.value;
+      }
+      final settings = {..._userSettings, 'dramaSkips': next};
+      await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
+      _notify();
+    });
+  }
+
   Future<void> _saveSettings(Map<String, Object?> settings) async {
     await _write(_settingsFile, settings);
     _settings = settings;
@@ -1277,6 +1328,7 @@ class LocalStore extends ChangeNotifier {
         'playback': _map(settings['playback']),
         'downloadPreferences': _map(settings['downloadPreferences']),
         'recentSearches': _list(settings['recentSearches']),
+        'dramaSkips': _cleanDramaSkips(settings['dramaSkips']),
       };
     }
     final content = jsonEncode({
@@ -1477,6 +1529,7 @@ class LocalStore extends ChangeNotifier {
           'playback': library['playback'] ?? {},
           'downloadPreferences': library['downloadPreferences'] ?? {},
           'recentSearches': library['recentSearches'] ?? [],
+          'dramaSkips': _cleanDramaSkips(library['dramaSkips']),
         },
       });
     }

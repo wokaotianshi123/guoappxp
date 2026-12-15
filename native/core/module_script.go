@@ -366,13 +366,24 @@ func (p *jsProvider) CatalogPage(ctx context.Context, page int, category string)
 }
 
 func (p *jsProvider) Search(ctx context.Context, page int, query string) ([]Drama, bool, error) {
-	items, more, _, err := p.SearchWithWarning(ctx, page, query)
+	items, more, _, err := p.SearchInCategory(ctx, page, query, "")
 	return items, more, err
 }
 
 func (p *jsProvider) SearchWithWarning(ctx context.Context, page int, query string) ([]Drama, bool, string, error) {
+	return p.SearchInCategory(ctx, page, query, "")
+}
+
+// SearchInCategory 从 guoappxpx (#350) 移植：category 非空时把分类作为第三个
+// 参数传给脚本的 search(page, query, category)；为空时保持旧的调用契约。
+func (p *jsProvider) SearchInCategory(ctx context.Context, page int, query, category string) ([]Drama, bool, string, error) {
 	var result jsDramaPage
-	err := p.call(ctx, "search", &result, page, query)
+	var err error
+	if category == "" {
+		err = p.call(ctx, "search", &result, page, query)
+	} else {
+		err = p.call(ctx, "search", &result, page, query, category)
+	}
 	for index := range result.Items {
 		normalizeModuleDrama(p.module.manifest.ID, &result.Items[index])
 	}

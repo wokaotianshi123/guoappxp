@@ -15,6 +15,7 @@ import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'player_surface.dart';
+import '../../wide_window.dart';
 import 'window_fullscreen.dart';
 
 const _panelWidth = 360.0;
@@ -64,6 +65,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // 离开播放页时若还停在宽屏调窗态，恢复原窗口尺寸（#341）。
+    if (WideWindow.instance.active) unawaited(WideWindow.instance.restore());
     _hintTimer?.cancel();
     _hint.dispose();
     _focus.dispose();
@@ -105,6 +108,22 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     setState(() => _wide = !_wide);
     _focus.requestFocus();
     unawaited(widget.store.setPlayerWide(_wide).catchError((Object _) {}));
+    // 桌面宽屏：进入时按视频比例调窗，退出时恢复原尺寸（#341）。
+    // 平板（padFullscreen）与全屏、竖屏视频不调窗。
+    if (_touch || _fullscreen) return;
+    if (_wide) {
+      final size = MediaQuery.sizeOf(context);
+      final aspect = wideTargetAspect(_playback.aspectRatio, _playback.videoFit);
+      if (aspect >= 1) {
+        unawaited(WideWindow.instance.sync(
+          aspectRatio: aspect,
+          clientSize: size,
+          devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+        ));
+      }
+    } else {
+      unawaited(WideWindow.instance.restore());
+    }
   }
 
   bool get _filled => _fullscreen || _wide && !_selecting;

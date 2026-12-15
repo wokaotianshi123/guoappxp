@@ -167,7 +167,7 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 	var err error
 	select {
 	case cache.slots <- struct{}{}:
-		data, err = cache.download(ctx, drama.Cover, referer)
+		data, err = cache.download(ctx, drama.Source, drama.Cover, referer)
 		<-cache.slots
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -199,7 +199,7 @@ func (cache *nativeCoverCache) fetch(key string, drama LibraryDrama, referer, fa
 	}
 }
 
-func (cache *nativeCoverCache) download(ctx context.Context, address, referer string) ([]byte, error) {
+func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -235,14 +235,252 @@ func (cache *nativeCoverCache) download(ctx context.Context, address, referer st
 	if len(data) > nativeCoverMaxBytes {
 		return nil, errors.New("海报文件过大")
 	}
-	data = nativeDecodeCover(data)
+	// coverDecrypt：向声明该能力的 api:2 模块查询按地址的解密规则，
+	// 先于硬编码密钥尝试，脚本规则解不开时仍回落到旧的内置算法。
+	decrypts, _ := cache.coverDecryptRules(ctx, source, address)
+	data = nativeDecodeCoverWith(data, decrypts)
 	if !nativeIsCoverImage(data) {
 		return nil, errors.New("站源未返回有效海报")
 	}
 	return data, nil
 }
 
+// coverDecryptRules 从 guoappxpx (#348) 移植：查询站源模块声明的封面解密规则。
+// 没有模块、模块未声明该能力或查询失败时返回 nil，调用方照旧回落内置算法。
+func (cache *nativeCoverCache) coverDecryptRules(ctx context.Context, source, address string) ([]CoverDecrypt, error) {
+	if cache.downloader == nil || source == "" {
+		return nil, nil
+	}
+	provider, ok := cache.downloader.provider(source)
+	if !ok {
+		return nil, nil
+	}
+	decryptor, ok := providerAs[CoverDecryptProvider](provider)
+	if !ok {
+		return nil, nil
+	}
+	return decryptor.CoverDecrypt(ctx, address)
+}
+
 func nativeDecodeCover(data []byte) []byte {
+	return nativeDecodeCoverWith(data, nil)
+}
+
+// nativeDecodeCoverWith 先尝试模块声明的解密规则，再回落历史内置算法。
+func nativeDecodeCoverWith(data []byte, decrypts []CoverDecrypt) []byte {
+	if nativeIsCoverImage(data) {
+		return data
+	}
+	for index := range decrypts {
+		if image, ok := nativeDecodeDeclaredCover(data, &decrypts[index]); ok {
+			return image
+		}
+	}
+	return nativeDecodeCoverLegacy(data)
+}
+
+// ---- 声明式封面解密（从 guoappxpx #348 移植）----
+
+func nativeDecodeDeclaredCover(data []byte, decrypt *CoverDecrypt) ([]byte, bool) {
+	if decrypt == nil || len(data) == 0 {
+		return nil, false
+	}
+	rule := decrypt
+	if (rule.Type == "aes-cbc" || rule.Type == "aes-ecb") && rule.block == nil ||
+		(rule.Type == "xor" || rule.Type == "text-xor") && len(rule.keyBytes) == 0 {
+		local := *rule
+		if err := prepareCoverDecrypt(&local); err != nil {
+			return nil, false
+		}
+		rule = &local
+	}
+	switch rule.Type {
+	case "aes-cbc":
+		return nativeDecodeDeclaredAESCBC(data, rule)
+	case "aes-ecb":
+		return nativeDecodeDeclaredAESECB(data, rule)
+	case "xor":
+		return nativeDecodeDeclaredXOR(data, rule)
+	case "text-xor":
+		return nativeDecodeDeclaredTextXOR(data, rule)
+	default:
+		return nil, false
+	}
+}
+
+func nativeDecodeDeclaredAESCBC(data []byte, decrypt *CoverDecrypt) ([]byte, bool) {
+	if decrypt.block == nil || len(decrypt.ivBytes) != aes.BlockSize {
+		return nil, false
+	}
+	encrypted := data
+	if bytes.HasPrefix(encrypted, []byte("Salted__")) && len(encrypted) > 16 {
+		encrypted = encrypted[16:]
+	}
+	if len(encrypted) == 0 {
+		return nil, false
+	}
+	if decrypt.Padding == "none" && len(encrypted)%aes.BlockSize != 0 {
+		return nil, false
+	}
+	aligned := (len(encrypted) + aes.BlockSize - 1) / aes.BlockSize * aes.BlockSize
+	var probeBuf [256]byte
+	probeAligned := min(aligned, len(probeBuf))
+	probeSrc := min(len(encrypted), probeAligned)
+	copy(probeBuf[:probeSrc], encrypted[:probeSrc])
+	cipher.NewCBCDecrypter(decrypt.block, decrypt.ivBytes).CryptBlocks(probeBuf[:probeAligned], probeBuf[:probeAligned])
+	probeSlice := probeBuf[:probeSrc]
+	if len(encrypted) <= len(probeBuf) {
+		if decrypt.Padding != "none" {
+			if unpadded, err := Pkcs7Unpad(probeSlice, aes.BlockSize); err == nil {
+				probeSlice = unpadded
+			}
+		}
+		if nativeIsCoverImage(probeSlice) {
+			return append([]byte(nil), probeSlice...), true
+		}
+		return nil, false
+	}
+	if !nativeIsCoverImage(probeSlice) {
+		return nil, false
+	}
+	plain := make([]byte, aligned)
+	copy(plain[:probeAligned], probeBuf[:probeAligned])
+	copy(plain[probeAligned:], encrypted[probeAligned:])
+	cipher.NewCBCDecrypter(decrypt.block, encrypted[probeAligned-aes.BlockSize:probeAligned]).CryptBlocks(plain[probeAligned:], plain[probeAligned:])
+	plain = plain[:len(encrypted)]
+	if decrypt.Padding != "none" {
+		if unpadded, err := Pkcs7Unpad(plain, aes.BlockSize); err == nil {
+			plain = unpadded
+		}
+	}
+	if !nativeIsCoverImage(plain) {
+		return nil, false
+	}
+	return plain, true
+}
+
+func nativeDecodeDeclaredAESECB(data []byte, decrypt *CoverDecrypt) ([]byte, bool) {
+	if decrypt.block == nil || len(data) == 0 || len(data)%aes.BlockSize != 0 {
+		return nil, false
+	}
+	var probeBuf [256]byte
+	probeLen := min(len(probeBuf), len(data))
+	for offset := 0; offset < probeLen; offset += aes.BlockSize {
+		decrypt.block.Decrypt(probeBuf[offset:offset+aes.BlockSize], data[offset:offset+aes.BlockSize])
+	}
+	if len(data) == probeLen {
+		probeSlice := probeBuf[:probeLen]
+		if decrypt.Padding == "pkcs7" {
+			if unpadded, err := Pkcs7Unpad(probeSlice, aes.BlockSize); err == nil {
+				probeSlice = unpadded
+			}
+		}
+		if nativeIsCoverImage(probeSlice) {
+			return append([]byte(nil), probeSlice...), true
+		}
+		return nil, false
+	}
+	if !nativeIsCoverImage(probeBuf[:probeLen]) {
+		return nil, false
+	}
+	plain := make([]byte, len(data))
+	copy(plain[:probeLen], probeBuf[:probeLen])
+	for offset := probeLen; offset < len(data); offset += aes.BlockSize {
+		decrypt.block.Decrypt(plain[offset:offset+aes.BlockSize], data[offset:offset+aes.BlockSize])
+	}
+	if decrypt.Padding == "pkcs7" {
+		if unpadded, err := Pkcs7Unpad(plain, aes.BlockSize); err == nil {
+			plain = unpadded
+		}
+	}
+	if !nativeIsCoverImage(plain) {
+		return nil, false
+	}
+	return plain, true
+}
+
+func nativeDecodeDeclaredXOR(data []byte, decrypt *CoverDecrypt) ([]byte, bool) {
+	key := decrypt.keyBytes
+	if len(key) == 0 || len(data) == 0 {
+		return nil, false
+	}
+	xorTotal := len(data)
+	if decrypt.Limit > 0 {
+		xorTotal = min(xorTotal, decrypt.Limit)
+	}
+	var probeBuf [256]byte
+	probeLen := min(len(probeBuf), len(data))
+	probeXOR := min(probeLen, xorTotal)
+	for index := 0; index < probeXOR; index++ {
+		probeBuf[index] = data[index] ^ key[index%len(key)]
+	}
+	if probeXOR < probeLen {
+		copy(probeBuf[probeXOR:probeLen], data[probeXOR:probeLen])
+	}
+	if !nativeIsCoverImage(probeBuf[:probeLen]) {
+		return nil, false
+	}
+	if len(data) == probeLen {
+		return append([]byte(nil), probeBuf[:probeLen]...), true
+	}
+	plain := make([]byte, len(data))
+	copy(plain[:probeLen], probeBuf[:probeLen])
+	for index := probeLen; index < xorTotal; index++ {
+		plain[index] = data[index] ^ key[index%len(key)]
+	}
+	tailStart := max(probeLen, xorTotal)
+	if tailStart < len(data) {
+		copy(plain[tailStart:], data[tailStart:])
+	}
+	return plain, true
+}
+
+func nativeDecodeDeclaredTextXOR(data []byte, decrypt *CoverDecrypt) ([]byte, bool) {
+	if len(data) < 16 || len(decrypt.keyBytes) != 1 {
+		return nil, false
+	}
+	mask := decrypt.keyBytes[0]
+	for index, char := range []byte("data:") {
+		if data[index]^mask != char {
+			return nil, false
+		}
+	}
+	limit := decrypt.Limit
+	if limit <= 0 {
+		limit = coverDecryptDefaultText
+	}
+	decoded := append([]byte(nil), data...)
+	for index := 0; index < min(limit, len(decoded)); index++ {
+		decoded[index] ^= mask
+	}
+	text := string(decoded)
+	comma := strings.IndexByte(text, ',')
+	if comma < 0 {
+		return nil, false
+	}
+	header := strings.ToLower(text[:comma])
+	if !strings.HasPrefix(header, "data:image/") || !strings.HasSuffix(header, ";base64") {
+		return nil, false
+	}
+	payload := strings.Map(func(char rune) rune {
+		switch char {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		}
+		return char
+	}, text[comma+1:])
+	image, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		image, err = base64.RawStdEncoding.DecodeString(payload)
+	}
+	if err != nil || !nativeIsCoverImage(image) {
+		return nil, false
+	}
+	return image, true
+}
+
+// nativeDecodeCoverLegacy 是 guoappxp 原有的硬编码封面解密逻辑（保留作兜底）。
+func nativeDecodeCoverLegacy(data []byte) []byte {
 	if nativeIsCoverImage(data) {
 		return data
 	}

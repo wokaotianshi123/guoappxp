@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -11,6 +13,51 @@ import (
 	"strings"
 	"sync"
 )
+
+// CoverDecrypt 是站源模块（api:2）按封面地址声明的解密规则。
+// 从 guoappxpx (#348) 移植：由脚本按地址返回规则，替代核心内硬编码密钥。
+type CoverDecrypt struct {
+	Type    string `json:"type"`
+	Key     string `json:"key"`
+	IV      string `json:"iv,omitempty"`
+	Padding string `json:"padding,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+
+	block    cipher.Block
+	keyBytes []byte
+	ivBytes  []byte
+}
+
+type CoverDecryptList []CoverDecrypt
+
+func (list *CoverDecryptList) UnmarshalJSON(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*list = nil
+		return nil
+	}
+	switch trimmed[0] {
+	case '{':
+		var item CoverDecrypt
+		if err := json.Unmarshal(trimmed, &item); err != nil {
+			return err
+		}
+		*list = CoverDecryptList{item}
+		return nil
+	case '[':
+		var items []CoverDecrypt
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return errors.New("coverDecrypt 不能为空数组")
+		}
+		*list = CoverDecryptList(items)
+		return nil
+	default:
+		return errors.New("coverDecrypt 须为对象或对象数组")
+	}
+}
 
 type SourceDescriptor struct {
 	ID          string
@@ -38,6 +85,8 @@ type SourceDescriptor struct {
 	BrowserFingerprint bool
 	ValidCategory      func(category string) bool
 	Rankings           []RankingBoard
+	// SearchCategories 是站源声明的搜索分类（#350），前端据此显示分类切换。
+	SearchCategories []Category
 }
 
 type Provider interface {
@@ -76,6 +125,12 @@ type MediaAuthorizer interface {
 
 type Searcher interface {
 	Search(ctx context.Context, page int, query string) ([]Drama, bool, error)
+}
+
+// CategorySearcher 支持按分类搜索（#350）：category 为空时等同普通搜索。
+// 由声明 searchCategories 的模块实现，脚本 search(page, query, category)。
+type CategorySearcher interface {
+	SearchInCategory(ctx context.Context, page int, query, category string) ([]Drama, bool, string, error)
 }
 
 type WarningSearcher interface {
@@ -157,6 +212,11 @@ type Season struct {
 
 type SeasonProvider interface {
 	Seasons(ctx context.Context, sourceID string) ([]Season, error)
+}
+
+// CoverDecryptProvider 由声明 coverDecrypt 能力的 api:2 模块实现。
+type CoverDecryptProvider interface {
+	CoverDecrypt(ctx context.Context, address string) ([]CoverDecrypt, error)
 }
 
 var ErrCategoriesIncomplete = errors.New("categories incomplete")

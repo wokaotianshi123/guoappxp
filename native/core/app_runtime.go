@@ -26,7 +26,7 @@ type Config struct {
 }
 
 type Downloader struct {
-	rankings          rankingCache
+	rankings rankingCache
 	// incognito 存当前无痕模式（off / adult / all），见 app_incognito.go。
 	incognito         atomic.Value
 	cfg               Config
@@ -747,7 +747,14 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		return nativeCatalogResult{}, errors.New("请选择有效站源")
 	}
 	category := strings.TrimSpace(input.Category)
-	if !ValidNativeCategory(source, category) {
+	searching := strings.TrimSpace(input.Query) != ""
+	// 搜索模式下的 category 是「搜索分类」（#350，如 novel/listen），由模块脚本
+	// 自己解释，不属于内容分类白名单；这里只挡缓存键分隔符与控制字符。
+	if searching {
+		if len(category) > 128 || strings.ContainsAny(category, "|\\\x00\r\n") {
+			return nativeCatalogResult{}, errors.New("搜索分类无效")
+		}
+	} else if !ValidNativeCategory(source, category) {
 		return nativeCatalogResult{}, errors.New("内容分类无效")
 	}
 	cacheKey := nativeCatalogKey(source, category)
@@ -778,6 +785,22 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	d := engine.downloader
 	result := nativeCatalogResult{Items: []LibraryDrama{}, Page: page}
 	registered, hasProvider := d.provider(source)
+	// 按分类搜索（#350）：声明了分类且选中了非「全部」时，优先让模块脚本
+	// 带上 category 查询；未声明/未选分类时保持原有搜索路径不变。
+	// 复用函数开头已归一的 category（来自 input.Category）。
+	if category != "" {
+		if searcher, ok := providerAs[CategorySearcher](registered); ok {
+			items, more, warning, err := searcher.SearchInCategory(ctx, page, query, category)
+			if err != nil {
+				return result, err
+			}
+			for _, drama := range items {
+				result.Items = append(result.Items, NativeNormalize(drama))
+			}
+			result.Warning, result.HasMore = warning, more
+			return result, nil
+		}
+	}
 	if searcher, ok := providerAs[WarningSearcher](registered); ok && query != "" {
 		items, more, warning, err := searcher.SearchWithWarning(ctx, page, query)
 		if err != nil {

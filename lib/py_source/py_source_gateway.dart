@@ -147,6 +147,8 @@ class PySourceGateway {
         'action': 'search',
         'query': query.trim(),
         'page': page,
+        // 搜索分类（#350）：老脚本忽略该字段，支持分类的脚本可读取 category。
+        'category': category,
       });
       return PyContract.pageFromResult(source, result, category, page: page);
     }

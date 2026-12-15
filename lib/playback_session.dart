@@ -9,6 +9,7 @@ import 'core_bridge.dart';
 import 'android_exo_player.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
+import 'drama_skip_range.dart';
 import 'diary_service.dart';
 import 'follow_state.dart';
 import 'local_store.dart';
@@ -68,6 +69,7 @@ class PlaybackSession extends ChangeNotifier {
     _quality = preferences.quality;
     _danmakuEnabled = preferences.danmaku;
     _videoFit = preferences.videoFit;
+    _skipRange = store.dramaSkip(detail.drama.id);
     _unmutedVolume = store.playerVolume.clamp(1.0, 100.0);
     unawaited(_player.setVolume(_unmutedVolume));
     _loader = PlaybackLoader(repository);
@@ -126,6 +128,9 @@ class PlaybackSession extends ChangeNotifier {
             unawaited(_logVideoOutput(player.state.videoParams));
           }
         }
+        // 跳过片头片尾（#344）：在进度回调里判断，避免额外定时器。
+        _maybeSkipIntro(position);
+        _maybeSkipOutro(position);
         _sync();
       }),
       stream.playing.listen((playing) {
@@ -235,6 +240,17 @@ class PlaybackSession extends ChangeNotifier {
   bool _sleepAtEpisodeEnd = false;
   bool _advancingSeason = false;
   Future<void> _operations = Future<void>.value();
+  // ---- 按剧独立记忆的跳过片头片尾（#344，从 guoappxpx 移植的精简实现）----
+  DramaSkipRange _skipRange = DramaSkipRange.none;
+  final ValueNotifier<({int id, String message})?> skipNotice = ValueNotifier(
+    null,
+  );
+  int _skipNoticeId = 0;
+  int _consumedSkipNoticeId = 0;
+  int _appliedIntroSeconds = 0;
+  bool _outroArmed = false;
+  bool _outroSkipped = false;
+
   Future<void> _rates = Future<void>.value();
   int _index;
   int _openedIndex = -1;
@@ -335,6 +351,8 @@ class PlaybackSession extends ChangeNotifier {
   bool get aspectKnown => _videoSize != null;
   bool get audio => episode.audio || _audioDetected;
   VideoFit get videoFit => _videoFit;
+  /// 当前剧的跳过片头片尾区间（#344）。
+  DramaSkipRange get skipRange => _skipRange;
   double get speed => _speed;
   DateTime? get sleepAt => _sleepAt;
   int get sleepMinutes => _sleepMinutes;
@@ -397,6 +415,106 @@ class PlaybackSession extends ChangeNotifier {
     autoAdvance: true,
     preload: true,
   );
+
+  // ---- 跳过片头片尾核心逻辑（精简自 guoappxpx #344）----
+
+  void _emitSkipNotice(String message) {
+    if (_closed) return;
+    skipNotice.value = (id: ++_skipNoticeId, message: message);
+  }
+
+  /// 取走一次尚未消费的跳过提示（供播放页弹出气泡）。
+  String? takePendingSkipNotice() {
+    if (_closed) return null;
+    final notice = skipNotice.value;
+    if (notice == null || notice.id <= _consumedSkipNoticeId) return null;
+    _consumedSkipNoticeId = notice.id;
+    return notice.message;
+  }
+
+  void _resetSkipEpisodeState() {
+    _appliedIntroSeconds = 0;
+    _outroArmed = false;
+    _outroSkipped = false;
+  }
+
+  /// 片头跳过：首次播放、进度落在片头区间内时跳到片头终点。
+  void _maybeSkipIntro(Duration position) {
+    if (_closed || !ready || _openedIndex != _index) return;
+    if (_skipRange.introSeconds <= 0 || _appliedIntroSeconds > 0) return;
+    final intro = effectiveIntroSeconds(
+      introSeconds: _skipRange.introSeconds,
+      durationSeconds: player.state.duration.inSeconds,
+    );
+    if (intro <= 0) return;
+    if (position.inSeconds >= intro + dramaSkipIntroTailGuardSeconds) {
+      // 已经越过片头，这一集不再重复跳。
+      _appliedIntroSeconds = intro;
+      return;
+    }
+    if (position < const Duration(seconds: 1)) return;
+    _appliedIntroSeconds = intro;
+    unawaited(seekTo(Duration(seconds: intro)));
+    _emitSkipNotice('已跳过片头');
+  }
+
+  /// 片尾跳过：进度到片尾触发点后切下一集。
+  void _maybeSkipOutro(Duration position) {
+    if (_closed || !ready || _openedIndex != _index || !_playIntent) return;
+    if (_skipRange.outroSeconds <= 0 || _outroSkipped) return;
+    final trigger = outroTriggerSeconds(
+      introSeconds: _skipRange.introSeconds,
+      outroSeconds: _skipRange.outroSeconds,
+      durationSeconds: player.state.duration.inSeconds,
+    );
+    if (trigger == null) return;
+    final posSec = position.inMilliseconds / 1000.0;
+    if (posSec < trigger - 1) {
+      _outroArmed = true;
+      return;
+    }
+    if (!_outroArmed || posSec < trigger) return;
+    _outroSkipped = true;
+    final canAdvance = _foreground &&
+        store.playbackPreferences.autoAdvance &&
+        hasNext;
+    if (!canAdvance) return;
+    _emitSkipNotice('已跳过片尾');
+    unawaited(play(_index + 1));
+  }
+
+  /// 当前进度距片头的秒数（供设置面板「设为片头/片尾」用）。
+  int captureIntroSeconds() =>
+      player.state.position.inSeconds.clamp(0, dramaSkipMaxSeconds);
+
+  int? captureOutroSeconds() {
+    final duration = player.state.duration;
+    if (duration <= Duration.zero) return null;
+    return (duration - player.state.position).inSeconds.clamp(
+      0,
+      dramaSkipMaxSeconds,
+    );
+  }
+
+  /// 设置/清除当前剧的跳过区间，并持久化到本机。
+  Future<void> setSkipRange(DramaSkipRange next) async {
+    if (!_usable) throw StateError('当前用户已变更');
+    final normalized = next.normalized();
+    if (normalized == _skipRange) return;
+    _skipRange = normalized;
+    _resetSkipEpisodeState();
+    _notify();
+    try {
+      await store.setDramaSkip(detail.drama.id, normalized);
+    } catch (_) {
+      if (_usable) {
+        _skipRange = DramaSkipRange.none;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> clearSkipRange() => setSkipRange(DramaSkipRange.none);
 
   double get _rate => _boosting ? store.playbackPreferences.boostSpeed : _speed;
 
@@ -1210,6 +1328,8 @@ class PlaybackSession extends ChangeNotifier {
         );
         if (!_current(ticket)) return;
         _openedIndex = index;
+        _resetSkipEpisodeState();
+        _skipRange = store.dramaSkip(detail.drama.id);
         unawaited(_warmAhead());
         _health.reset();
         await _setRate(_rate);
@@ -1276,6 +1396,8 @@ class PlaybackSession extends ChangeNotifier {
     _plan = plan;
     _bind();
     _openedIndex = index;
+    _resetSkipEpisodeState();
+    _skipRange = store.dramaSkip(detail.drama.id);
     unawaited(_warmAhead());
     _acceptErrors = true;
     final stopping = previous.stop().catchError((Object _) {});
@@ -1322,6 +1444,8 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = null;
     _standbyIndex = -1;
     _openedIndex = index;
+    _resetSkipEpisodeState();
+    _skipRange = store.dramaSkip(detail.drama.id);
     _acceptErrors = true;
     if (plan != null) {
       _plan = plan;

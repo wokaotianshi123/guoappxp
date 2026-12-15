@@ -12,6 +12,8 @@ import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
+import '../widgets/category_tabs.dart';
+import '../widgets/choice_panel.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/focus_ring.dart';
@@ -45,6 +47,15 @@ class _SearchPageState extends State<SearchPage> {
   late SourceCatalog _catalog;
   DramaFeed? _results;
   String _submitted = '';
+
+  /// 站源声明的搜索分类（#350）：非空时在搜索框下方显示分类切换，
+  /// 并把选中的分类传给核心。跨源搜索时各源分类无法统一，故不显示。
+  late final List<CatalogCategory> _categories =
+      widget.source.searchCategories.isEmpty
+      ? const []
+      : [CatalogCategory.all, ...widget.source.searchCategories];
+  String _category = CatalogCategory.all.id;
+
   List<String> _suggestions = const [];
   Timer? _debounce;
   int _suggestion = 0;
@@ -130,13 +141,70 @@ class _SearchPageState extends State<SearchPage> {
     _resetCross();
     _results?.dispose();
     final results = _results = DramaFeed(
-      load: (page, _) => _catalog.search(query, page: page),
+      load: (page, _) => _catalog.search(
+        query,
+        page: page,
+        category: _category,
+      ),
     )..addListener(() => setState(() {}));
     unawaited(results.reload());
     setState(() {
       _submitted = query;
       _suggestions = const [];
     });
+  }
+
+  /// 切换搜索分类：重新用当前关键词按新分类取结果。
+  void _selectCategory(String id) {
+    if (id == _category) return;
+    _category = id;
+    if (_submitted.isNotEmpty && !_crossMode) {
+      _results?.dispose();
+      final results = _results = DramaFeed(
+        load: (page, _) => _catalog.search(
+          _submitted,
+          page: page,
+          category: _category,
+        ),
+      )..addListener(() => setState(() {}));
+      unawaited(results.reload());
+    }
+    setState(() {});
+  }
+
+  /// 搜索框下方的分类切换条。仅单源、且该源声明了 searchCategories 时出现。
+  Widget? _categoryTabs(BuildContext context) {
+    if (_categories.isEmpty || _crossMode) return null;
+    final form = AppScope.formFactorOf(context);
+    final inset = switch (form) {
+      FormFactor.phone => 0.0,
+      FormFactor.pad || FormFactor.window => 24.0,
+      FormFactor.television => televisionInset,
+    };
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: inset),
+      child: CategoryTabs<String>(
+        options: [
+          for (final tab in _categories) ChoiceOption(tab.id, tab.name),
+        ],
+        selected: _category,
+        onSelected: _selectCategory,
+        onShowAll: _pickCategory,
+      ),
+    );
+  }
+
+  Future<void> _pickCategory(BuildContext anchor) async {
+    final value = await showChoicePanel<String>(
+      context: anchor,
+      title: '全部分类',
+      options: [
+        for (final tab in _categories) ChoiceOption(tab.id, tab.name),
+      ],
+      selected: _category,
+      grid: ChoiceGrid.categories,
+    );
+    if (value != null) _selectCategory(value);
   }
 
   // ---- 全部源：启动 + 轮询增量结果 ----
@@ -312,6 +380,7 @@ class _SearchPageState extends State<SearchPage> {
               child: field,
             ),
             if (_allSourceToggle) _sourceBar(context, televisionInset),
+            if (_categories.isNotEmpty && !_crossMode) _categoryTabs(context)!,
             Expanded(child: FadeSwitcher(child: _body(context))),
           ],
         ),
@@ -328,6 +397,7 @@ class _SearchPageState extends State<SearchPage> {
         child: Column(
           children: [
             if (_allSourceToggle) _sourceBar(context, null),
+            if (_categories.isNotEmpty && !_crossMode) _categoryTabs(context)!,
             Expanded(child: FadeSwitcher(child: _body(context))),
           ],
         ),
@@ -402,7 +472,7 @@ class _SearchPageState extends State<SearchPage> {
         ? 16.0
         : 24.0;
     return LayoutBuilder(
-      key: ValueKey(('results', _submitted)),
+      key: ValueKey(('results', _submitted, _category)),
       builder: (context, constraints) => AutoLoadMore(
         feed: results,
         child: CustomScrollView(

@@ -8,6 +8,8 @@ import '../theme/app_theme.dart';
 import '../../cast/cast_controller.dart';
 import '../../cast/cast_sheet.dart';
 import 'danmaku_settings.dart';
+import 'playback_speed_slider.dart';
+import 'skip_settings_panel.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
 
@@ -154,7 +156,12 @@ class PlaybackSettingsList extends StatelessWidget {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Text('倍速', style: label),
+          // 细粒度倍速（#350）：0.5~3 倍、0.05 步长；离散档仍留作一键直达。
+          PlaybackSpeedSlider(
+            title: '倍速',
+            speed: session.speed,
+            onCommit: (speed) => _change(() => session.setSpeed(speed)),
+          ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -168,6 +175,9 @@ class PlaybackSettingsList extends StatelessWidget {
                 ),
             ],
           ),
+          const SizedBox(height: 18),
+          // 按剧独立记忆的跳过片头片尾（#344）。
+          SkipSettingsPanel(session: session),
           const SizedBox(height: 18),
           if (session.hasRoutes) ...[
             Text('线路', style: label),

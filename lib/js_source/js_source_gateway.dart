@@ -188,7 +188,11 @@ class JsSourceGateway {
   }) => _guard(() async {
     if (query.trim().isNotEmpty) {
       final runtime = await _runtime(source, 'search');
-      final result = await runtime.search(query.trim(), page: page);
+      final result = await runtime.search(
+        query.trim(),
+        page: page,
+        category: category,
+      );
       return CatalogPage(
         [for (final vod in result.list) _dramaFromVod(source, vod, category)],
         page: result.page,

@@ -871,13 +871,17 @@ globalThis.__native_save_device = function(json) {
     String keyword, {
     bool quick = false,
     int page = 1,
+    String category = '',
   }) async {
     _assertReady();
     final dynamic res;
     _lastSearchTrace = null;
+    // 按分类搜索（#350）：category 非空时作为第四个参数传给脚本。JS 函数会
+    // 忽略多余的实参，因此不支持分类的老脚本仍按三参数契约正常工作。
+    final categoryArg = category.isEmpty ? '' : ', ${jsonEncode(category)}';
     try {
       res = await _evalAsync(
-        'typeof spider !== "undefined" && typeof spider.search === "function" ? spider.search(${jsonEncode(keyword)}, $quick, $page) : []',
+        'typeof spider !== "undefined" && typeof spider.search === "function" ? spider.search(${jsonEncode(keyword)}, $quick, $page$categoryArg) : []',
         timeout: const Duration(seconds: 60),
         operation: '搜索调用',
       );

@@ -1242,7 +1242,11 @@ def _dispatch(spider, request):
     if action == "search":
         query = str(request.get("query") or "").strip()
         page = _norm_pg(request.get("page") or 1)
-        result = _call_arity(spider.searchContent, (query, False, page))
+        category = str(request.get("category") or "").strip()
+        # 搜索分类（#350）：category 非空时作为第四个参数传给脚本。
+        # _call_arity 会按脚本签名截断多余实参，老脚本仍按三参数契约工作。
+        args = (query, False, page) if not category else (query, False, page, category)
+        result = _call_arity(spider.searchContent, args)
         return result if isinstance(result, dict) else {"list": result}
     if action == "detail":
         vod_id = str(request.get("vodId") or "")

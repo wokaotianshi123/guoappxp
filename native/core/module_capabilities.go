@@ -100,6 +100,18 @@ func (p *jsProvider) CoverAddress(ctx context.Context, drama LibraryDrama, sourc
 	return address, p.call(ctx, "coverAddress", &address, drama, sourceID)
 }
 
+// CoverDecrypt 从 guoappxpx (#348) 移植：向 api:2 模块查询封面地址的解密规则。
+func (p *jsProvider) CoverDecrypt(ctx context.Context, address string) ([]CoverDecrypt, error) {
+	var rules CoverDecryptList
+	if err := p.call(ctx, "coverDecrypt", &rules, address); err != nil {
+		return nil, err
+	}
+	if err := validateCoverDecryptRules(rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+
 func (p *jsProvider) NeedsExtraMetadata(drama LibraryDrama) bool {
 	var needed bool
 	return p.quickCall("needsExtraMetadata", &needed, drama) == nil && needed

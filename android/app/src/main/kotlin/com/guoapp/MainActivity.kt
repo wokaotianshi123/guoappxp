@@ -102,6 +102,8 @@ class MainActivity : FlutterActivity() {
     private var thermalHeadroom: Double? = null
     private var deviceChannel: MethodChannel? = null
     private var castChannel: MethodChannel? = null
+    // 玻璃底栏倾斜传感器（从 guoappxpx 移植，#352）。
+    private var dockTilt: DockTilt? = null
     private var cast: DlnaCast? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
@@ -442,6 +444,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         exoPlayer?.dispose()
         exoPlayer = null
+        dockTilt?.dispose()
+        dockTilt = null
         pictureInPictureReceiver?.let { unregisterReceiver(it) }
         pictureInPictureReceiver = null
         super.onDestroy()
@@ -479,8 +483,14 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onPause() {
+        dockTilt?.setResumed(false)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        dockTilt?.setResumed(true)
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
@@ -504,6 +514,10 @@ class MainActivity : FlutterActivity() {
         }
         mediaControls = startupBridge("媒体通知") {
             MediaControls(this, flutterEngine.dartExecutor.binaryMessenger)
+        }
+        // 玻璃底栏倾斜传感器：可选能力，失败不影响其它功能。
+        dockTilt = startupBridge("底栏倾斜") {
+            DockTilt(this, flutterEngine.dartExecutor.binaryMessenger)
         }
         // 人机验证与 TVBox .jar Spider 桥接：只在 Android 上可用。
         webViewBridge = startupBridge("网页验证") {

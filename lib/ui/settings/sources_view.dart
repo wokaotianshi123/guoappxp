@@ -9,7 +9,6 @@ import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import 'custom_sources_view.dart';
 import 'settings_rows.dart';
-import 'source_manager_page.dart';
 
 /// 自定义XBPQ 管理：自己添加的源（MacCMS 站点 / XBPQ 规则）的开关与增删改。
 ///
@@ -62,14 +61,6 @@ class _SourcesViewState extends State<SourcesView> {
     if (mounted) unawaited(_syncCustom());
   }
 
-  Future<void> _openSourceManager() async {
-    await openPage<void>(
-      context,
-      (_) => SourceManagerPage(store: widget.store),
-    );
-    if (mounted) unawaited(_syncCustom());
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
@@ -81,17 +72,6 @@ class _SourcesViewState extends State<SourcesView> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          SettingsCard(
-            children: [
-              SettingsTile(
-                icon: Icons.account_tree_outlined,
-                title: '站源管理',
-                subtitle: '分组、折叠、整组隐藏与校验（含模块与脚本源）',
-                onTap: _openSourceManager,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
           if (customs.isEmpty) ...[
             const _Note('还没有自定义XBPQ。点下面的「管理自定义XBPQ」添加站点地址或爬虫规则。'),
             const SizedBox(height: 12),
