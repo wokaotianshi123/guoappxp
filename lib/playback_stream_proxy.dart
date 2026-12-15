@@ -82,7 +82,8 @@ class PlaybackStreamProxy {
       return url;
     }
     final token = _register(trimmed, headers);
-    return 'http://127.0.0.1:${server.port}/hls/$token';
+    // 扩展名不能省：ExoPlayer 靠它判定 HLS。
+    return 'http://127.0.0.1:${server.port}/hls/$token/index.m3u8';
   }
 
   static bool _isLoopback(String host) =>
