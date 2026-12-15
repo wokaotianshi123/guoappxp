@@ -17,6 +17,7 @@ import 'models.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
+import 'playback_warm_cache.dart';
 import 'playback_recovery.dart';
 import 'playback_stream_proxy.dart';
 
@@ -237,6 +238,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _rates = Future<void>.value();
   int _index;
   int _openedIndex = -1;
+  int _warmedIndex = -1;
   int _generation = 0;
   int _seekSequence = 0;
   bool _loading = true;
@@ -538,6 +540,53 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
+  Future<void> _warmAhead() async {
+    final prefs = store.playbackPreferences;
+    if (_closed || !prefs.preload || !_foreground) return;
+    final index = _index;
+    if (_warmedIndex == index) return;
+    _warmedIndex = index;
+    final source = detail.drama.source;
+    if (!source.startsWith('py:') && !source.startsWith('js:')) return;
+    final ticket = _generation;
+    var primed = false;
+    for (var offset = 0; offset <= 2; offset++) {
+      final target = index + offset;
+      if (target >= detail.episodes.length) break;
+      if (_closed || ticket != _generation) return;
+      try {
+        PlaybackPlan? plan;
+        if (offset == 0 && _plan != null) {
+          plan = _plan;
+        } else {
+          final next = await repository.resolve(
+            detail.drama,
+            detail.episodes[target],
+            quality: _quality,
+            adBlock: false,
+          );
+          await _release(next.session);
+          plan = next;
+          primed = true;
+        }
+        if (plan == null || plan.url.isEmpty || plan.local) continue;
+        await PlaybackWarmCache.instance.warm(plan.url, plan.headers);
+      } catch (_) {
+        continue;
+      }
+    }
+    if (!primed || _closed || ticket != _generation) return;
+    try {
+      final current = await repository.resolve(
+        detail.drama,
+        detail.episodes[index],
+        quality: _quality,
+        adBlock: false,
+      );
+      await _release(current.session);
+    } catch (_) {}
+  }
+
   void _syncPreload() {
     if (_closed) return;
     // 本地已下载的剧集同样要预加载：以前这里因为 `_plan?.local == true` 直接
@@ -549,6 +598,7 @@ class PlaybackSession extends ChangeNotifier {
         !_usable ||
         !_engaged ||
         store.locked ||
+        !store.playbackPreferences.preload ||
         !hasNext) {
       _preloader.clear();
       return;
@@ -1160,6 +1210,7 @@ class PlaybackSession extends ChangeNotifier {
         );
         if (!_current(ticket)) return;
         _openedIndex = index;
+        unawaited(_warmAhead());
         _health.reset();
         await _setRate(_rate);
         if (!_current(ticket)) return;
@@ -1225,6 +1276,7 @@ class PlaybackSession extends ChangeNotifier {
     _plan = plan;
     _bind();
     _openedIndex = index;
+    unawaited(_warmAhead());
     _acceptErrors = true;
     final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
@@ -1275,6 +1327,7 @@ class PlaybackSession extends ChangeNotifier {
       _plan = plan;
       danmaku.setPlan(plan);
     }
+    unawaited(_warmAhead());
     if (previousPlan != null && plan != null) {
       unawaited(_release(previousPlan.session));
     }
@@ -1425,9 +1478,11 @@ class PlaybackSession extends ChangeNotifier {
     var url = plan.url;
     if (!plan.local) {
       try {
+        final prefs = store.playbackPreferences;
         url = await PlaybackStreamProxy.instance.wrap(
           plan.url,
-          enabled: store.playbackPreferences.adBlock,
+          enabled: prefs.adBlock || prefs.preload,
+          filterAds: prefs.adBlock,
           headers: plan.headers,
         );
       } catch (_) {

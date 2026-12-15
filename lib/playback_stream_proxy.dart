@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'playback_warm_cache.dart';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -53,6 +56,7 @@ class PlaybackStreamProxy {
     String url, {
     required bool enabled,
     Map<String, String> headers = const {},
+    bool filterAds = true,
   }) async {
     if (!enabled || disabled) return url;
     final trimmed = url.trim();
@@ -81,7 +85,7 @@ class PlaybackStreamProxy {
       // 端口起不来（极少数受限环境）时退回原地址：宁可没去广告，也不能不能播。
       return url;
     }
-    final token = _register(trimmed, headers);
+    final token = _register(trimmed, headers, filterAds);
     // 扩展名不能省：ExoPlayer 靠它判定 HLS。
     return 'http://127.0.0.1:${server.port}/hls/$token/index.m3u8';
   }
@@ -124,11 +128,19 @@ class PlaybackStreamProxy {
     return head.startsWith('#EXTM3U') || head.contains('#EXTINF');
   }
 
-  String _register(String url, Map<String, String> headers) {
+  String _register(
+    String url,
+    Map<String, String> headers,
+    bool filterAds,
+  ) {
     final key = '$url\x00${_headersKey(headers)}';
     final token = _stableHash(key).toRadixString(16);
     _entries.remove(token);
-    _entries[token] = _ProxyEntry(url, Map<String, String>.of(headers));
+    _entries[token] = _ProxyEntry(
+      url,
+      Map<String, String>.of(headers),
+      filterAds,
+    );
     while (_entries.length > _maxEntries) {
       _entries.remove(_entries.keys.first);
     }
@@ -209,6 +221,14 @@ class PlaybackStreamProxy {
         ? target
         : target.replace(fragment: '');
 
+    final cached = byteRange == null
+        ? PlaybackWarmCache.instance.take(fetchTarget.toString())
+        : null;
+    if (cached != null) {
+      await _writeCached(request, response, cached);
+      return;
+    }
+
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..autoUncompress = false;
@@ -285,7 +305,9 @@ class PlaybackStreamProxy {
       // 展开后每个分片变成带 `?u=<原文件>&br=<len>@<offset>` 的独立地址，
       // 代理按 Range 取对应字节，去广告逻辑照常生效。
       final expanded = expandByteRanges(text, target);
-      final cleaned = _filterAdSegments(expanded, target);
+      final cleaned = entry.filterAds
+          ? _filterAdSegments(expanded, target)
+          : expanded;
       final rewritten = _rewritePlaylist(cleaned, target, token);
       response.headers.contentType = ContentType(
         'application',
@@ -311,6 +333,48 @@ class PlaybackStreamProxy {
   /// 只改写 URI，不动标签语义：`#EXT-X-KEY`、`#EXT-X-MAP` 这类带 `URI="…"`
   /// 的属性也要一起改，否则密钥或初始化分片会绕过代理（虽然多半也能直接取，
   /// 但带鉴权头的源会因此失败）。
+  Future<void> _writeCached(
+    HttpRequest request,
+    HttpResponse response,
+    Uint8List data,
+  ) async {
+    var start = 0;
+    var end = data.length - 1;
+    var partial = false;
+    final range = request.headers.value(HttpHeaders.rangeHeader);
+    if (range != null && range.startsWith('bytes=')) {
+      final spec = range.substring(6).split(',').first.trim();
+      final dash = spec.indexOf('-');
+      if (dash >= 0) {
+        final left = spec.substring(0, dash).trim();
+        final right = spec.substring(dash + 1).trim();
+        if (left.isNotEmpty) start = int.tryParse(left) ?? 0;
+        if (right.isNotEmpty) end = int.tryParse(right) ?? end;
+        partial = true;
+      }
+    }
+    if (start < 0) start = 0;
+    if (end >= data.length) end = data.length - 1;
+    response.headers.contentType = ContentType('video', 'mp2t');
+    response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    if (partial && start <= end) {
+      response.statusCode = HttpStatus.partialContent;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$end/${data.length}',
+      );
+      response.contentLength = end - start + 1;
+      if (request.method == 'GET') {
+        response.add(Uint8List.sublistView(data, start, end + 1));
+      }
+    } else {
+      response.statusCode = HttpStatus.ok;
+      response.contentLength = data.length;
+      if (request.method == 'GET') response.add(data);
+    }
+    await response.close();
+  }
+
   String _rewritePlaylist(String text, Uri base, String token) {
     final buffer = StringBuffer();
     for (final line in const LineSplitter().convert(text)) {
@@ -561,9 +625,10 @@ class PlaybackStreamProxy {
 }
 
 class _ProxyEntry {
-  const _ProxyEntry(this.url, this.headers);
+  const _ProxyEntry(this.url, this.headers, this.filterAds);
   final String url;
   final Map<String, String> headers;
+  final bool filterAds;
 }
 
 class _Segment {

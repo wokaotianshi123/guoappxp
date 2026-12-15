@@ -175,9 +175,11 @@ class _ChoicePanel<T> extends StatelessWidget {
       children: [
         Text(
           title,
-          style: (television ? text.headlineSmall : text.titleLarge)?.copyWith(
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: (television ? text.headlineSmall : text.titleMedium)?.copyWith(
             fontWeight: FontWeight.w700,
-            fontSize: television || form == FormFactor.phone ? null : 17,
+            fontSize: television ? null : 18,
           ),
         ),
         Text(
