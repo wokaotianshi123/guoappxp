@@ -4,59 +4,54 @@ const hongguoSourceId = 'hongguo';
 
 bool validSourceId(String id) => RegExp(r'^[a-z0-9_-]{1,64}$').hasMatch(id);
 
-/// 站源类目：站源管理页的默认分组、站源菜单的默认分段按它归类，与
-/// guoappcheng 的四分类同口径——短剧类 / 视频类 / 黄果类 / 成人类。黄果类
-/// 优先于内容类型（黄果系入口自成一类，不与短剧类、视频类混），其余按内容
-/// 归类，认不出的归「其他站源」。用户在站源管理里改过分组后以自定义分组为准。
+/// 站源分组：站源管理页的默认分组、站源菜单的默认分段、模块页的分组都按
+/// 「来源类型」归类——小果模块 / XBPQ / JS 沙箱 / PY 沙箱 / 订阅源。不再按
+/// 短剧 / 视频 / 黄果 / 成人这些内容类目分；用户在站源管理里改过分组后以
+/// 自定义分组为准。
 abstract final class SourceClass {
-  static const shortDrama = 'shortDrama';
-  static const video = 'video';
-  static const huangguo = 'huangguo';
-  static const adult = 'adult';
+  /// 通过「自定义模块」安装的模块源，以及随包内置的源（含网盘分享）。
+  static const module = 'module';
 
-  /// 用户在「自定义XBPQ」里自己添加的源（MacCMS 站点 / XBPQ 规则），
-  /// 与模块安装的源分开成组；本机没加过这类源时整组不出现。
+  /// 用户在「自定义XBPQ」里自己添加的源（MacCMS 站点 / XBPQ 规则）。
   static const xbpq = 'xbpq';
 
-  /// JS 沙箱里导入的脚本源（`js:` 前缀）。与 XBPQ 一样属于「谁用谁配」的
-  /// 本机内容，独立成组，避免和内核站源混在一起被当成内置源。
+  /// JS 沙箱里导入的脚本源（`js:` 前缀）。
   static const jsSandbox = 'js';
 
   /// PY 沙箱里导入的 Python 源（`py:` 前缀）。
   static const pySandbox = 'py';
+
+  /// 饭太硬 / TVBox 订阅导入的源（`tvbox_` 前缀），独立成组。
+  static const subscription = 'subscription';
+
+  /// 历史内容类目：仅为兼容旧版持久化的分组配置保留，不再作为默认分组产生。
+  static const shortDrama = 'shortDrama';
+  static const video = 'video';
+  static const huangguo = 'huangguo';
+  static const adult = 'adult';
   static const other = 'other';
 
-  /// 界面分段顺序。类目以外的自定义类目排在后面。
+  /// 界面分段顺序。分组以外的自定义分组排在后面。
   static const order = [
-    shortDrama,
-    video,
-    huangguo,
-    adult,
+    module,
     xbpq,
     jsSandbox,
     pySandbox,
-    other,
+    subscription,
   ];
 
   static String labelOf(String key) => switch (key) {
+    module => '小果模块',
+    xbpq => 'XBPQ',
+    jsSandbox => 'JS 沙箱',
+    pySandbox => 'PY 沙箱',
+    subscription => '订阅源',
     shortDrama => '短剧类',
     video => '视频类',
     huangguo => '黄果类',
     adult => '成人类',
-    xbpq => 'XBPQ',
-    jsSandbox => 'JS 沙箱',
-    pySandbox => 'PY 沙箱',
     other => '其他站源',
     _ => key,
-  };
-
-  /// 把清单里的类目写法归一（shortdrama / ShortDrama 都算短剧类）。
-  static String? normalize(String raw) => switch (raw.trim().toLowerCase()) {
-    'shortdrama' => shortDrama,
-    'video' => video,
-    'huangguo' => huangguo,
-    'adult' => adult,
-    _ => null,
   };
 
   static int rankOf(String key) {
@@ -65,82 +60,19 @@ abstract final class SourceClass {
   }
 }
 
-/// 黄果类成员：黄果系入口（AI/旧版/视频）+ 黄豆/野果/剧果。与 guoappcheng 的
-/// 站源表一致——它们优先级高于内容类型，自成一类。
-///
-/// 为什么认标识而不是认清单的 category/family：商店清单里红果也写着
-/// "family": "huangguo"（同一套 App 系谱），而黄豆这些的 category 写的是
-/// shortDrama。只有标识能表达「界面上的黄果类」。
-const _huangguoClasses = <String>{
-  'huangguo-video',
-  'huangguoai',
-  'cloudfront',
-  'huangdou',
-  'yeguo',
-  'huangju',
-};
+/// 饭太硬 / TVBox 订阅源由核心动态注册，标识形如 `tvbox_<key>_<hash>`。
+bool isSubscriptionId(String id) => id.startsWith('tvbox_');
 
-/// 没写类目的老模块按站源标识归类（口径照搬 guoappcheng）。新模块在清单里
-/// 声明 category/family 后以清单为准，这张表只是兜底，不再往里面加新源。
-const _legacyClasses = <String, String>{
-  'hongguo': SourceClass.shortDrama,
-  'dsd': SourceClass.shortDrama,
-  'yaguo': SourceClass.shortDrama,
-  'maoguo': SourceClass.shortDrama,
-  'fanguo': SourceClass.shortDrama,
-  'heguo': SourceClass.shortDrama,
-  'xingguo': SourceClass.shortDrama,
-  'huaguo': SourceClass.shortDrama,
-  'wangguo': SourceClass.shortDrama,
-  'wuguo': SourceClass.shortDrama,
-  'jinguoduanju': SourceClass.shortDrama,
-  'faguo': SourceClass.video,
-  'guipian': SourceClass.video,
-  'hanxiaoquan': SourceClass.video,
-  'ikanbot': SourceClass.video,
-  'sorani': SourceClass.video,
-  'yingshigongchang': SourceClass.video,
-  '360zy': SourceClass.video,
-  'modu': SourceClass.video,
-  'dytt': SourceClass.video,
-  'shandian': SourceClass.video,
-  'hongniu': SourceClass.video,
-  'niuniuzy': SourceClass.video,
-  'wsyzy': SourceClass.video,
-  'dongpiandi': SourceClass.video,
-  'beabox': SourceClass.video,
-  'heitao': SourceClass.video,
-  'hanime1': SourceClass.adult,
-  'missav': SourceClass.adult,
-  'zy155': SourceClass.adult,
-  'yutu': SourceClass.adult,
-  'fanhao': SourceClass.adult,
-  'lsbzy': SourceClass.adult,
-  'hsck': SourceClass.adult,
-  'danaizi': SourceClass.adult,
-  'jkun': SourceClass.adult,
-  'lebo': SourceClass.adult,
-  'senlin': SourceClass.adult,
-  'doudou': SourceClass.adult,
-  'didi': SourceClass.adult,
-  'heiliao': SourceClass.adult,
-  'taohua': SourceClass.adult,
-  'souav': SourceClass.adult,
-  'ckzy': SourceClass.adult,
-  'aosika': SourceClass.adult,
-};
-
-/// 站源 / 模块属于哪个类目。站源菜单、模块的「已安装」分段都用这一份判定，
-/// 保证两边把同一个源放进同一类：自定义XBPQ 的源自成一组；黄果类成员按标识
-/// 恒定归黄果类；其余以清单的 category/family 为准，没写的按标识查老表。
+/// 站源 / 模块属于哪个分组。站源菜单、站源管理页、模块的「已安装」分段都用
+/// 这一份判定，按来源类型归类：脚本源按 `js:` / `py:` 前缀，自定义规则源按
+/// `custom:`，订阅源按 `tvbox_`，其余（模块源与随包内置源，含网盘分享）统一
+/// 归到小果模块。清单里的 category 只作展示，不再决定分组。
 String sourceClassOf(String id, {String category = ''}) {
   if (SourceSite.isJsId(id)) return SourceClass.jsSandbox;
   if (SourceSite.isPyId(id)) return SourceClass.pySandbox;
   if (SourceSite.isCustomId(id)) return SourceClass.xbpq;
-  if (_huangguoClasses.contains(id)) return SourceClass.huangguo;
-  return SourceClass.normalize(category) ??
-      _legacyClasses[id] ??
-      SourceClass.other;
+  if (isSubscriptionId(id)) return SourceClass.subscription;
+  return SourceClass.module;
 }
 
 class SourceSite {
@@ -213,9 +145,7 @@ class SourceSite {
   String get groupName => groupLabel.isEmpty ? name : groupLabel;
   String get entryName => entryLabel.isEmpty ? name : entryLabel;
 
-  /// 菜单分段用的类目：在「自定义XBPQ」里添加的源自成一组；黄果类成员按标识
-  /// 恒定归黄果类；其余以清单声明的 category/family 为准，没声明的按标识查
-  /// 老表，都不认的归「其他站源」。
+  /// 菜单分段用的分组键：按来源类型归类（小果模块 / XBPQ / JS / PY / 订阅源）。
   String get classKey => sourceClassOf(id, category: category);
 
   static List<SourceSite> _installed = const [];
@@ -340,8 +270,8 @@ class SourceGroup {
     ];
   }
 
-  /// 按站源类目分段：类目顺序固定（短剧类 → 视频类 → 黄果类 → 成人类 →
-  /// 其他站源），空类目不出现；只有一个类目时调用方可以不画标题。
+  /// 按来源类型分段：顺序固定（小果模块 → XBPQ → JS → PY → 订阅源），空组不
+  /// 出现；只有一个组时调用方可以不画标题。
   static List<SourceGroup> byClass(Iterable<SourceSite> sources) {
     final buckets = <String, List<SourceSite>>{};
     for (final source in sources) {

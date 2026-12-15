@@ -15,6 +15,7 @@ import '../modules/modules_page.dart';
 import '../netdisk/netdisk_page.dart';
 import '../settings/js_sandbox_page.dart';
 import '../settings/py_sandbox_page.dart';
+import '../settings/source_manager_page.dart';
 import '../settings/sources_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
@@ -69,6 +70,11 @@ class MinePage extends StatelessWidget {
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
+  /// 站源管理：模块源、XBPQ、JS / PY 沙箱源与订阅源统一在这里整理、折叠和
+  /// 校验。原先藏在发现页站源菜单和各管理页里，现在收进「我的」独立成入口。
+  void _openSourceManager(BuildContext context) =>
+      openPage<void>(context, (_) => SourceManagerPage(store: store));
+
   /// 自定义XBPQ 入口：内置站源的开关与自定义源管理。原来这一项叫「站源」，
   /// 还兼着模块商店的入口；模块独立之后按实际内容改名。
   void _openSources(BuildContext context) =>
@@ -120,6 +126,11 @@ class MinePage extends StatelessWidget {
       icon: Icons.headphones_rounded,
       title: '听书',
       onTap: () => _openAudiobook(context),
+    ),
+    _Entry(
+      icon: Icons.account_tree_outlined,
+      title: '站源管理',
+      onTap: () => _openSourceManager(context),
     ),
     _Entry(
       icon: Icons.extension_outlined,
@@ -253,6 +264,12 @@ class MinePage extends StatelessWidget {
         title: '听书',
         subtitle: '找书、书架与收听历史',
         onTap: () => _openAudiobook(context),
+      ),
+      _TelevisionEntry(
+        icon: Icons.account_tree_outlined,
+        title: '站源管理',
+        subtitle: '分组、开关与站源校验',
+        onTap: () => _openSourceManager(context),
       ),
       _TelevisionEntry(
         icon: Icons.extension_outlined,

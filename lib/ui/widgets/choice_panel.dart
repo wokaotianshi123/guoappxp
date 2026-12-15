@@ -61,6 +61,7 @@ Future<T?> showChoicePanel<T>({
   List<ChoiceGroup<T>>? groups,
   List<ChoiceAction> actions = const [],
   ChoiceAction? action,
+  bool inlineActions = false,
 }) {
   final form = AppScope.formFactorOf(context);
   Widget panel(BuildContext context) => _ChoicePanel<T>(
@@ -70,6 +71,7 @@ Future<T?> showChoicePanel<T>({
     groups: groups,
     // 老调用点仍用单个 action，这里并进同一行按钮里。
     actions: [?action, ...actions],
+    inlineActions: inlineActions,
     selected: selected,
     columns: switch (form) {
       FormFactor.phone => grid.phone,
@@ -152,17 +154,21 @@ class _ChoicePanel<T> extends StatelessWidget {
     required this.selected,
     required this.columns,
     required this.actions,
+    required this.inlineActions,
     this.groups,
   });
   final FormFactor form;
   final String title;
   final List<ChoiceOption<T>> options;
 
-  /// 分段展示的选项（站源菜单按类目分段时传入）；为空时用扁平的 [options]。
+  /// 分段展示的选项（站源菜单按来源类型分段时传入）；为空时用扁平的 [options]。
   final List<ChoiceGroup<T>>? groups;
   final T? selected;
   final int columns;
   final List<ChoiceAction> actions;
+
+  /// 为 true 时桌面 / 电视也把操作按钮放到标题同一行。
+  final bool inlineActions;
 
   @override
   Widget build(BuildContext context) {
@@ -191,13 +197,13 @@ class _ChoicePanel<T> extends StatelessWidget {
       ],
     );
     // 附加操作：手机只显示图标，其余形态带上文字。
-    // 电视和桌面把按钮放到第二行，标题与数量独占第一行，避免挤在一起；
-    // 按钮从左到右参与遥控/键盘焦点遍历（第二行 → 下方网格），焦点不丢失。
+    // 电视和桌面默认把按钮放到第二行，标题与数量独占第一行，避免挤在一起；
+    // 站源菜单这类只有单个入口的面板用 inlineActions 让按钮回到标题同一行。
     final actionWidgets = [
       for (final action in actions) _actionRing(context, action),
     ];
-    final twoRowHeader =
-        form == FormFactor.television || form == FormFactor.window;
+    final twoRowHeader = !inlineActions &&
+        (form == FormFactor.television || form == FormFactor.window);
     final Widget header = twoRowHeader
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,

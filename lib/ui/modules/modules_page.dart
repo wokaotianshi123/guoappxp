@@ -33,9 +33,6 @@ class ModulesPage extends StatefulWidget {
   State<ModulesPage> createState() => _ModulesPageState();
 }
 
-/// 没有声明类目的老模块在「已安装」里归到这一段的末尾。
-const _unclassified = '未分类';
-
 ModuleIndexEntry? _updateFor(SourceModule module, ModuleIndexEntry? entry) =>
     entry != null &&
         module.error.isEmpty &&
@@ -602,20 +599,12 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
-  /// 模块在「站源管理」里的分组键：优先用户指定的分组，其次按站源类目，
-  /// 认不出类目的老模块再退回清单里的中文类目名。
+  /// 模块在「站源管理」里的分组键：优先用户指定的分组，其余按来源类型。
+  /// 模块恒归小果模块组，与站源菜单、站源管理页同一口径。
   String _moduleGroupKey(SourceModule module, SourceLayout layout) {
     final assigned = layout.assignments[module.id];
     if (assigned != null) return assigned;
-    final site = SourceSite.byId(module.id);
-    if (site.classKey != SourceClass.other || site.category.isNotEmpty) {
-      return site.classKey;
-    }
-    final label = module.classLabel;
-    for (final key in SourceClass.order) {
-      if (SourceClass.labelOf(key) == label) return key;
-    }
-    return label.isEmpty ? _unclassified : label;
+    return SourceSite.byId(module.id).classKey;
   }
 
   String _hiddenDetail(List<SourceModule> modules) {

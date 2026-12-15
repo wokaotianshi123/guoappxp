@@ -36,17 +36,17 @@ void main() {
     final store = await openStore();
     final repository = FakeRepository();
     await store.saveSourceLayout(
-      SourceLayout.empty.withCollapsed(SourceClass.shortDrama, true),
+      SourceLayout.empty.withCollapsed(SourceClass.module, true),
     );
 
     await _pump(tester, store: store, repository: repository);
     // 折叠后组里的源不再占列表位置。
-    expect(find.text('短剧类'), findsOneWidget);
+    expect(find.text('小果模块'), findsOneWidget);
     expect(find.text('红果'), findsNothing);
 
-    await tester.tap(find.text('短剧类'));
+    await tester.tap(find.text('小果模块'));
     await tester.pumpAndSettle();
-    expect(store.sourceLayout.isCollapsed(SourceClass.shortDrama), isFalse);
+    expect(store.sourceLayout.isCollapsed(SourceClass.module), isFalse);
     expect(find.text('红果'), findsOneWidget);
 
     // 标题行右侧的开关是整组开关；关掉后组内源全部按单个开关记录隐藏。

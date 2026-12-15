@@ -119,15 +119,12 @@ class SourceModule {
       idjCapabilities.contains('authQrPoll');
   bool get idjWebLogin => idjLoginUrl.trim().isNotEmpty;
 
-  /// 类目：清单声明优先，没写的老模块按站源标识兜底——与站源菜单同一份判定
-  /// （`sourceClassOf`），内置模块因此也能落进短剧类 / 视频类 / 成人类。
+  /// 分组键：与站源菜单、站源管理页同一份判定（`sourceClassOf`），模块恒归
+  /// 小果模块组。
   String get classKey => sourceClassOf(id, category: category);
 
-  /// 类目显示名；认不出（或其他站源）时返回空，界面上归到「未分类」。
-  String get classLabel {
-    final key = classKey;
-    return key == SourceClass.other ? '' : SourceClass.labelOf(key);
-  }
+  /// 分组显示名。
+  String get classLabel => SourceClass.labelOf(classKey);
 }
 
 /// 描述模块的动态域名权限，安装页与详情页共用同一段文案。
