@@ -215,6 +215,7 @@ class PyContract {
     String url,
     Map<String, String> headers,
     bool parse,
+    String decryptionKey,
     String danmakuId,
     List<String> danmakuUrls,
   })
@@ -237,6 +238,13 @@ class PyContract {
         intValue(result['parse']) == 1 ||
         result['jx'] == true ||
         intValue(result['jx']) == 1;
+    // CENC 内容密钥：红果系 py 蜘蛛在直通分支把 32 位 hex 密钥放在
+    // `decryptionKey`。JS 桥接已透传该字段，PY 桥接此前只取了 url/header，
+    // 密钥被丢掉，播放器拿到加密流却解不开 → Error decoding audio。
+    // 口径与 catpaw_js_runtime.dart 一致：小写、校验 32 位 hex，非法即忽略。
+    final rawKey = _text(result['decryptionKey']).toLowerCase();
+    final decryptionKey =
+        RegExp(r'^[0-9a-f]{32}$').hasMatch(rawKey) ? rawKey : '';
     // 弹幕：蜘蛛有两种写法——直接给地址字符串，或给 `[{name, url}]` 列表
     // （红果系 `_DM_IN_PLAYER = "list"` 就是列表，并支持多条线路）。
     final danmakuId = _text(result['danmakuId']);
@@ -263,6 +271,7 @@ class PyContract {
       url: url,
       headers: headers,
       parse: parse,
+      decryptionKey: decryptionKey,
       danmakuId: danmakuId,
       danmakuUrls: danmakuUrls,
     );

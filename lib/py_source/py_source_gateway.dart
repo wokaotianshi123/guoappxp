@@ -254,6 +254,7 @@ class PySourceGateway {
       url: plan.url,
       directUrl: plan.url,
       headers: plan.headers,
+      decryptionKey: plan.decryptionKey,
       quality: quality,
       session: 'py:${pySourceScriptId(source)}',
       danmakuId: danmakuId,
