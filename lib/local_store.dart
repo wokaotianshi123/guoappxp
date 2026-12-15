@@ -14,6 +14,7 @@ import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
+import 'source_management.dart';
 import 'theme_color.dart';
 
 const _usersFile = LocalFiles.marker;
@@ -538,6 +539,56 @@ class LocalStore extends ChangeNotifier {
       if (epoch != _epoch) throw StateError('当前用户已变更，请重试');
       final merged = {...order, ...sourceOrder}.take(100).toList();
       await _saveSettings({..._settings, 'sourceOrder': merged});
+    });
+  }
+
+  /// 站源分组配置（改名 / 顺序 / 归属 / 折叠）。和站源开关一样属于本机偏好，
+  /// 只有管理员能改；普通用户看到的始终是管理员整理好的分组。
+  SourceLayout get sourceLayout =>
+      SourceLayout.fromJson(_settings['sourceLayout']);
+
+  Future<void> saveSourceLayout(SourceLayout layout) {
+    final epoch = _epoch;
+    return _queue(() async {
+      _requireAdmin();
+      if (epoch != _epoch) throw StateError('当前用户已变更，请重试');
+      await _saveSettings({..._settings, 'sourceLayout': layout.toJson()});
+    });
+  }
+
+  /// 折叠只是查看方式，不涉及站源开关，普通用户也能改；分组改名 / 归属 / 顺序
+  /// 仍走 [saveSourceLayout]，只有管理员能改。
+  Future<void> setSourceGroupCollapsed(String group, bool collapsed) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError('当前用户已变更，请重试');
+      final layout = sourceLayout.withCollapsed(group, collapsed);
+      await _saveSettings({..._settings, 'sourceLayout': layout.toJson()});
+    });
+  }
+
+  /// 一次切换整组站源。整组隐藏就是把这组源逐个关掉，仍然走同一份
+  /// `sourceSwitches`，发现、搜索、追剧等处不需要再认一套「整组隐藏」状态。
+  Future<void> setSourcesEnabled(Iterable<String> sources, bool enabled) {
+    final ids = <String>{};
+    for (final source in sources) {
+      if (SourceSite.isCustomId(source) ||
+          SourceSite.isJsId(source) ||
+          SourceSite.isPyId(source) ||
+          SourceSite.isAvailable(source)) {
+        ids.add(source);
+      }
+    }
+    if (ids.isEmpty) return Future.value();
+    final epoch = _epoch;
+    return _queue(() async {
+      _requireAdmin();
+      if (epoch != _epoch) throw StateError('当前用户已变更，请重试');
+      final switches = {
+        ..._map(_settings['sourceSwitches']),
+        for (final id in ids) id: enabled,
+      };
+      await _saveSettings({..._settings, 'sourceSwitches': switches});
     });
   }
 
@@ -1249,6 +1300,7 @@ class LocalStore extends ChangeNotifier {
       'televisionRecommend': televisionRecommend,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
+      'sourceLayout': _map(_settings['sourceLayout']),
       'modules': modules.where(validSourceId).toSet().toList(),
       'libraries': libraries,
     });
@@ -1316,6 +1368,29 @@ class LocalStore extends ChangeNotifier {
         throw const FormatException('备份模块列表无效');
       }
     }
+    if (data['sourceLayout'] case final Object layout) {
+      if (layout is! Map) {
+        throw const FormatException('备份站源分组无效');
+      }
+      bool stringMap(Object? value, int limit) =>
+          value == null ||
+          (value is Map &&
+              value.length <= limit &&
+              value.entries.every(
+                (entry) => entry.key is String && entry.value is String,
+              ));
+      bool stringList(Object? value, int limit) =>
+          value == null ||
+          (value is List &&
+              value.length <= limit &&
+              value.every((item) => item is String));
+      if (!stringMap(layout['names'], 100) ||
+          !stringMap(layout['assignments'], 500) ||
+          !stringList(layout['order'], 100) ||
+          !stringList(layout['collapsed'], 100)) {
+        throw const FormatException('备份站源分组无效');
+      }
+    }
     final libraries = data['libraries'] as Map;
     for (final profile in profiles) {
       final library = libraries[profile.id] as Map;
@@ -1378,6 +1453,7 @@ class LocalStore extends ChangeNotifier {
         if (data['sourceSwitches'] case final Map switches)
           'sourceSwitches': switches,
         if (data['sourceOrder'] case final List order) 'sourceOrder': order,
+        if (data['sourceLayout'] case final Map layout) 'sourceLayout': layout,
         if (data['blurCoversLaunch'] case final String mode)
           'blurCoversLaunch': mode
         else if (data['blurCoversOnLaunch'] case final bool launch)

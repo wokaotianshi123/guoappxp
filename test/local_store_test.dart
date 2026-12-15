@@ -8,6 +8,7 @@ import 'package:duanju_app/local_snapshot.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
+import 'package:duanju_app/source_management.dart';
 import 'package:duanju_app/theme_color.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
@@ -438,14 +439,26 @@ void main() {
       installSourceFixture();
       final store = await _open();
       await store.setSourceEnabled('hongguo', false);
+      await store.saveSourceLayout(
+        SourceLayout.empty
+            .withName('group:1', '常用')
+            .withAssignment('hongguo', 'group:1'),
+      );
       final backup = jsonDecode(await store.exportBackup()) as Map;
       expect(backup['sourceSwitches'], {'hongguo': false});
+      expect(backup['sourceLayout'], isA<Map>());
 
       await store.setSourceEnabled('hongguo', true);
+      await store.saveSourceLayout(SourceLayout.empty);
       await store.importBackup(jsonEncode(backup));
 
       final restarted = await restartStore(store);
       expect(restarted.sourceEnabled('hongguo'), isFalse);
+      expect(restarted.sourceLayout.nameOf('group:1'), '常用');
+      expect(
+        restarted.sourceLayout.keyOf(SourceSite.byId('hongguo')),
+        'group:1',
+      );
     });
 
     test('the backed up module list is offered once after a restore', () async {
@@ -756,6 +769,49 @@ void main() {
     await store.setSourceEnabled(customId, false);
     expect(store.sourceEnabled(customId), isFalse);
     expect(store.sources.map((site) => site.id), isNot(contains(customId)));
+  });
+
+  test('source groups and whole-group switches survive a restart', () async {
+    final store = await _open();
+    const first = 'custom:0123456789abcdef';
+    const second = 'custom:fedcba9876543210';
+    await store.syncCustomSources([
+      CustomSourceSite(
+        id: first,
+        name: '常用源',
+        base: 'https://example.com',
+        rule: '{}',
+      ),
+      CustomSourceSite(
+        id: second,
+        name: '备用源',
+        base: 'https://example.org',
+        rule: '{}',
+      ),
+    ]);
+    final layout = SourceLayout.empty
+        .withName('group:1', '常用短剧')
+        .withAssignment(first, 'group:1')
+        .withAssignment(second, 'group:1')
+        .withCollapsed('group:1', true);
+    await store.saveSourceLayout(layout);
+    expect(store.sourceLayout.nameOf('group:1'), '常用短剧');
+    expect(store.sourceLayout.keyOf(SourceSite.byId(first)), 'group:1');
+    expect(store.sourceLayout.isCollapsed('group:1'), isTrue);
+
+    // 整组隐藏就是一次性关掉组里的源，发现 / 搜索仍只认 sourceEnabled。
+    await store.setSourcesEnabled([first, second], false);
+    expect(store.sourceEnabled(first), isFalse);
+    expect(store.sourceEnabled(second), isFalse);
+    expect(store.sources.map((site) => site.id), isNot(contains(first)));
+
+    final restarted = await restartStore(store);
+    expect(restarted.sourceLayout.nameOf('group:1'), '常用短剧');
+    expect(restarted.sourceLayout.isCollapsed('group:1'), isTrue);
+    expect(restarted.sourceEnabled(first), isFalse);
+    await restarted.setSourcesEnabled([first, second], true);
+    expect(restarted.sourceEnabled(first), isTrue);
+    expect(restarted.sources.map((site) => site.id), contains(first));
   });
 
   test('erasing all data clears preferences and blocks later writes', () async {

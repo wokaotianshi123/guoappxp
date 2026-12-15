@@ -4,9 +4,10 @@ const hongguoSourceId = 'hongguo';
 
 bool validSourceId(String id) => RegExp(r'^[a-z0-9_-]{1,64}$').hasMatch(id);
 
-/// 站源类目：站源菜单、站源管理页按它分段，与 guoappcheng 的四分类同口径——
-/// 短剧类 / 视频类 / 黄果类 / 成人类。黄果类优先于内容类型（黄果系入口自成
-/// 一类，不与短剧类、视频类混），其余按内容归类，认不出的归「其他站源」。
+/// 站源类目：站源管理页的默认分组、站源菜单的默认分段按它归类，与
+/// guoappcheng 的四分类同口径——短剧类 / 视频类 / 黄果类 / 成人类。黄果类
+/// 优先于内容类型（黄果系入口自成一类，不与短剧类、视频类混），其余按内容
+/// 归类，认不出的归「其他站源」。用户在站源管理里改过分组后以自定义分组为准。
 abstract final class SourceClass {
   static const shortDrama = 'shortDrama';
   static const video = 'video';

@@ -9,6 +9,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import 'custom_sources_view.dart';
 import 'settings_rows.dart';
+import 'source_manager_page.dart';
 
 /// 自定义XBPQ 管理：自己添加的源（MacCMS 站点 / XBPQ 规则）的开关与增删改。
 ///
@@ -49,16 +50,22 @@ class _SourcesViewState extends State<SourcesView> {
     }
   }
 
-  Future<void> _toggle(String id, bool value) => saveSetting(
-    context,
-    () => widget.store.setSourceEnabled(id, value),
-  );
+  Future<void> _toggle(String id, bool value) =>
+      saveSetting(context, () => widget.store.setSourceEnabled(id, value));
 
   Future<void> _openManager() async {
     final repository = AppScope.of(context).repository;
     await openPage<void>(
       context,
       (_) => CustomSourcesPage(repository: repository, store: widget.store),
+    );
+    if (mounted) unawaited(_syncCustom());
+  }
+
+  Future<void> _openSourceManager() async {
+    await openPage<void>(
+      context,
+      (_) => SourceManagerPage(store: widget.store),
     );
     if (mounted) unawaited(_syncCustom());
   }
@@ -74,6 +81,17 @@ class _SourcesViewState extends State<SourcesView> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
+          SettingsCard(
+            children: [
+              SettingsTile(
+                icon: Icons.account_tree_outlined,
+                title: '站源管理',
+                subtitle: '分组、折叠、整组隐藏与校验（含模块与脚本源）',
+                onTap: _openSourceManager,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           if (customs.isEmpty) ...[
             const _Note('还没有自定义XBPQ。点下面的「管理自定义XBPQ」添加站点地址或爬虫规则。'),
             const SizedBox(height: 12),
@@ -105,7 +123,8 @@ class _SourcesViewState extends State<SourcesView> {
           const SizedBox(height: 12),
           const _Note(
             '关闭的源不在发现、搜索、追剧、观看记录和下载中显示，记录保留，重新开启后恢复。'
-            '模块安装的站源不在这里显示，开关在「我的 › 自定义模块 › 已安装」里。',
+            '模块安装的站源不在这里显示，开关在「我的 › 自定义模块 › 已安装」里；'
+            '分组、折叠和校验统一在「站源管理」里。',
           ),
         ],
       );

@@ -42,6 +42,24 @@ const List<CustomSourceImportPreset> customSourceImportPresets = [
   ),
 ];
 
+/// 打开单个自定义源的编辑对话框。返回 true 表示有改动（已写进核心），
+/// 调用方需要重新同步 [LocalStore.customSources]。
+///
+/// 站源管理页的「调试 / 编辑」跳到这里，避免只能整页打开「自定义XBPQ」。
+Future<bool?> editCustomSource(
+  BuildContext context, {
+  required AppRepository repository,
+  required LocalStore store,
+  required CustomSourceSite existing,
+}) => showDialog<bool>(
+  context: context,
+  builder: (_) => _CustomSourceEditor(
+    repository: repository,
+    store: store,
+    existing: existing,
+  ),
+);
+
 /// 自定义站源管理页。
 ///
 /// 任何用户都可以新增、编辑、删除符合 MacCMS 模板的站点地址，或直接粘贴

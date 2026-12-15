@@ -10,9 +10,13 @@ import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_account.dart';
+import '../../source_management.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
+import '../settings/source_manager_page.dart';
+import '../shell/app_shell.dart';
+import '../widgets/source_group_header.dart';
 import 'module_install.dart';
 import 'idj_account_dialog.dart';
 import '../settings/source_account_view.dart';
@@ -436,6 +440,29 @@ class _ModulesPageState extends State<ModulesPage>
     });
   }
 
+  /// 整组显示 / 隐藏：把组内所有模块一次性开关，和单个开关共用一份记录。
+  Future<void> _toggleGroup(List<SourceModule> modules, bool value) {
+    final repository = _repository;
+    return saveSetting(context, () async {
+      await _store.setSourcesEnabled([
+        for (final module in modules) module.id,
+      ], value);
+      if (!value && repository.supportsDownloads) {
+        for (final module in modules) {
+          await repository.controlDownloads('pauseSource', id: module.id);
+        }
+      }
+    });
+  }
+
+  Future<void> _setCollapsed(String key, bool value) =>
+      saveSetting(context, () => _store.setSourceGroupCollapsed(key, value));
+
+  Future<void> _openSourceManager() async {
+    await openPage<void>(context, (_) => SourceManagerPage(store: _store));
+    if (mounted) await _refresh();
+  }
+
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
     builder: (_) => _ModuleDialog(
@@ -532,17 +559,14 @@ class _ModulesPageState extends State<ModulesPage>
         const _Note('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。'),
       ]);
     }
-    // 装的模块一多，一长串列表很难找：按清单里的类目分段（短剧类 / 视频类 /
-    // 黄果类 / 成人类），没有类目声明的老模块放最后一段。
+    // 分组以「站源管理」里的配置为准：用户可以把模块挪进自定义分组、改名、
+    // 折叠整组。没改过的模块按清单类目自动分组，和站源菜单同一口径。
+    final layout = _store.sourceLayout;
     final groups = <String, List<SourceModule>>{};
     for (final module in modules) {
-      final label = module.classLabel.isEmpty
-          ? _unclassified
-          : module.classLabel;
-      (groups[label] ??= []).add(module);
+      (groups[_moduleGroupKey(module, layout)] ??= []).add(module);
     }
-    final labels = groups.keys.toList()
-      ..sort((a, b) => _classRank(a).compareTo(_classRank(b)));
+    final labels = layout.arrangeKeys(groups.keys);
     final reorderable =
         modules.length > 1 &&
         _store.profile.admin &&
@@ -552,32 +576,54 @@ class _ModulesPageState extends State<ModulesPage>
     if (labels.length <= 1 && reorderable) {
       return _reorderable(modules, header, card);
     }
+    final editable = _store.profile.admin && !_store.locked;
     return _list([
       ...header,
       for (final label in labels) ...[
         if (labels.length > 1)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: SectionHeader(
-              title: '$label · ${groups[label]!.length}',
-              padding: EdgeInsets.zero,
+          SourceGroupHeader(
+            name: layout.nameOf(label),
+            count: groups[label]!.length,
+            collapsed: layout.isCollapsed(label),
+            detail: _hiddenDetail(groups[label]!),
+            value: groups[label]!.every(
+              (module) => _store.sourceEnabled(module.id),
             ),
+            onToggle: editable
+                ? (value) => _toggleGroup(groups[label]!, value)
+                : null,
+            onToggleCollapsed: _store.locked
+                ? null
+                : () => _setCollapsed(label, !layout.isCollapsed(label)),
           ),
-        for (final module in groups[label]!) card(module),
+        if (labels.length <= 1 || !layout.isCollapsed(label))
+          for (final module in groups[label]!) card(module),
       ],
     ]);
   }
 
-  /// 已安装列表的分段顺序：与站源菜单同一套类目，未分类排最后。
-  int _classRank(String label) {
-    final order = [
-      for (final key in SourceClass.order)
-        if (key != SourceClass.xbpq && key != SourceClass.other)
-          SourceClass.labelOf(key),
-      _unclassified,
-    ];
-    final index = order.indexOf(label);
-    return index < 0 ? order.length : index;
+  /// 模块在「站源管理」里的分组键：优先用户指定的分组，其次按站源类目，
+  /// 认不出类目的老模块再退回清单里的中文类目名。
+  String _moduleGroupKey(SourceModule module, SourceLayout layout) {
+    final assigned = layout.assignments[module.id];
+    if (assigned != null) return assigned;
+    final site = SourceSite.byId(module.id);
+    if (site.classKey != SourceClass.other || site.category.isNotEmpty) {
+      return site.classKey;
+    }
+    final label = module.classLabel;
+    for (final key in SourceClass.order) {
+      if (SourceClass.labelOf(key) == label) return key;
+    }
+    return label.isEmpty ? _unclassified : label;
+  }
+
+  String _hiddenDetail(List<SourceModule> modules) {
+    final hidden = modules
+        .where((module) => !_store.sourceEnabled(module.id))
+        .length;
+    if (hidden == 0) return '';
+    return hidden == modules.length ? '整组已隐藏' : '$hidden 个已隐藏';
   }
 
   Widget _catalogTab({required bool bundled}) {
@@ -713,6 +759,12 @@ class _ModulesPageState extends State<ModulesPage>
       appBar: AppBar(
         title: const Text('自定义模块'),
         actions: [
+          if (_tabs.index == 0)
+            BarButton(
+              icon: Icons.account_tree_outlined,
+              tooltip: '站源管理',
+              onPressed: _openSourceManager,
+            ),
           if (_tabs.index == 1)
             BarButton(
               icon: Icons.refresh_rounded,

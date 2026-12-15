@@ -6,20 +6,23 @@ import '../modules/modules_page.dart';
 import '../search/search_page.dart';
 import '../settings/js_sandbox_page.dart';
 import '../settings/py_sandbox_page.dart';
+import '../settings/source_manager_page.dart';
 import '../settings/sources_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 
 Future<void> pickSource(BuildContext anchor, LocalStore store) async {
   final sources = store.sources;
-  // 站源菜单按类目分段（短剧类 / 视频类 / 黄果类 / 成人类 / 其他站源），
-  // 与站源管理页同一口径；只有一个类目时不画分段标题，保持原来的扁平外观。
-  final sections = SourceGroup.byClass(sources);
-  // 分段显示的条件：有两个以上类目，或者本机加过自定义XBPQ 源——后者即使
-  // 只剩这一组也要把「XBPQ」标出来，否则用户看不出自己加的源在哪儿。
+  // 站源菜单跟随「站源管理」里的分组：用户改过归属 / 名称就按自定义分组显示，
+  // 没改过的源仍按类目自动分段（短剧类 / 视频类 / 黄果类 / 成人类 / 其他站源）。
+  // 只有一个分组时不画分段标题，保持原来的扁平外观；有自定义XBPQ 时仍标出来。
+  final sections = [
+    for (final group in store.sourceLayout.groups(sources))
+      SourceGroup(group.key, group.name, group.sources),
+  ];
   final grouped =
       sections.length > 1 ||
-      sections.any((section) => section.id == SourceClass.xbpq);
+      sources.any((source) => SourceSite.isCustomId(source.id));
   final value = await showChoicePanel<String>(
     context: anchor,
     title: '全部站源',
@@ -41,6 +44,12 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     // 脚本源（含内置 hongguo.js）去「JS 沙箱」管。JS 沙箱人人可用，不跟管理员权限挂钩。
     actions: [
       if (store.profile.admin) ...[
+        (
+          label: '管理站源',
+          icon: Icons.account_tree_outlined,
+          onPressed: () =>
+              openPage<void>(anchor, (_) => SourceManagerPage(store: store)),
+        ),
         (
           label: '管理模块项',
           icon: Icons.extension_outlined,
@@ -73,8 +82,9 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     await store.setSource(value);
   } catch (_) {
     if (!anchor.mounted) return;
-    ScaffoldMessenger.maybeOf(anchor)
-        ?.showSnackBar(const SnackBar(content: Text('未能切换站源，请重试')));
+    ScaffoldMessenger.maybeOf(
+      anchor,
+    )?.showSnackBar(const SnackBar(content: Text('未能切换站源，请重试')));
   }
 }
 
