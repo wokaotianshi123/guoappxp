@@ -253,7 +253,7 @@ void main() {
         'https://raw.githubusercontent.com/lionlee0724/hghub-plugin/'
         'refs/heads/main/manifest.json';
     const proxyBase =
-        'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+        'https://ghproxy.net/https://raw.githubusercontent.com/'
         'lionlee0724/hghub-plugin/refs/heads/main/manifest.json';
 
     test('plugins 数组：每个插件都能解析出名字与地址', () {
@@ -287,7 +287,7 @@ void main() {
       expect(entries[1].url, 'https://cdn.example.com/bfzy.js');
     });
 
-    test('订阅走 cfkua 代理时，插件相对地址不会跳出代理前缀', () {
+    test('订阅走 ghproxy 代理时，插件相对地址不会跳出代理前缀', () {
       final entries = JsSourceService.parseJsSubscription(
         jsonEncode({
           'plugins': [
@@ -298,7 +298,7 @@ void main() {
       );
       expect(
         entries.single.url,
-        'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+        'https://ghproxy.net/https://raw.githubusercontent.com/'
         'lionlee0724/hghub-plugin/refs/heads/main/plugins/apple.js',
       );
     });

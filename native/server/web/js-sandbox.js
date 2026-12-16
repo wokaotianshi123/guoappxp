@@ -15,11 +15,11 @@ var JsSandbox = (function () {
   // 与 App 端 js_source_presets.dart 里的内置订阅保持一致。
   // 输入框默认留空，点「小果订阅」/「hg 订阅」才填入，用户仍可改成别的地址。
   var XIAOGUO_SUBSCRIPTION =
-    'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json';
+    'https://ghproxy.net/https://raw.githubusercontent.com/wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json';
   // HGhub（HPP 1.0）插件集：manifest.json 里是 {"plugins":[…]}，
   // 插件在 Worker 里就地适配成 CatPaw spider，导入方式与小果订阅一致。
   var HG_SUBSCRIPTION =
-    'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/manifest.json';
+    'https://ghproxy.net/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/manifest.json';
 
   var state = {
     sources: [],

@@ -23,7 +23,7 @@ const List<PresetPySubscription> kPresetPySubscriptions = [
     name: '小果',
     description: '小果影视 py 蜘蛛源订阅（含脚本与配置）',
     url:
-        'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+        'https://ghproxy.net/https://raw.githubusercontent.com/'
         'wokaotianshi123/config/refs/heads/main/xiaoguopy/xiaoguo.json',
   ),
 ];

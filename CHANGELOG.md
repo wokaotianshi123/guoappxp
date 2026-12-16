@@ -4,6 +4,7 @@
 
 从 guoappxpx 移植功能，并保留 guoappxp 独有模块 / 入口（开发快照，需各平台实机验证）。
 
+- 内置订阅与网络导入预设的加速前缀由 `cfkua.wokaotianshi.eu.org` 切换为 `ghproxy.net`。
 - 站源模块（api:2）新增 `coverDecrypt` 能力：由脚本按封面地址返回解密规则（aes-cbc / aes-ecb / xor / text-xor，支持多规则回退），核心硬编码封面密钥保留为兜底（#348）。
 - 搜索页新增按分类搜索：站源声明 `searchCategories` 后搜索框下方出现分类切换；核心、JS / PY 沙箱、模块脚本均支持 category 参数（向后兼容老脚本）（#350）。
 - 桌面宽屏按视频比例调整窗口，退出恢复原尺寸，最大化 / 小窗时不调窗（#341）。

@@ -31,13 +31,13 @@ class CustomSourceImportPreset {
 const List<CustomSourceImportPreset> customSourceImportPresets = [
   CustomSourceImportPreset(
     '网页',
-    'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+    'https://ghproxy.net/https://raw.githubusercontent.com/'
         'wokaotianshi123/wokaotianshi123.github.io/refs/heads/main/'
         'hongguo/config.json',
   ),
   CustomSourceImportPreset(
     '采集',
-    'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/'
+    'https://ghproxy.net/https://raw.githubusercontent.com/'
         'wokaotianshi123/jgcj/refs/heads/main/hongguo.json',
   ),
 ];

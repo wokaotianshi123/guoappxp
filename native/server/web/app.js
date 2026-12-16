@@ -4406,13 +4406,13 @@ var CS_IMPORT_PRESETS = [
   {
     name: '网页',
     url:
-      'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/' +
+      'https://ghproxy.net/https://raw.githubusercontent.com/' +
       'wokaotianshi123/wokaotianshi123.github.io/refs/heads/main/hongguo/config.json',
   },
   {
     name: '采集',
     url:
-      'https://cfkua.wokaotianshi.eu.org/https://raw.githubusercontent.com/' +
+      'https://ghproxy.net/https://raw.githubusercontent.com/' +
       'wokaotianshi123/jgcj/refs/heads/main/hongguo.json',
   },
 ];
