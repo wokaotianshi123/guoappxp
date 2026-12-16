@@ -9,6 +9,7 @@ import '../../models.dart';
 import '../../recommend/recommend_feed.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
+import '../player/feed_player_page.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
@@ -17,6 +18,7 @@ import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
+import 'feed_overlay.dart';
 
 const _shade = Color(0xFF161214);
 
@@ -291,8 +293,7 @@ class _RecommendPageState extends State<RecommendPage> {
   /// 「追剧 / 我的」。其它方向交给默认的方向遍历：顶部三个按钮、浮层右侧
   /// 那一列按钮各自都是独立的焦点站点，可以逐个走通。
   KeyEventResult _televisionKey(KeyEvent event) {
-    if (event is KeyUpEvent ||
-        event.logicalKey != LogicalKeyboardKey.arrowUp) {
+    if (event is KeyUpEvent || event.logicalKey != LogicalKeyboardKey.arrowUp) {
       return KeyEventResult.ignored;
     }
     final moved =
@@ -425,6 +426,33 @@ class _RecommendPageState extends State<RecommendPage> {
     ),
   );
 
+  Future<void> _toggleFavorite(Drama drama) async {
+    try {
+      await widget.store.toggleFavorite(drama);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('追剧状态未能保存')));
+    }
+  }
+
+  /// 占位页上也挂住右侧那排播放器按钮，切剧 / 加载详情期间按钮不消失。
+  Widget _withFeedActions(RecommendFeed feed, Drama drama, Widget child) =>
+      Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          _FeedPlaceholderOverlay(
+            store: widget.store,
+            drama: drama,
+            fullscreen: FeedPlayerPage.fullscreenMode,
+            onFavorite: () => unawaited(_toggleFavorite(drama)),
+            onDetail: () => unawaited(_openDetail(feed)),
+          ),
+        ],
+      );
+
   Widget _slide(RecommendFeed feed, int index) {
     final drama = feed.items[index];
     final current = index == feed.index;
@@ -444,11 +472,16 @@ class _RecommendPageState extends State<RecommendPage> {
           unawaited(feed.loadDetail(drama));
         });
       }
-      return _CoverPlaceholder(
-        drama: drama,
-        loading: true,
-        error: feed.detailError(drama.id),
-        onRetry: () => unawaited(feed.loadDetail(drama, force: true)),
+      return _withFeedActions(
+        feed,
+        drama,
+        _CoverPlaceholder(
+          drama: drama,
+          loading: true,
+          error: feed.detailError(drama.id),
+          onRetry: () => unawaited(feed.loadDetail(drama, force: true)),
+          reserveActions: true,
+        ),
       );
     }
 
@@ -469,7 +502,11 @@ class _RecommendPageState extends State<RecommendPage> {
           _handleDrama = drama.id;
         });
       });
-      return _CoverPlaceholder(drama: drama, loading: true);
+      return _withFeedActions(
+        feed,
+        drama,
+        _CoverPlaceholder(drama: drama, loading: true, reserveActions: true),
+      );
     }
 
     return PlaybackPage(
@@ -500,11 +537,15 @@ class _CoverPlaceholder extends StatelessWidget {
     this.loading = false,
     this.error,
     this.onRetry,
+    this.reserveActions = false,
   });
   final Drama drama;
   final bool loading;
   final String? error;
   final VoidCallback? onRetry;
+
+  /// 右侧常驻了操作按钮，标题让出这一列。
+  final bool reserveActions;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -542,7 +583,7 @@ class _CoverPlaceholder extends StatelessWidget {
         ),
         Positioned(
           left: 20,
-          right: 20,
+          right: reserveActions ? 76 : 20,
           bottom: 28,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -601,4 +642,83 @@ class _CoverPlaceholder extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// 推荐流封面占位上的常驻操作按钮：详情还没拉好 / 播放器还没建好时也把
+/// 右侧那排按钮画在同一个位置，切剧过程中按钮不消失、位置不跳。
+class _FeedPlaceholderOverlay extends StatelessWidget {
+  const _FeedPlaceholderOverlay({
+    required this.store,
+    required this.drama,
+    required this.fullscreen,
+    required this.onFavorite,
+    required this.onDetail,
+  });
+
+  final LocalStore store;
+  final Drama drama;
+  final bool fullscreen;
+  final VoidCallback onFavorite;
+  final VoidCallback onDetail;
+
+  @override
+  Widget build(BuildContext context) {
+    final following = store.following(drama.id) != null;
+    final supported = SourceSite.byId(drama.source).danmaku;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth > constraints.maxHeight;
+        final dense = constraints.maxHeight < 560;
+        final labelled = constraints.maxHeight >= 430;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 300,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black87],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 24 : 16,
+                  40,
+                  12,
+                  MediaQuery.paddingOf(context).bottom + 2,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FeedActionColumn(
+                      following: following,
+                      danmakuEnabled: store.playbackPreferences.danmaku,
+                      danmakuSupported: supported,
+                      fullscreen: fullscreen,
+                      dense: dense,
+                      labelled: labelled,
+                      onFavorite: onFavorite,
+                      onDetail: onDetail,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }

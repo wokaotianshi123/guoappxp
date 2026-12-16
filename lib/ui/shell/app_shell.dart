@@ -161,6 +161,7 @@ class _AppShellState extends State<AppShell> {
   var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
   var _tab = AppTab.explore;
   var _headerFocused = false;
+
   /// 只有访问过的标签才把根页面挂进 [IndexedStack]；未访问的用空占位保持
   /// index 对齐，不构建页面、不触发任何数据加载。切到某标签时由 [_select]
   /// 同帧换成真实 Navigator，之后一直保留状态，不会重复初始化或重复加载。
@@ -195,9 +196,7 @@ class _AppShellState extends State<AppShell> {
     await store.setModulesMovedHintShown(true);
     if (!mounted || !upgrading) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        content: Text('模块已移到「我的 › 自定义模块」，原「站源」页现在叫「自定义XBPQ」'),
-      ),
+      const SnackBar(content: Text('模块已移到「我的 › 自定义模块」，原「站源」页现在叫「自定义XBPQ」')),
     );
   }
 
@@ -416,8 +415,7 @@ class _AppShellState extends State<AppShell> {
                 controller: _heroes[tab.index],
                 child: Navigator(
                   key: _navigators[tab.index],
-                  routeTraversalEdgeBehavior:
-                      TraversalEdgeBehavior.parentScope,
+                  routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
                   routeDirectionalTraversalEdgeBehavior:
                       TraversalEdgeBehavior.parentScope,
                   onGenerateInitialRoutes: (_, _) => [
@@ -549,24 +547,27 @@ class _AppShellState extends State<AppShell> {
         ],
       );
     }
-    return GlassDockBar(
-      count: tabs.length,
-      selected: selected,
-      height: 64,
-      onSelect: (index) => _tap(tabs[index]),
-      builder: (index, selected, lifted) {
-        final tab = tabs[index];
-        return KeyedSubtree(
-          key: ValueKey('nav-${tab.name}'),
-          child: GlassDockItem(
-            icon: tab.icon,
-            selectedIcon: tab.selectedIcon,
-            label: tab.label,
-            selected: selected,
-            lifted: lifted,
-          ),
-        );
-      },
+    return SafeArea(
+      top: false,
+      child: GlassDockBar(
+        count: tabs.length,
+        selected: selected,
+        height: 64,
+        onSelect: (index) => _tap(tabs[index]),
+        builder: (index, selected, lifted) {
+          final tab = tabs[index];
+          return KeyedSubtree(
+            key: ValueKey('nav-${tab.name}'),
+            child: GlassDockItem(
+              icon: tab.icon,
+              selectedIcon: tab.selectedIcon,
+              label: tab.label,
+              selected: selected,
+              lifted: lifted,
+            ),
+          );
+        },
+      ),
     );
   }
 

@@ -190,9 +190,7 @@ void main() {
     // 默认内核是 compat：报错时先「重开同一地址」自愈，不换线。
     // 这个用例测的是换线，所以显式切到 native 管线。
     await store.setPlaybackPreferences(
-      store.playbackPreferences.copyWith(
-        playbackEngine: PlaybackEngine.native,
-      ),
+      store.playbackPreferences.copyWith(playbackEngine: PlaybackEngine.native),
     );
     final (session, player) = await _open(repository, store);
 
@@ -456,7 +454,7 @@ void main() {
   });
 
   test(
-    'the next episode opens near the end and keeps loading while paused',
+    'the next episode opens right away instead of waiting for the buffer',
     () async {
       final repository = _PlaybackRepository();
       final store = await openStore();
@@ -472,34 +470,87 @@ void main() {
       player.progress(_seconds(20), duration: _seconds(100));
       await Future<void>.delayed(const Duration(milliseconds: 700));
       await pumpEventQueue();
-      expect(repository.preloaded, isEmpty);
-      expect(session.standbyIndex, -1);
-
-      player.state = player.state.copyWith(buffer: _seconds(64));
-      player.progress(_seconds(60), duration: _seconds(100));
-      await Future<void>.delayed(const Duration(milliseconds: 700));
-      await pumpEventQueue();
-
-      expect(player.state.playing, isFalse);
+      // 以前要等到播放过半、缓冲够了才预开下一集；现在打开当前集就立刻
+      // 把下一集预开进待机播放器，用户什么时候切集都是零加载。
+      expect(repository.preloaded, [2]);
       expect(session.standbyIndex, 1);
+      expect(standby.opened, hasLength(1));
+      expect(standby.state.playing, isFalse);
     },
   );
 
-  test('a paused preopen does not open the next episode', () async {
+  test(
+    'a paused preopen still opens the next episode in the background',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final standby = FakePlayer();
+      final (session, player) = await _open(
+        repository,
+        store,
+        standby: standby,
+        autoplay: false,
+      );
+
+      await _settle(player);
+
+      // 详情页后台预开（autoplay=false）同样要把下一集预开进待机播放器，
+      // 这样用户点播放后再切集就不用现开播放器了。
+      expect(repository.preloaded, [2]);
+      expect(session.standbyIndex, 1);
+      expect(standby.opened, hasLength(1));
+      expect(standby.state.playing, isFalse);
+      // 但没开始播之前还是不记观看进度。
+      expect(store.watched(_show.id), isNull);
+    },
+  );
+
+  test('opening an episode preopens the next two in standby players', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();
     final standby = FakePlayer();
-    final (session, player) = await _open(
-      repository,
-      store,
+    final created = <FakePlayer>[];
+    final player = FakePlayer();
+    final session = PlaybackSession(
+      repository: repository,
+      store: store,
+      detail: dramaDetail(_show, count: 4),
+      player: player,
       standby: standby,
-      autoplay: false,
+      standbyFactory: () {
+        final next = FakePlayer();
+        created.add(next);
+        return next;
+      },
+      index: 0,
     );
-
+    addTearDown(() => _close(session));
+    await pumpEventQueue();
+    // 两集待机要各跑一轮 600ms 防抖的预加载。
     await _settle(player);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await pumpEventQueue();
 
-    expect(repository.preloaded, isEmpty);
-    expect(session.standbyIndex, -1);
+    expect(repository.preloaded, [2, 3]);
+    expect(session.standbyIndex, 1);
+    expect(session.standby, same(standby));
+    expect(session.playerFor(2), same(created.single));
+    expect(standby.opened.single.uri, 'https://media.test/2.m3u8');
+    expect(created.single.opened.single.uri, 'https://media.test/3.m3u8');
+    expect(created.single.state.playing, isFalse);
+
+    // 切到第 2 集：直接换播放器，腾出来的空槽继续补预开第 4 集。
+    await session.play(1);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await pumpEventQueue();
+
+    expect(identical(session.player, standby), isTrue);
+    expect(session.playerFor(2), same(created.single));
+    expect(repository.preloaded, [2, 3, 4]);
+    expect(session.playerFor(3), same(player));
+    expect(player.stops, greaterThan(0));
+    expect(player.opened.last.uri, 'https://media.test/4.m3u8');
+    expect(player.state.playing, isFalse);
   });
 
   test('switching to the waiting episode swaps players at once', () async {

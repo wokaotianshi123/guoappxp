@@ -60,12 +60,38 @@ void main() {
   });
 
   testWidgets('宽屏下推荐页布局正常', (tester) async {
-    await pump(
-      tester,
-      size: const Size(1600, 1000),
-      form: FormFactor.window,
-    );
+    await pump(tester, size: const Size(1600, 1000), form: FormFactor.window);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情未就绪的封面占位上播放器按钮常驻不消失', (tester) async {
+    SourceSite.install(const [
+      SourceSite(
+        'hongguo',
+        '红果短剧',
+        '',
+        available: true,
+        recommends: true,
+        danmaku: true,
+      ),
+    ]);
+    addTearDown(() => SourceSite.install(const []));
+    await pump(tester, size: const Size(390, 844), source: 'hongguo');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    for (final id in [
+      'favorite',
+      'episodes',
+      'fullscreen',
+      'detail',
+      'settings',
+    ]) {
+      expect(
+        find.byKey(ValueKey('feed-$id')),
+        findsOneWidget,
+        reason: '加载详情 / 起播准备期间 feed-$id 按钮也要留在屏幕上',
+      );
+    }
   });
 
   testWidgets('切回推荐标签时会重新加载（页面能感知标签切换）', (tester) async {
@@ -138,10 +164,7 @@ class _FeedRepository extends FakeRepository {
     String lane = '',
     bool force = false,
   }) async => CatalogPage(
-    [
-      drama('a', title: '推荐甲'),
-      drama('b', title: '推荐乙'),
-    ],
+    [drama('a', title: '推荐甲'), drama('b', title: '推荐乙')],
     page: 1,
     hasMore: false,
   );

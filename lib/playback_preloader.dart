@@ -68,17 +68,25 @@ class PlaybackPreloader extends ChangeNotifier {
       loading = true;
       notifyListeners();
       try {
-        final plan = await repository.preload(
+        var plan = await repository.preload(
           drama,
           episode,
           quality: quality,
           online: online,
         );
+        // 沙箱源（js / py）内核没有预缓冲队列，preload 直接返回 null。
+        // 退回普通解析拿到播放地址，待机播放器照样能提前打开、预热缓存。
+        plan ??= await repository.resolve(
+          drama,
+          episode,
+          quality: quality,
+          adBlock: false,
+        );
         if (_closed || ticket != _generation) {
-          if (plan != null) await repository.release(plan.session);
+          await repository.release(plan.session);
           return;
         }
-        if (plan == null || plan.url.isEmpty) throw AppFailure('未取得预加载结果');
+        if (plan.url.isEmpty) throw AppFailure('未取得预加载结果');
         var expires = _now().add(const Duration(minutes: 2));
         if (plan.expiresAt > 0) {
           final authorizationExpiry = DateTime.fromMillisecondsSinceEpoch(

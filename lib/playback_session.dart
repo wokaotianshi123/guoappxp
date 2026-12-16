@@ -41,6 +41,30 @@ Size? videoDisplaySize(VideoParams parameters) {
       : Size(width.toDouble(), height.toDouble());
 }
 
+class _StandbySlot {
+  _StandbySlot(this.player);
+  _StandbySlot.queue(this.index, this.plan)
+    : player = null,
+      open = false,
+      at = DateTime(2000);
+
+  /// mpv 待机播放器；ExoPlayer 队列槽位为 null。
+  Player? player;
+  int index = -1;
+  PlaybackPlan? plan;
+
+  /// mpv：媒体已打开待命；队列内核：这集已经推进内核队列。
+  bool open = false;
+  DateTime at = DateTime(2000);
+
+  void reset() {
+    index = -1;
+    plan = null;
+    open = false;
+    at = DateTime(2000);
+  }
+}
+
 String _diagnostic(Object error) {
   final text = error.toString().replaceAll(
     RegExp(r'[a-z]+://\S+', caseSensitive: false),
@@ -54,16 +78,20 @@ class PlaybackSession extends ChangeNotifier {
     required this.repository,
     required this.store,
     required this.detail,
-    required this._player,
-    this._standby,
+    required Player player,
+    Player? standby,
+    Player Function()? standbyFactory,
     Player Function()? nativeFallback,
     required int index,
     double position = 0,
     bool autoplay = true,
-  }) : _engaged = autoplay,
+  }) : _player = player,
+       _standbyFactory = standbyFactory,
+       _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch,
        _nativeFallback = nativeFallback {
+    if (standby != null) _standbys.add(_StandbySlot(standby));
     final preferences = store.playbackPreferences;
     _speed = preferences.speed;
     _quality = preferences.quality;
@@ -213,9 +241,21 @@ class PlaybackSession extends ChangeNotifier {
   final LocalStore store;
   DramaDetail detail;
   Player _player;
-  Player? _standby;
+
+  /// 待机槽位：当前集之后预开的下一集与下下集。
+  ///
+  /// 每个槽位持有一台待机播放器（mpv 内核）或一条内核队列项（ExoPlayer），
+  /// 切集时直接换播放器 / 推进队列，不再现开播放器再等首帧。
+  final List<_StandbySlot> _standbys = [];
+
+  /// 需要更多待机播放器时的工厂（mpv 内核预开下两集用）。
+  final Player Function()? _standbyFactory;
+
   /// ExoPlayer 内核失败时的 mpv 兜底工厂；用 mpv 内核时为 null。
   final Player Function()? _nativeFallback;
+
+  /// 预开的集数：当前集之后常备两集。
+  static const int _preloadAhead = 2;
   bool _engineFellBack = false;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
@@ -240,6 +280,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _sleepAtEpisodeEnd = false;
   bool _advancingSeason = false;
   Future<void> _operations = Future<void>.value();
+  Future<void> _queuePush = Future<void>.value();
   // ---- 按剧独立记忆的跳过片头片尾（#344，从 guoappxpx 移植的精简实现）----
   DramaSkipRange _skipRange = DramaSkipRange.none;
   final ValueNotifier<({int id, String message})?> skipNotice = ValueNotifier(
@@ -254,7 +295,6 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _rates = Future<void>.value();
   int _index;
   int _openedIndex = -1;
-  int _warmedIndex = -1;
   int _generation = 0;
   int _seekSequence = 0;
   bool _loading = true;
@@ -291,10 +331,6 @@ class PlaybackSession extends ChangeNotifier {
   String? _savedProgressKey;
   bool _savedQuietly = false;
   PlaybackPlan? _plan;
-  PlaybackPlan? _standbyPlan;
-  int _standbyIndex = -1;
-  bool _standbyOpen = false;
-  DateTime _standbyAt = DateTime(2000);
   double _openedAt = 0;
   double _speed = 1;
   int _quality = 0;
@@ -308,8 +344,33 @@ class PlaybackSession extends ChangeNotifier {
 
   Player get player => _player;
 
-  Player? get standby => _standbyOpen ? _standby : null;
-  int get standbyIndex => _standbyOpen ? _standbyIndex : -1;
+  _StandbySlot? _slotFor(int index) {
+    for (final slot in _standbys) {
+      if (slot.index == index) return slot;
+    }
+    return null;
+  }
+
+  /// 已经打开（或已入队）的待机槽位里编号最小的那个。
+  _StandbySlot? get _firstOpen {
+    _StandbySlot? best;
+    for (final slot in _standbys) {
+      if (!slot.open || slot.index < 0) continue;
+      if (best == null || slot.index < best.index) best = slot;
+    }
+    return best;
+  }
+
+  /// 待机的播放器（mpv 内核）：相邻页显示画面用。
+  Player? get standby => _firstOpen?.player;
+  int get standbyIndex => _firstOpen?.index ?? -1;
+
+  /// 某一集预开的待机播放器；没有就返回 null。
+  Player? playerFor(int index) {
+    final slot = _slotFor(index);
+    return slot != null && slot.open ? slot.player : null;
+  }
+
   int get index => _index;
   Episode get episode => detail.episodes[_index];
   bool get loading => _loading;
@@ -340,6 +401,7 @@ class PlaybackSession extends ChangeNotifier {
     final label = episode.title;
     return label.isEmpty ? name : '$name $label';
   }
+
   bool get boosting => _boosting;
   bool get boostLocked => _boostLocked;
   bool get locked => _locked;
@@ -351,6 +413,7 @@ class PlaybackSession extends ChangeNotifier {
   bool get aspectKnown => _videoSize != null;
   bool get audio => episode.audio || _audioDetected;
   VideoFit get videoFit => _videoFit;
+
   /// 当前剧的跳过片头片尾区间（#344）。
   DramaSkipRange get skipRange => _skipRange;
   double get speed => _speed;
@@ -360,6 +423,7 @@ class PlaybackSession extends ChangeNotifier {
   int get quality => _quality;
   bool get local => _plan?.local == true;
   List<int> get qualities => _plan?.qualities ?? const [];
+
   /// 当前播放线路（0 开始）与这一集的总线路数；只有多个线路时播放设置才显示切换。
   int get routeIndex => _plan?.routeIndex ?? 0;
   int get routeCount => _plan?.routeCount ?? 1;
@@ -475,9 +539,8 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (!_outroArmed || posSec < trigger) return;
     _outroSkipped = true;
-    final canAdvance = _foreground &&
-        store.playbackPreferences.autoAdvance &&
-        hasNext;
+    final canAdvance =
+        _foreground && store.playbackPreferences.autoAdvance && hasNext;
     if (!canAdvance) return;
     _emitSkipNotice('已跳过片尾');
     unawaited(play(_index + 1));
@@ -567,12 +630,12 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get _backgroundPlayback => store.playbackPreferences.backgroundPlayback;
 
-  bool get _keepPlayingOnExit =>
-      store.playbackPreferences.keepPlayingOnExit;
+  bool get _keepPlayingOnExit => store.playbackPreferences.keepPlayingOnExit;
 
   /// 停靠在底部控制条上：应用回到后台时也要继续播（等同后台播放），
   /// 但视频轨、弹幕、健康轮询这些前台专属的东西全停。
-  bool get _keepsAudio => _backgroundPlayback || (_docked && _keepPlayingOnExit);
+  bool get _keepsAudio =>
+      _backgroundPlayback || (_docked && _keepPlayingOnExit);
 
   bool get _videoHidden => Platform.isIOS && !_visible && _keepsAudio;
 
@@ -658,51 +721,44 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
-  Future<void> _warmAhead() async {
-    final prefs = store.playbackPreferences;
-    if (_closed || !prefs.preload || !_foreground) return;
-    final index = _index;
-    if (_warmedIndex == index) return;
-    _warmedIndex = index;
-    final source = detail.drama.source;
-    if (!source.startsWith('py:') && !source.startsWith('js:')) return;
-    final ticket = _generation;
-    var primed = false;
-    for (var offset = 0; offset <= 2; offset++) {
-      final target = index + offset;
-      if (target >= detail.episodes.length) break;
-      if (_closed || ticket != _generation) return;
-      try {
-        PlaybackPlan? plan;
-        if (offset == 0 && _plan != null) {
-          plan = _plan;
-        } else {
-          final next = await repository.resolve(
-            detail.drama,
-            detail.episodes[target],
-            quality: _quality,
-            adBlock: false,
-          );
-          await _release(next.session);
-          plan = next;
-          primed = true;
-        }
-        if (plan == null || plan.url.isEmpty || plan.local) continue;
-        await PlaybackWarmCache.instance.warm(plan.url, plan.headers);
-      } catch (_) {
-        continue;
-      }
+  /// 起播预热缓存：把这一集开头 30 秒的分片先拉到本机，
+  /// 由 [PlaybackStreamProxy] 在片段请求命中时直接回放。
+  ///
+  /// 当前集与预开的接下来两集都会调用它；详情页后台预开（autoplay=false）
+  /// 同样会在后台把首片缓存好。
+  final Set<String> _warmed = {};
+
+  void _warmPlan(PlaybackPlan? plan) {
+    if (_closed || plan == null || plan.local || plan.url.isEmpty) return;
+    if (!store.playbackPreferences.preload || !_foreground) return;
+    if (!_warmed.add(plan.url)) return;
+    if (_warmed.length > 64) _warmed.remove(_warmed.first);
+    unawaited(
+      PlaybackWarmCache.instance
+          .warm(
+            plan.url,
+            plan.headers,
+            seconds: PlaybackWarmCache.defaultSeconds,
+          )
+          .catchError((Object _) {}),
+    );
+  }
+
+  /// 还能不能再开一个待机槽位：mpv 内核靠工厂现场建播放器，
+  /// ExoPlayer 内核直接在队列里多挂一集。
+  bool get _canGrowStandby => _queuePlayer != null || _standbyFactory != null;
+
+  void _resetSlot(_StandbySlot slot) {
+    final plan = slot.plan;
+    final player = slot.player;
+    final opened = slot.open || plan != null;
+    slot.reset();
+    // 队列内核的槽位没有播放器，直接摘掉。
+    if (player == null) _standbys.remove(slot);
+    if (opened && player != null) {
+      unawaited(player.stop().catchError((Object _) {}));
     }
-    if (!primed || _closed || ticket != _generation) return;
-    try {
-      final current = await repository.resolve(
-        detail.drama,
-        detail.episodes[index],
-        quality: _quality,
-        adBlock: false,
-      );
-      await _release(current.session);
-    } catch (_) {}
+    if (plan != null) unawaited(_release(plan.session));
   }
 
   void _syncPreload() {
@@ -714,43 +770,52 @@ class PlaybackSession extends ChangeNotifier {
         !ready ||
         _openedIndex != _index ||
         !_usable ||
-        !_engaged ||
         store.locked ||
         !store.playbackPreferences.preload ||
         !hasNext) {
       _preloader.clear();
       return;
     }
-    final state = player.state;
-    final duration = state.duration.inMilliseconds;
-    final position = state.position.inMilliseconds;
-    final ahead = state.buffer.inMilliseconds - position;
-    if (_standby != null) {
-      if (_standbyOpen &&
-          DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
-        _dropStandby();
+    // 待机太久（8 分钟）的槽位直接丢掉，免得一直占着内核缓存。
+    final now = DateTime.now();
+    var prunedQueue = false;
+    for (final slot in [..._standbys]) {
+      if (slot.index < 0) continue;
+      // 跳到范围外（切到更后面的集 / 往前跳）的待机槽位立刻回收。
+      if (slot.index <= _index || slot.index > _index + _preloadAhead) {
+        final queued = slot.player == null;
+        _resetSlot(slot);
+        if (queued) prunedQueue = true;
+        continue;
       }
-      if (_standbyIndex >= 0 ||
-          duration <= 0 ||
-          duration - position > 45000 ||
-          ahead < 3000) {
-        return;
-      }
-    } else {
-      if (!state.playing || state.buffering || !_playIntent) {
-        _preloader.pause();
-        return;
-      }
-      if (duration <= 0 ||
-          position < 2000 ||
-          (position < duration ~/ 2 && duration - position > 45000) ||
-          ahead < 5000) {
-        return;
+      if (slot.open && now.difference(slot.at) > const Duration(minutes: 8)) {
+        final queued = slot.player == null;
+        _resetSlot(slot);
+        if (queued) prunedQueue = true;
       }
     }
+    // 队列内核里被回收的集要从内核队列里一起摘掉，否则会继续往下播。
+    if (prunedQueue) {
+      final queue = _queuePlayer;
+      if (queue != null) unawaited(_pushQueue(queue));
+    }
+    // 目标：当前集之后的下一集与下下集都在后台准备好（详情页预开同样跑）。
+    int? wanted;
+    for (var offset = 1; offset <= _preloadAhead; offset++) {
+      final target = _index + offset;
+      if (target >= detail.episodes.length) break;
+      if (_slotFor(target) != null) continue;
+      wanted = target;
+      break;
+    }
+    if (wanted == null) return;
+    // 没有空槽位（比如 preopen 关掉时）就只准备下一集，切集时直接取用。
+    final free = _standbys.any((slot) => slot.index < 0);
+    final canAdd = _canGrowStandby && _standbys.length < _preloadAhead;
+    if (!free && !canAdd && _standbys.isNotEmpty) return;
     _preloader.prepare(
       detail.drama,
-      detail.episodes[_index + 1],
+      detail.episodes[wanted],
       quality: _quality,
       online: _online,
     );
@@ -804,7 +869,8 @@ class PlaybackSession extends ChangeNotifier {
     try {
       final next = factory();
       _player = next;
-      _standby = null;
+      _dropStandby();
+      _ensureStandbySlots(factory);
       _bind();
       _applyVolume(_unmutedVolume);
       final plan = _plan;
@@ -813,10 +879,7 @@ class PlaybackSession extends ChangeNotifier {
       // 关键：必须真的把媒体打开。以前这里只 seek + play，
       // 播放器是空的，界面就一直停在加载态（#292 提到的回退后卡加载）。
       await next.open(
-        await _mediaOf(
-          plan,
-          start: resumeAt > Duration.zero ? resumeAt : null,
-        ),
+        await _mediaOf(plan, start: resumeAt > Duration.zero ? resumeAt : null),
         play: wasPlaying,
       );
       await next.setRate(_speed);
@@ -842,27 +905,37 @@ class PlaybackSession extends ChangeNotifier {
     final factory = _nativeFallback;
     if (factory == null || _closed) return;
     final previous = _player;
-    final oldStandby = _standby;
     _engineFellBack = true;
     final next = factory();
     _player = next;
     // ExoPlayer 内核没有独立待机播放器（构造时 standby 为 null）。加密片源
-    // 切到 mpv 后必须补建一个，否则 _prime() 既进不了队列分支（mpv 不是队列
-    // 内核），待机分支又因 standby == null 直接 return —— 每集都要重新 open，
-    // 无感连播就断了。mpv 的 _configure 会带 decryption_key，待机播放器照样
-    // 能解这类 CENC 片源，预开后由 _swap() 无感交换。
-    if (oldStandby == null) {
-      _standby = factory();
-      _standbyIndex = -1;
-      _standbyPlan = null;
-      _standbyOpen = false;
-      _standbyAt = DateTime(2000);
-    }
+    // 切到 mpv 后必须补建待机槽位，否则待机预开直接 return —— 每集都要重新
+    // open，无感连播就断了。mpv 的 _configure 会带 decryption_key，待机播放器
+    // 照样能解这类 CENC 片源，预开后由 _swap() 无感交换。
+    _dropStandby();
+    _ensureStandbySlots(factory);
     _bind();
     _applyVolume(_unmutedVolume);
     unawaited(previous.dispose());
-    if (oldStandby != null) unawaited(oldStandby.dispose());
     DiaryService.add('[Play] 片源自带内容密钥，直接使用 mpv 内核播放');
+  }
+
+  /// 把待机槽位重建为 [count] 台工厂建的播放器（mpv 内核）。
+  void _ensureStandbySlots(
+    Player Function() factory, {
+    int count = _preloadAhead,
+  }) {
+    final old = List<_StandbySlot>.of(_standbys);
+    _standbys.clear();
+    for (final slot in old) {
+      final plan = slot.plan;
+      if (plan != null) unawaited(_release(plan.session));
+      final player = slot.player;
+      if (player != null) unawaited(player.dispose().catchError((Object _) {}));
+    }
+    for (var i = 0; i < count; i++) {
+      _standbys.add(_StandbySlot(factory()));
+    }
   }
 
   void _completed(bool completed) {
@@ -1204,16 +1277,19 @@ class PlaybackSession extends ChangeNotifier {
     }
     _cancelResumeWatchdog();
     if (index != _index) _online = false;
-    if (recovery == null &&
-        position == 0 &&
-        _standbyIndex == index &&
-        !_online) {
-      // 队列内核（ExoPlayer）：下一集已经在核心里，直接推进，零加载（#323）。
-      final queue = _queuePlayer;
-      if (queue != null && !_standbyOpen) {
-        return _advanceQueue(queue, index, playWhenReady);
+    if (recovery == null && position == 0 && !_online) {
+      final slot = _slotFor(index);
+      if (slot != null) {
+        // ExoPlayer 队列内核：这集已经预入队，内核直接切过去（#323）。
+        final queue = _queuePlayer;
+        if (queue != null && slot.player == null) {
+          return _advanceQueue(queue, slot, index, playWhenReady);
+        }
+        // mpv 待机播放器：已经预开好了，直接换播放器，零加载。
+        if (slot.open && slot.player != null && slot.plan != null) {
+          return _swap(slot, index, playWhenReady);
+        }
       }
-      if (_standbyOpen) return _swap(index, playWhenReady);
     }
     _dropStandby();
     final warmed = recovery == null
@@ -1330,7 +1406,7 @@ class PlaybackSession extends ChangeNotifier {
         _openedIndex = index;
         _resetSkipEpisodeState();
         _skipRange = store.dramaSkip(detail.drama.id);
-        unawaited(_warmAhead());
+        _warmPlan(plan);
         _health.reset();
         await _setRate(_rate);
         if (!_current(ticket)) return;
@@ -1338,6 +1414,8 @@ class PlaybackSession extends ChangeNotifier {
         _notify();
         danmaku.setPlan(plan);
         _syncDanmaku();
+        // 打开一集就立刻在后台准备接下来的两集（详情页后台预开同样跑）。
+        _syncPreload();
       });
     } catch (error) {
       if (_current(ticket)) {
@@ -1365,9 +1443,9 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  Future<void> _swap(int index, bool playWhenReady) async {
-    final plan = _standbyPlan!;
-    final next = _standby!;
+  Future<void> _swap(_StandbySlot slot, int index, bool playWhenReady) async {
+    final plan = slot.plan!;
+    final next = slot.player!;
     final previous = _player;
     final previousPlan = _plan;
     final volume = previous.state.volume;
@@ -1388,17 +1466,17 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = false;
     _loginRequired = false;
     _loading = false;
-    _standbyPlan = null;
-    _standbyIndex = -1;
-    _standbyOpen = false;
+    // 切走的当前播放器留在原槽位里当空槽，等下一轮预开复用。
+    slot
+      ..player = previous
+      ..reset();
     _player = next;
-    _standby = previous;
     _plan = plan;
     _bind();
     _openedIndex = index;
     _resetSkipEpisodeState();
     _skipRange = store.dramaSkip(detail.drama.id);
-    unawaited(_warmAhead());
+    _warmPlan(plan);
     _acceptErrors = true;
     final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
@@ -1415,16 +1493,18 @@ class PlaybackSession extends ChangeNotifier {
     } catch (_) {
       if (_current(ticket)) _queueRecovery('open_exception');
     }
+    _syncPreload();
   }
 
-  /// 队列内核推进下一集：内核已经把下一集准备好了，这里只做状态同步，
+  /// 队列内核推进下一集：内核已经把接下来两集准备好了，这里只做状态同步，
   /// 不重新 open、不出现加载圈（#323）。
   Future<void> _advanceQueue(
     SeamlessQueuePlayer queue,
+    _StandbySlot slot,
     int index,
     bool playWhenReady,
   ) async {
-    final plan = _standbyPlan;
+    final plan = slot.plan;
     final previousPlan = _plan;
     final ticket = ++_generation;
     _seekSequence++;
@@ -1441,8 +1521,7 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = false;
     _loginRequired = false;
     _loading = false;
-    _standbyPlan = null;
-    _standbyIndex = -1;
+    _standbys.remove(slot);
     _openedIndex = index;
     _resetSkipEpisodeState();
     _skipRange = store.dramaSkip(detail.drama.id);
@@ -1451,93 +1530,163 @@ class PlaybackSession extends ChangeNotifier {
       _plan = plan;
       danmaku.setPlan(plan);
     }
-    unawaited(_warmAhead());
+    _warmPlan(plan);
     if (previousPlan != null && plan != null) {
       unawaited(_release(previousPlan.session));
     }
     _notify();
     _syncDanmaku();
     try {
-      final advanced = await queue.advanceNextItem(play: false);
+      final advanced = await queue.advanceToItem('E$index', play: false);
       if (!advanced) {
-        // 内核那边队列空了（比如预入队失败），退回常规切集。
-        if (_current(ticket)) await play(index, playWhenReady: playWhenReady);
+        // 内核那边队列里没有这集（比如预入队失败），退回常规切集。
+        if (_current(ticket)) {
+          if (plan != null) {
+            unawaited(_release(plan.session));
+            _plan = previousPlan;
+          }
+          await play(index, playWhenReady: playWhenReady);
+        }
         return;
       }
       if (!_current(ticket)) return;
       if (playWhenReady && _foreground && _playIntent) await _player.play();
+      _syncPreload();
     } catch (_) {
-      if (_current(ticket)) await play(index, playWhenReady: playWhenReady);
+      if (_current(ticket)) {
+        if (plan != null) {
+          unawaited(_release(plan.session));
+          _plan = previousPlan;
+        }
+        await play(index, playWhenReady: playWhenReady);
+      }
     }
   }
 
   void _prime() {
-    final standby = _standby;
-    final next = _index + 1;
-    if (_closed ||
-        _standbyIndex >= 0 ||
-        !_preloader.ready ||
-        next >= detail.episodes.length) {
+    if (_closed || !_preloader.ready) return;
+    int? target;
+    for (var offset = 1; offset <= _preloadAhead; offset++) {
+      final candidate = _index + offset;
+      if (candidate >= detail.episodes.length) break;
+      if (_slotFor(candidate) == null) {
+        target = candidate;
+        break;
+      }
+    }
+    if (target == null) return;
+    // 没有可用槽位（preopen 关掉时）：把计划留在预加载器里，切集 play() 取用。
+    _StandbySlot? free;
+    for (final slot in _standbys) {
+      if (slot.index < 0 && slot.player != null) {
+        free = slot;
+        break;
+      }
+    }
+    final queue = _queuePlayer;
+    if (queue == null && free == null && _standbyFactory == null) return;
+    final plan = _preloader.take(
+      detail.drama,
+      detail.episodes[target],
+      quality: _quality,
+      online: _online,
+    );
+    if (plan == null) {
+      _syncPreload();
       return;
     }
     // ExoPlayer 内核没有独立待机播放器，用内核自己的队列预入队（#323）。
-    final queue = _queuePlayer;
-    if (queue != null && standby == null) {
-      final plan = _preloader.take(
-        detail.drama,
-        detail.episodes[next],
-        quality: _quality,
-        online: _online,
-      );
-      if (plan == null) return;
+    if (queue != null) {
       // 加密片源交给 mpv 解，ExoPlayer 队列装进去只会报 NAL 损坏；
       // 不预入队，切集时走常规 play() 再换内核。
       if (plan.decryptionKey.isNotEmpty) {
         unawaited(_release(plan.session));
         return;
       }
-      _standbyIndex = next;
-      _standbyPlan = plan;
-      unawaited(_primeQueue(queue, plan, next));
+      _standbys.add(_StandbySlot.queue(target, plan));
+      _warmPlan(plan);
+      unawaited(_pushQueue(queue));
+      _syncPreload();
       return;
     }
-    if (standby == null) return;
-    _standbyIndex = next;
-    final plan = _preloader.take(
-      detail.drama,
-      detail.episodes[next],
-      quality: _quality,
-      online: _online,
-    );
-    if (plan == null) {
-      _standbyIndex = -1;
-      return;
+    if (free == null) {
+      final factory = _standbyFactory;
+      if (factory == null || _standbys.length >= _preloadAhead) {
+        unawaited(_release(plan.session));
+        return;
+      }
+      free = _StandbySlot(factory());
+      _standbys.add(free);
     }
-    // 本地已下载的剧集也走同一条预开路径：下一集直接开进待机播放器，
-    // 切集时零等待（#323）。
-    _standbyPlan = plan;
-    unawaited(_open(standby, plan));
+    free
+      ..index = target
+      ..plan = plan
+      ..open = false
+      ..at = DateTime(2000);
+    unawaited(_openStandby(free, plan));
+    _syncPreload();
   }
 
-  /// ExoPlayer 内核的预入队：把下一集地址交给内核，切集时内核直接切，
-  /// Dart 侧不用重新 open（#323）。
-  Future<void> _primeQueue(
-    SeamlessQueuePlayer queue,
-    PlaybackPlan plan,
-    int index,
-  ) async {
+  /// ExoPlayer 内核的预入队：把接下来的两集按顺序交给内核队列，
+  /// 切集时内核直接切，Dart 侧不用重新 open（#323）。
+  Future<void> _pushQueue(SeamlessQueuePlayer queue) {
+    final next = _queuePush
+        .catchError((Object _) {})
+        .then((_) => _writeQueue(queue));
+    _queuePush = next;
+    return next;
+  }
+
+  Future<void> _writeQueue(SeamlessQueuePlayer queue) async {
+    if (_closed) return;
+    final slots = [
+      for (final slot in _standbys)
+        if (slot.player == null && slot.index >= 0 && slot.plan != null) slot,
+    ]..sort((a, b) => a.index.compareTo(b.index));
+    if (slots.isEmpty) {
+      // 槽位全被回收了：内核队列里也别留着旧集。
+      await queue.clearNextItem().catchError((Object _) {});
+      return;
+    }
+    final entries = <(_StandbySlot, SeamlessQueueItem)>[];
+    for (final slot in slots) {
+      final plan = slot.plan;
+      if (plan == null) continue;
+      try {
+        final media = await _mediaOf(plan);
+        entries.add((
+          slot,
+          SeamlessQueueItem(
+            url: media.uri,
+            headers: media.httpHeaders ?? const {},
+            tag: 'E${slot.index}',
+          ),
+        ));
+      } catch (_) {
+        // 拿不到地址就跳过这一集，切集时退回常规 open。
+      }
+    }
+    if (_closed || _queuePlayer != queue) return;
+    final live = [
+      for (final entry in entries)
+        if (_standbys.contains(entry.$1) && entry.$1.plan != null) entry,
+    ];
+    if (live.isEmpty) return;
     try {
-      final media = await _mediaOf(plan);
-      if (_closed || _standbyIndex != index) return;
-      await queue.setNextItem(
-        media.uri,
-        headers: media.httpHeaders ?? const {},
-        tag: 'E$index',
-      );
+      await queue.setQueue([for (final entry in live) entry.$2]);
+      if (_closed || _queuePlayer != queue) return;
+      final now = DateTime.now();
+      for (final entry in live) {
+        final slot = entry.$1;
+        if (!_standbys.contains(slot) || slot.plan == null) continue;
+        slot
+          ..open = true
+          ..at = now;
+      }
     } catch (_) {
-      if (_standbyIndex == index) {
-        _standbyIndex = -1;
-        _standbyPlan = null;
+      // 入队失败：清掉还没入队的槽位，切集时退回常规 play()。
+      for (final slot in slots) {
+        if (_standbys.contains(slot) && slot.plan != null) _resetSlot(slot);
       }
     }
   }
@@ -1549,36 +1698,51 @@ class PlaybackSession extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _open(Player standby, PlaybackPlan plan) async {
+  Future<void> _openStandby(_StandbySlot slot, PlaybackPlan plan) async {
+    final player = slot.player;
+    if (player == null) return;
     try {
-      await _configure(standby, plan);
-      await _limitCache(standby, true);
-      await _selectAudio(standby, false);
-      await standby.open(await _mediaOf(plan), play: false);
+      await _configure(player, plan);
+      await _limitCache(player, true);
+      await _selectAudio(player, false);
+      await player.open(await _mediaOf(plan), play: false);
     } catch (_) {
-      if (identical(_standbyPlan, plan)) _dropStandby();
+      if (identical(slot.plan, plan)) _resetSlot(slot);
       return;
     }
-    if (_closed || !identical(_standbyPlan, plan)) return;
-    _standbyOpen = true;
-    _standbyAt = DateTime.now();
+    if (_closed || !identical(slot.plan, plan)) {
+      // 打开过程中槽位被回收了：别留着后台播放器占资源。
+      if (!identical(slot.plan, plan)) {
+        unawaited(player.stop().catchError((Object _) {}));
+      }
+      return;
+    }
+    slot
+      ..open = true
+      ..at = DateTime.now();
+    _warmPlan(plan);
     _notify();
   }
 
   void _dropStandby() {
     _cancelStandbyIdle();
-    final plan = _standbyPlan;
-    final opened = _standbyOpen || plan != null;
-    _standbyPlan = null;
-    _standbyIndex = -1;
-    _standbyOpen = false;
-    // 队列内核里预入队的下一集也要撤掉，否则会跟着播下去。
+    for (final slot in [..._standbys]) {
+      final plan = slot.plan;
+      final player = slot.player;
+      final opened = slot.open || plan != null;
+      slot.reset();
+      if (player == null) {
+        _standbys.remove(slot);
+        continue;
+      }
+      if (opened) unawaited(player.stop().catchError((Object _) {}));
+      if (plan != null) unawaited(_release(plan.session));
+    }
+    // 队列内核里预入队的集也要撤掉，否则会跟着播下去。
     final queue = _queuePlayer;
     if (queue != null) {
       unawaited(queue.clearNextItem().catchError((Object _) {}));
     }
-    if (opened) unawaited(_standby?.stop().catchError((Object _) {}));
-    if (plan != null) unawaited(_release(plan.session));
   }
 
   Future<void> _limitCache(Player target, bool limited) async {
@@ -1789,10 +1953,11 @@ class PlaybackSession extends ChangeNotifier {
 
   void _scheduleStandbyIdle() {
     _cancelStandbyIdle();
-    if (_standby == null) return;
+    if (_standbys.every((slot) => slot.index < 0)) return;
     _standbyIdleTimer = Timer(const Duration(minutes: 1), () {
       _standbyIdleTimer = null;
-      if (_closed || _playIntent || _standbyIndex < 0) return;
+      if (_closed || _playIntent) return;
+      if (_standbys.every((slot) => slot.index < 0)) return;
       _dropStandby();
     });
   }
@@ -2112,9 +2277,7 @@ class PlaybackSession extends ChangeNotifier {
     _setVisible(visible);
     final foreground = visible || _keepsAudio;
     if (_foreground == foreground) return;
-    DiaryService.add(
-      foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放',
-    );
+    DiaryService.add(foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放');
     _foreground = foreground;
     _health.reset();
     _sync();
@@ -2134,7 +2297,8 @@ class PlaybackSession extends ChangeNotifier {
       // 切网 / 切后台回来时，之前挂起的加载请求多半已经死了。
       // 超过 8 秒还在加载就重来一次，别让用户一直看转圈（#336）。
       if (_loading && _openedIndex != _index) {
-        final stalled = _loadingSince != null &&
+        final stalled =
+            _loadingSince != null &&
             DateTime.now().difference(_loadingSince!) >
                 const Duration(seconds: 8);
         if (stalled) {
@@ -2168,7 +2332,10 @@ class PlaybackSession extends ChangeNotifier {
   /// iOS 上「后台播放 / 停靠在底部控制条」时把视频轨关掉，只留音频。
   void _syncVideoVisibility() {
     if (!Platform.isIOS) return;
-    for (final target in [_player, ?_standby]) {
+    for (final target in [
+      _player,
+      ..._standbys.map((slot) => slot.player).nonNulls,
+    ]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;
       unawaited(
@@ -2219,9 +2386,11 @@ class PlaybackSession extends ChangeNotifier {
     // 先把声音停掉：真正的 player.dispose() 排在串行操作之后，遇到在途的
     // 网络请求会拖十几秒，这段时间页面已经没了、声音还在放。
     unawaited(player.pause().catchError((Object _) {}));
-    final standbyPlayer = _standby;
-    if (standbyPlayer != null) {
-      unawaited(standbyPlayer.pause().catchError((Object _) {}));
+    for (final slot in _standbys) {
+      final standbyPlayer = slot.player;
+      if (standbyPlayer != null) {
+        unawaited(standbyPlayer.pause().catchError((Object _) {}));
+      }
     }
     unawaited(saveProgress());
     _closed = true;
@@ -2248,15 +2417,25 @@ class PlaybackSession extends ChangeNotifier {
     _preloader.dispose();
     final session = _plan?.session ?? '';
     unawaited(_release(session));
-    final standbyPlan = _standbyPlan;
-    if (standbyPlan != null) unawaited(_release(standbyPlan.session));
-    final standby = _standby;
+    final standbyPlans = [
+      for (final slot in _standbys)
+        if (slot.plan != null) slot.plan!.session,
+    ];
+    for (final plan in standbyPlans) {
+      unawaited(_release(plan));
+    }
+    final standbys = [
+      for (final slot in _standbys)
+        if (slot.player != null) slot.player!,
+    ];
     unawaited(_loader.close().catchError((Object _) {}));
     unawaited(
       _operations.catchError((Object _) {}).then((_) async {
         await _rates.catchError((Object _) {});
         await player.dispose();
-        await standby?.dispose();
+        for (final standby in standbys) {
+          await standby.dispose();
+        }
       }),
     );
     super.dispose();

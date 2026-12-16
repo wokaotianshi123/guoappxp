@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../drama_skip_range.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
@@ -18,7 +19,7 @@ import 'player_status.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
 
-enum _Menu { speed, quality, route, fit }
+enum _Menu { speed, quality, route, fit, skip }
 
 final _arrows = {
   LogicalKeyboardKey.arrowUp,
@@ -54,6 +55,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _quality = FocusNode();
   final _route = FocusNode();
   final _fit = FocusNode();
+  final _skip = FocusNode();
+  final _skipIntro = FocusNode();
+  final _skipOutro = FocusNode();
+  final _skipClear = FocusNode();
   final _retry = FocusNode();
   final _options = <FocusNode>[];
   final _links = {for (final menu in _Menu.values) menu: LayerLink()};
@@ -103,6 +108,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _quality,
       _route,
       _fit,
+      _skip,
+      _skipIntro,
+      _skipOutro,
+      _skipClear,
       _retry,
       ..._options,
     ]) {
@@ -245,6 +254,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _speed,
     _quality,
     if (_session.hasRoutes) _route,
+    _skip,
     _fit,
   ];
 
@@ -255,6 +265,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _quality && _session.ready && !_session.local ||
       node == _route && _session.ready && _session.hasRoutes ||
       node == _play ||
+      node == _skip ||
       node == _fit ||
       node == _danmaku;
 
@@ -276,6 +287,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       for (var route = 0; route < _session.routeCount; route++) route,
     ],
     _Menu.fit => VideoFit.values,
+    _Menu.skip => const [],
   };
 
   Object _selected(_Menu menu) => switch (menu) {
@@ -283,6 +295,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.quality => _session.quality,
     _Menu.route => _session.routeIndex,
     _Menu.fit => _session.videoFit,
+    _Menu.skip => _session.skipRange,
   };
 
   FocusNode _button(_Menu menu) => switch (menu) {
@@ -290,15 +303,22 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.quality => _quality,
     _Menu.route => _route,
     _Menu.fit => _fit,
+    _Menu.skip => _skip,
   };
 
   void _openMenu(_Menu menu) {
+    _hideTimer?.cancel();
+    setState(() => _menu = menu);
+    if (menu == _Menu.skip) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _menu == _Menu.skip) _skipIntro.requestFocus();
+      });
+      return;
+    }
     final values = _values(menu);
     while (_options.length < values.length) {
       _options.add(FocusNode());
     }
-    _hideTimer?.cancel();
-    setState(() => _menu = menu);
     final index = values.indexOf(_selected(menu));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _menu == menu) {
@@ -324,6 +344,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           _Menu.quality => _session.setQuality(value as int),
           _Menu.route => _session.selectRoute(value as int),
           _Menu.fit => _session.setVideoFit(value as VideoFit),
+          _Menu.skip => Future<void>.value(),
         },
       ),
     );
@@ -404,6 +425,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   KeyEventResult _menuKey(_Menu menu, LogicalKeyboardKey key) {
+    if (menu == _Menu.skip) return _skipKey(key);
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
     final count = _values(menu).length;
     final index = _options.indexWhere((node) => node.hasPrimaryFocus);
@@ -415,6 +437,44 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final target = index < 0 ? 0 : (index + step).clamp(0, count - 1);
     _options[target].requestFocus();
     return KeyEventResult.handled;
+  }
+
+  List<FocusNode> get _skipRows => [
+    _skipIntro,
+    _skipOutro,
+    if (_session.skipRange.enabled) _skipClear,
+  ];
+
+  KeyEventResult _skipKey(LogicalKeyboardKey key) {
+    if (!_arrows.contains(key)) return KeyEventResult.ignored;
+    final node = FocusManager.instance.primaryFocus;
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      final step = key == LogicalKeyboardKey.arrowLeft ? -5 : 5;
+      if (node == _skipIntro) _nudgeSkip(intro: step);
+      if (node == _skipOutro) _nudgeSkip(outro: step);
+      return KeyEventResult.handled;
+    }
+    final rows = _skipRows;
+    final index = rows.indexWhere((row) => row.hasPrimaryFocus);
+    final step = key == LogicalKeyboardKey.arrowUp ? -1 : 1;
+    final target = index < 0 ? 0 : (index + step).clamp(0, rows.length - 1);
+    rows[target].requestFocus();
+    return KeyEventResult.handled;
+  }
+
+  void _nudgeSkip({int intro = 0, int outro = 0}) {
+    final range = _session.skipRange;
+    unawaited(
+      _change(
+        () => _session.setSkipRange(
+          range.copyWith(
+            introSeconds: range.introSeconds + intro,
+            outroSeconds: range.outroSeconds + outro,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -611,6 +671,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     () => _openMenu(_Menu.route),
                   ),
                 ),
+              CompositedTransformTarget(
+                link: _links[_Menu.skip]!,
+                child: _pill(
+                  _skip,
+                  '跳过片头片尾',
+                  '跳过片头片尾设置',
+                  () => _openMenu(_Menu.skip),
+                  color: _session.skipRange.enabled ? colors.primary : null,
+                ),
+              ),
               CompositedTransformTarget(
                 link: _links[_Menu.fit]!,
                 child: _pill(
@@ -972,6 +1042,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   Widget _menuBody(_Menu menu) {
+    if (menu == _Menu.skip) return _skipBody();
     final colors = Theme.of(context).colorScheme;
     final values = _values(menu);
     final selected = _selected(menu);
@@ -980,6 +1051,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _Menu.quality => value == 0 ? '自动' : '${value}P',
       _Menu.route => '线路 ${(value as int) + 1}',
       _Menu.fit => (value as VideoFit).label,
+      _Menu.skip => '',
     };
     return Container(
       padding: const EdgeInsets.all(8),
@@ -1067,6 +1139,171 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           ],
         ),
       ),
+    );
+  }
+
+  Widget _skipBody() {
+    final range = _session.skipRange;
+    return Container(
+      width: 380,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: const Color(0xF018181A),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x80000000),
+            blurRadius: 32,
+            offset: Offset(0, 12),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 2,
+        children: [
+          _skipRow(
+            _skipIntro,
+            '片头',
+            formatSkipClock(range.introSeconds),
+            '左右键 ±5s · 确认取当前进度',
+            () => _captureSkip(intro: true),
+          ),
+          _skipRow(
+            _skipOutro,
+            '片尾',
+            formatSkipClock(range.outroSeconds),
+            '左右键 ±5s · 确认取距结尾',
+            () => _captureSkip(intro: false),
+          ),
+          _skipRow(
+            _skipClear,
+            '清除',
+            '',
+            '恢复为默认区间',
+            range.enabled
+                ? () {
+                    unawaited(_change(_session.clearSkipRange));
+                    _skipIntro.requestFocus();
+                  }
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _captureSkip({required bool intro}) {
+    if (intro) {
+      final seconds = _session.captureIntroSeconds();
+      unawaited(
+        _change(
+          () => _session.setSkipRange(
+            _session.skipRange.copyWith(introSeconds: seconds),
+          ),
+        ),
+      );
+      return;
+    }
+    final seconds = _session.captureOutroSeconds();
+    if (seconds == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('还不知道片长，稍后再取片尾')));
+      return;
+    }
+    unawaited(
+      _change(
+        () => _session.setSkipRange(
+          _session.skipRange.copyWith(outroSeconds: seconds),
+        ),
+      ),
+    );
+  }
+
+  Widget _skipRow(
+    FocusNode node,
+    String title,
+    String value,
+    String subtitle,
+    VoidCallback? onPressed,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: node,
+      builder: (context, _) {
+        final enabled = onPressed != null;
+        final focused = enabled && node.hasPrimaryFocus;
+        final ink = focused
+            ? colors.onPrimary
+            : enabled
+            ? Colors.white.withValues(alpha: .9)
+            : Colors.white.withValues(alpha: .32);
+        return Semantics(
+          label: '$title $value $subtitle',
+          button: true,
+          enabled: enabled,
+          excludeSemantics: true,
+          child: InkWell(
+            focusNode: node,
+            canRequestFocus: enabled,
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(10),
+            focusColor: Colors.transparent,
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            child: Container(
+              height: 48,
+              padding: const EdgeInsets.fromLTRB(12, 0, 14, 0),
+              decoration: BoxDecoration(
+                color: focused ? colors.primary : null,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                spacing: 10,
+                children: [
+                  SizedBox(
+                    width: 40,
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        color: focused
+                            ? colors.onPrimary.withValues(alpha: .78)
+                            : Colors.white.withValues(alpha: .5),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 

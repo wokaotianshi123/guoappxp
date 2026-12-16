@@ -53,16 +53,20 @@ class PlaybackHandle {
         preferences.androidEngine == AndroidPlayerEngine.exoplayer;
     final Player main;
     final Player? standby;
+    final Player Function()? standbyFactory;
     if (useExoPlayer) {
-      // ExoPlayer 自己维护下一集队列，不需要另起一个待机播放器。
+      // ExoPlayer 自己维护接下来的两集队列，不需要另起待机播放器。
       main = _exoPlayer(
         software: decoder == TelevisionDecoder.software,
         lowMemory: television,
       );
       standby = null;
+      standbyFactory = null;
     } else {
       main = _mpv(decoder);
       standby = preopen ? _mpv(decoder) : null;
+      // 第二台待机播放器：当前集之后预开两集，切集时直接换机播放。
+      standbyFactory = preopen ? () => _mpv(decoder) : null;
     }
     session = PlaybackSession(
       repository: repository,
@@ -70,6 +74,7 @@ class PlaybackHandle {
       detail: detail,
       player: main,
       standby: standby,
+      standbyFactory: standbyFactory,
       // ExoPlayer 打不开时自动回退 mpv，用户无感（#144）。
       nativeFallback: useExoPlayer ? () => _mpv(decoder) : null,
       index: index,

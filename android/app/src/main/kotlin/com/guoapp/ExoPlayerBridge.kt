@@ -129,6 +129,20 @@ class ExoPlayerBridge(
                 }
                 result.success(null)
             }
+            "setQueue" -> withInstance(call, result) { instance ->
+                val raw = call.argument<List<*>>("items").orEmpty()
+                val items = raw.mapNotNull { entry ->
+                    val item = entry as? Map<*, *> ?: return@mapNotNull null
+                    val url = item["url"] as? String
+                    if (url.isNullOrEmpty()) {
+                        null
+                    } else {
+                        Triple(url, readHeaders(item["headers"] as? Map<*, *>), item["tag"] as? String)
+                    }
+                }
+                instance.setQueue(items)
+                result.success(null)
+            }
             "clearNext" -> withInstance(call, result) { instance ->
                 instance.clearNext()
                 result.success(null)
@@ -136,6 +150,11 @@ class ExoPlayerBridge(
             "advanceNext" -> withInstance(call, result) { instance ->
                 val play = call.argument<Boolean>("play") != false
                 result.success(instance.advanceNext(play))
+            }
+            "advanceTo" -> withInstance(call, result) { instance ->
+                val tag = call.argument<String>("tag").orEmpty()
+                val play = call.argument<Boolean>("play") != false
+                result.success(instance.advanceTo(tag, play))
             }
             "play" -> withInstance(call, result) { instance ->
                 instance.play()
@@ -429,6 +448,19 @@ private class ExoPlayerInstance(
         player.addMediaItem(buildMediaItem(url, tag))
     }
 
+    fun setQueue(items: List<Triple<String, Map<String, String>, String?>>) {
+        if (disposed || player.mediaItemCount == 0) return
+        val currentIndex = player.currentMediaItemIndex
+        val nextIndex = currentIndex + 1
+        while (player.mediaItemCount > nextIndex) {
+            player.removeMediaItem(player.mediaItemCount - 1)
+        }
+        for ((url, headers, tag) in items) {
+            applyHeaders(headers)
+            player.addMediaItem(buildMediaItem(url, tag))
+        }
+    }
+
     fun clearNext() {
         if (disposed || player.mediaItemCount <= 1) return
         val currentIndex = player.currentMediaItemIndex
@@ -448,6 +480,24 @@ private class ExoPlayerInstance(
         emitProgress(force = true)
         updateProgressPolling()
         return true
+    }
+
+    /// 跳到队列里 mediaId == tag 的那一集（用户可能一次跳过一集以上）。
+    fun advanceTo(tag: String, play: Boolean): Boolean {
+        if (disposed || tag.isEmpty()) return false
+        for (i in 0 until player.mediaItemCount) {
+            if (player.getMediaItemAt(i).mediaId == tag) {
+                player.seekTo(i, 0L)
+                player.playWhenReady = play
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                emitProgress(force = true)
+                updateProgressPolling()
+                return true
+            }
+        }
+        return false
     }
 
     fun play() {

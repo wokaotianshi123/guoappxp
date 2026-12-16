@@ -8,7 +8,45 @@ import 'support/fake_player.dart';
 import 'support/fake_queue_platform.dart';
 import 'support/fakes.dart';
 
-/// #323 端到端：会话应当把下一集预入队到内核队列里。
+/// 队列预开用仓库：每集给一个可区分的地址。
+class _QueueRepository extends FakeRepository {
+  final preloaded = <int>[];
+  var _sessions = 0;
+
+  PlaybackPlan _plan() {
+    _sessions++;
+    return PlaybackPlan(
+      url: 'https://media.test/$_sessions.m3u8',
+      session: 'session-$_sessions',
+    );
+  }
+
+  @override
+  Future<PlaybackPlan> resolve(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    bool adBlock = true,
+    int routeIndex = -1,
+    bool force = false,
+  }) async => _plan();
+
+  @override
+  Future<PlaybackPlan?> preload(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    bool online = false,
+  }) async {
+    preloaded.add(episode.number);
+    return _plan();
+  }
+
+  @override
+  Future<void> release(String session) async {}
+}
+
+/// #323 端到端：会话应当把接下来的两集都预入队到内核队列里。
 void main() {
   late LocalStore store;
   late FakePlayer player;
@@ -67,5 +105,56 @@ void main() {
     expect(queue.hasNext, isTrue);
     expect(await queue.advanceNextItem(), isTrue);
     expect(queue.transitions.single.tag, 'E1');
+  });
+
+  test('setQueue 一次塞两集，advanceToItem 能跳到指定的那一集', () async {
+    await queue.setQueue(const [
+      SeamlessQueueItem(url: 'https://media.test/2.m3u8', tag: 'E1'),
+      SeamlessQueueItem(url: 'https://media.test/3.m3u8', tag: 'E2'),
+    ]);
+    expect(queue.setQueueCount, 1);
+    expect(queue.queued.map((item) => item.tag), ['E1', 'E2']);
+
+    expect(await queue.advanceToItem('E2', play: false), isTrue);
+    expect(queue.lastPlay, isFalse);
+    expect(queue.queued, isEmpty);
+    expect(queue.transitions.single.tag, 'E2');
+    expect(await queue.advanceToItem('E2'), isFalse);
+  });
+
+  test('打开一集后把接下来两集都交给内核队列', () async {
+    final repository = _QueueRepository();
+    final detail = DramaDetail(
+      Drama.fromJson({'id': 'hongguo:queue2', 'title': '队列预开', 'episodes': 2}),
+      [
+        for (var i = 1; i <= 3; i++) Episode({'currentEpisode': i}, i),
+      ],
+    );
+    final active = PlaybackSession(
+      repository: repository,
+      store: store,
+      detail: detail,
+      player: player,
+      index: 0,
+      autoplay: false,
+    );
+    addTearDown(active.dispose);
+    await pumpEventQueue();
+    // 两集预入队各要等一轮 600ms 的防抖。
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await pumpEventQueue();
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await pumpEventQueue();
+
+    expect(repository.preloaded, [2, 3]);
+    expect(queue.queued.map((item) => item.tag), ['E1', 'E2']);
+
+    // 切到第 2 集：直接让内核跳到 E1，不重新 open。
+    await active.play(1);
+    await pumpEventQueue();
+    expect(active.index, 1);
+    expect(queue.transitions.single.tag, 'E1');
+    expect(queue.queued.map((item) => item.tag), ['E2']);
+    expect(player.opened, hasLength(1));
   });
 }

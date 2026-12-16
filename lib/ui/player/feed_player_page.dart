@@ -34,6 +34,9 @@ class FeedPlayerPage extends StatefulWidget {
   final PlaybackHandle handle;
   final VoidCallback? onOpenDetail;
 
+  /// 推荐流当前是否全屏（占位浮层也要画出同一个图标状态）。
+  static bool get fullscreenMode => _FeedPlayerPageState._fullscreen;
+
   @override
   State<FeedPlayerPage> createState() => _FeedPlayerPageState();
 }
@@ -127,10 +130,8 @@ class _FeedPlayerPageState extends State<FeedPlayerPage> {
     DramaSeason? picked;
     await _sheet(
       fitContent: true,
-      (_) => SeasonSheet(
-        session: _session,
-        onSeason: (season) => picked = season,
-      ),
+      (_) =>
+          SeasonSheet(session: _session, onSeason: (season) => picked = season),
     );
     if (!mounted) return;
     if (picked case final season?) {

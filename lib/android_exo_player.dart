@@ -5,6 +5,18 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+/// 内核队列里的一集：地址 + 请求头 + 集标记。
+class SeamlessQueueItem {
+  const SeamlessQueueItem({
+    required this.url,
+    this.headers = const {},
+    required this.tag,
+  });
+
+  final String url;
+  final Map<String, String> headers;
+  final String tag;
+}
 
 abstract class SeamlessQueuePlayer {
   Stream<({String tag, bool auto})> get onQueueTransition;
@@ -13,8 +25,14 @@ abstract class SeamlessQueuePlayer {
     Map<String, String> headers = const {},
     required String tag,
   });
+
+  /// 整批替换当前集之后的队列（预开接下来的两集）。
+  Future<void> setQueue(List<SeamlessQueueItem> items);
   Future<void> clearNextItem();
   Future<bool> advanceNextItem({bool play = true});
+
+  /// 直接跳到队列里标记为 [tag] 的那一集（用户可能跳着切集）。
+  Future<bool> advanceToItem(String tag, {bool play = true});
   Future<int?> networkSpeedBytesPerSecond();
   Future<Map<String, Object?>?> videoDiagnostics();
 }
@@ -321,6 +339,19 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
   }
 
   @override
+  Future<void> setQueue(List<SeamlessQueueItem> items) async {
+    final id = await _requireId();
+    if (id == null) return;
+    await _channel.invokeMethod<void>('setQueue', {
+      'id': id,
+      'items': [
+        for (final item in items)
+          {'url': item.url, 'headers': item.headers, 'tag': item.tag},
+      ],
+    });
+  }
+
+  @override
   Future<void> clearNextItem() async {
     final id = await _requireId();
     if (id == null) return;
@@ -333,6 +364,18 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     if (id == null) return false;
     return await _channel.invokeMethod<bool>('advanceNext', {
           'id': id,
+          'play': play,
+        }) ??
+        false;
+  }
+
+  @override
+  Future<bool> advanceToItem(String tag, {bool play = true}) async {
+    final id = await _requireId();
+    if (id == null) return false;
+    return await _channel.invokeMethod<bool>('advanceTo', {
+          'id': id,
+          'tag': tag,
           'play': play,
         }) ??
         false;

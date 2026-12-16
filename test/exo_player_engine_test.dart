@@ -56,10 +56,11 @@ void main() {
   group('解码方式', () {
     test('只剩三档，偏蓝档已移除', () {
       expect(TelevisionDecoder.values, hasLength(3));
-      expect(
-        TelevisionDecoder.values.map((item) => item.name),
-        ['optimized', 'hardware', 'software'],
-      );
+      expect(TelevisionDecoder.values.map((item) => item.name), [
+        'optimized',
+        'hardware',
+        'software',
+      ]);
     });
 
     test('旧配置里存过偏蓝档时回落到默认', () {
@@ -84,17 +85,16 @@ void main() {
       );
       // 抽象接口的方法在 Dart 里是编译期检查的，
       // 这里只做一次运行期可读的契约声明。
-      expect(
-        <String>[
-          'onQueueTransition',
-          'setNextItem',
-          'clearNextItem',
-          'advanceNextItem',
-          'networkSpeedBytesPerSecond',
-          'videoDiagnostics',
-        ],
-        hasLength(6),
-      );
+      expect(<String>[
+        'onQueueTransition',
+        'setNextItem',
+        'setQueue',
+        'clearNextItem',
+        'advanceNextItem',
+        'advanceToItem',
+        'networkSpeedBytesPerSecond',
+        'videoDiagnostics',
+      ], hasLength(8));
     });
   });
 }

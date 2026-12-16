@@ -116,7 +116,9 @@ class _GlassDockBarState extends State<GlassDockBar>
     return LayoutBuilder(
       builder: (context, constraints) {
         _width = constraints.maxWidth;
-        if (_width <= 0) return SizedBox(height: widget.height, child: content);
+        if (_width <= 0) {
+          return SizedBox(height: widget.height + 8, child: content);
+        }
         return ListenableBuilder(
           listenable: _motion,
           builder: (context, _) {
@@ -138,11 +140,13 @@ class _GlassDockBarState extends State<GlassDockBar>
               container: true,
               child: Padding(
                 // DockGlass 的折射要在边缘留出一点血，否则描边会被裁掉。
+                // 上下各 4：内容高 64、中心落在 36，和高度 72 的 Material
+                // NavigationBar 目的地垂直中心对齐，不因底部血位整体上移。
                 padding: const EdgeInsets.fromLTRB(
                   DockGlass.bleed,
-                  0,
+                  4,
                   DockGlass.bleed,
-                  DockGlass.bleed,
+                  4,
                 ),
                 child: SizedBox(
                   height: widget.height,

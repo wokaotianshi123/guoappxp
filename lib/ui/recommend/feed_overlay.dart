@@ -60,18 +60,48 @@ class FeedOverlay extends StatefulWidget {
   State<FeedOverlay> createState() => _FeedOverlayState();
 }
 
-class _FeedOverlayState extends State<FeedOverlay> {
-  double? _drag;
+/// 右侧竖排操作按钮：追剧 / 选集 / 全屏 / 弹幕 / 详情 / 设置。
+///
+/// 单独抽出来是为了推荐流在「详情加载中 / 起播准备中」的封面占位上也挂同
+/// 一套按钮，滑到下一部时按钮不会先消失再出现。回调传 null 表示暂不可点
+/// （图标保持可用态的白，位置与真播放页完全重合）。
+class FeedActionColumn extends StatelessWidget {
+  const FeedActionColumn({
+    super.key,
+    required this.following,
+    required this.danmakuEnabled,
+    required this.danmakuSupported,
+    required this.fullscreen,
+    this.dense = false,
+    this.labelled = true,
+    this.onFavorite,
+    this.onEpisodes,
+    this.onFullscreen,
+    this.onDanmaku,
+    this.onDetail,
+    this.onSettings,
+  });
+
+  final bool following;
+  final bool danmakuEnabled;
+  final bool danmakuSupported;
+  final bool fullscreen;
+  final bool dense;
+  final bool labelled;
+  final VoidCallback? onFavorite;
+  final VoidCallback? onEpisodes;
+  final VoidCallback? onFullscreen;
+  final VoidCallback? onDanmaku;
+  final VoidCallback? onDetail;
+  final VoidCallback? onSettings;
 
   Widget _action(
     String id,
     IconData icon,
     String label,
     String sub,
-    VoidCallback onPressed, {
+    VoidCallback? onPressed, {
     Color? color,
-    bool dense = false,
-    bool labelled = true,
   }) => Padding(
     padding: EdgeInsets.only(bottom: dense ? 4 : 10),
     child: Column(
@@ -111,6 +141,52 @@ class _FeedOverlayState extends State<FeedOverlay> {
     ),
   );
 
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _action(
+          'favorite',
+          following ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+          following ? '取消追剧' : '加入追剧',
+          following ? '已追剧' : '追剧',
+          onFavorite,
+          color: following ? accent : Colors.white,
+        ),
+        _action(
+          'episodes',
+          Icons.video_library_outlined,
+          '选集',
+          '选集',
+          onEpisodes,
+        ),
+        _action(
+          'fullscreen',
+          fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+          fullscreen ? '退出全屏' : '全屏播放',
+          '全屏',
+          onFullscreen,
+        ),
+        if (danmakuSupported)
+          _action(
+            'danmaku',
+            danmakuEnabled ? Icons.subtitles : Icons.subtitles_off,
+            danmakuEnabled ? '关闭弹幕' : '开启弹幕',
+            '弹幕',
+            onDanmaku,
+          ),
+        _action('detail', Icons.info_outline_rounded, '剧集详情', '详情', onDetail),
+        _action('settings', Icons.tune_rounded, '播放设置', '设置', onSettings),
+      ],
+    );
+  }
+}
+
+class _FeedOverlayState extends State<FeedOverlay> {
+  double? _drag;
+
   Widget _progress(BuildContext context, Color accent) {
     final max = widget.duration.inMilliseconds > 0
         ? widget.duration.inMilliseconds.toDouble()
@@ -142,7 +218,9 @@ class _FeedOverlayState extends State<FeedOverlay> {
           ),
           semanticFormatterCallback: (at) =>
               formatClock(Duration(milliseconds: at.round())),
-          onChangeStart: widget.enabled ? (at) => setState(() => _drag = at) : null,
+          onChangeStart: widget.enabled
+              ? (at) => setState(() => _drag = at)
+              : null,
           onChanged: widget.enabled ? (at) => setState(() => _drag = at) : null,
           onChangeEnd: widget.enabled
               ? (at) {
@@ -281,8 +359,7 @@ class _FeedOverlayState extends State<FeedOverlay> {
                                   vertical: 4,
                                 ),
                                 minimumSize: Size.zero,
-                                tapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                               icon: const Icon(
                                 Icons.play_circle_outline_rounded,
@@ -315,72 +392,19 @@ class _FeedOverlayState extends State<FeedOverlay> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _action(
-                          'favorite',
-                          widget.following
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
-                          widget.following ? '取消追剧' : '加入追剧',
-                          widget.following ? '已追剧' : '追剧',
-                          widget.onFavorite,
-                          color: widget.following ? accent : Colors.white,
-                          dense: dense,
-                          labelled: labelled,
-                        ),
-                        _action(
-                          'episodes',
-                          Icons.video_library_outlined,
-                          '选集',
-                          '选集',
-                          widget.onEpisodes,
-                          dense: dense,
-                          labelled: labelled,
-                        ),
-                        _action(
-                          'fullscreen',
-                          widget.fullscreen
-                              ? Icons.fullscreen_exit_rounded
-                              : Icons.fullscreen_rounded,
-                          widget.fullscreen ? '退出全屏' : '全屏播放',
-                          '全屏',
-                          widget.onFullscreen,
-                          dense: dense,
-                          labelled: labelled,
-                        ),
-                        if (widget.danmakuSupported)
-                          _action(
-                            'danmaku',
-                            widget.danmakuEnabled
-                                ? Icons.subtitles
-                                : Icons.subtitles_off,
-                            widget.danmakuEnabled ? '关闭弹幕' : '开启弹幕',
-                            '弹幕',
-                            widget.onDanmaku,
-                            dense: dense,
-                          labelled: labelled,
-                          ),
-                        _action(
-                          'detail',
-                          Icons.info_outline_rounded,
-                          '剧集详情',
-                          '详情',
-                          widget.onDetail,
-                          dense: dense,
-                          labelled: labelled,
-                        ),
-                        _action(
-                          'settings',
-                          Icons.tune_rounded,
-                          '播放设置',
-                          '设置',
-                          widget.onSettings,
-                          dense: dense,
-                          labelled: labelled,
-                        ),
-                      ],
+                    FeedActionColumn(
+                      following: widget.following,
+                      danmakuEnabled: widget.danmakuEnabled,
+                      danmakuSupported: widget.danmakuSupported,
+                      fullscreen: widget.fullscreen,
+                      dense: dense,
+                      labelled: labelled,
+                      onFavorite: widget.onFavorite,
+                      onEpisodes: widget.onEpisodes,
+                      onFullscreen: widget.onFullscreen,
+                      onDanmaku: widget.onDanmaku,
+                      onDetail: widget.onDetail,
+                      onSettings: widget.onSettings,
                     ),
                   ],
                 ),
