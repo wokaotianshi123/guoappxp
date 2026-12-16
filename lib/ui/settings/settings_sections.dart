@@ -523,6 +523,8 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _storage() => [
     if (!store.canDownload) const _Note(_noDownload),
     StorageView(store: store),
+    // 备份跟下载目录/数据清理同属「这台机器上的数据」，放一起更好找。
+    _BackupCard(store: store),
   ];
 
   List<Widget> _proxy(BuildContext context) {
@@ -700,7 +702,6 @@ class SettingsSection extends StatelessWidget {
         ),
       ],
     ),
-    _BackupCard(store: store),
   ];
 }
 
@@ -739,14 +740,16 @@ class _BackupCardState extends State<_BackupCard> {
       children: [
         SettingsTile(
           title: '导出备份',
-          subtitle: admin ? '包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件' : adminOnly,
+          subtitle: admin
+              ? '包含本地用户、追剧、观看记录、设置、模块、JS / PY 脚本源与自定义XBPQ，不含视频文件'
+              : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => exportBackupFile(context, widget.store)),
         ),
         SettingsTile(
           title: '恢复备份',
           subtitle: admin
-              ? '替换本机的用户、追剧、观看记录、设置和站源开关，已下载视频保留，完成后可安装备份里的模块'
+              ? '替换本机的用户、追剧、观看记录、设置、脚本源与自定义XBPQ，并重新安装备份里的模块；已下载视频保留'
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),

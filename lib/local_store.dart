@@ -53,6 +53,24 @@ const _backupFlags = {
   'blurCoversOnLaunch',
   'blurAllCovers',
 };
+
+/// 备份文件上限。
+///
+/// 全量备份里会带模块包与 JS / PY 脚本包（base64 后会膨胀约 1/3），
+/// 8 MiB 对装了几个模块的用户已经不够用，留足余量。
+const backupSizeLimit = 16 << 20;
+
+/// 跟着备份走的机器级偏好。
+///
+/// 只收用户手动调过的窗口 / 播放器 / 老板键；插件密钥、更新包 sha256、
+/// 一次性提示这些本机专属状态留在本机，换设备不该带过去。
+const _backupPreferences = {
+  'sideBarExpanded',
+  'playerWide',
+  'playerVolume',
+  'bossKey',
+};
+
 const _blocked = '本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。';
 const _unreadable = '读写本地记录时系统报错，已锁定访问，原有记录已保留。请稍后重新读取；反复出现时请查看日记里的报错内容。';
 
@@ -600,6 +618,10 @@ class LocalStore extends ChangeNotifier {
     _restoredModules = const [];
     return modules;
   }
+
+  /// 备份已经带回模块包并装好时，清掉「下次启动到仓库补装」的待办，
+  /// 免得离线启动还要去拉模块仓库、再报一次取不到索引。
+  void clearRestoredModules() => _restoredModules = const [];
 
   Map<String, FollowCheck> get followChecks => Map.of(_followChecks);
 
@@ -1306,7 +1328,10 @@ class LocalStore extends ChangeNotifier {
     _notify();
   });
 
-  Future<String> exportBackup({Iterable<String> modules = const []}) async {
+  Future<String> exportBackup({
+    Iterable<String> modules = const [],
+    Map<String, Object?> extras = const {},
+  }) async {
     await _writes.catchError((Object _) {});
     _requireAdmin();
     final libraries = <String, Object?>{};
@@ -1355,16 +1380,24 @@ class LocalStore extends ChangeNotifier {
       'sourceLayout': _map(_settings['sourceLayout']),
       'modules': modules.where(validSourceId).toSet().toList(),
       'libraries': libraries,
+      // 设置整份带走（外观 / 无痕 / 站源自定义源缓存等），以后新增的
+      // 设置项不必再改一次备份字段。
+      'settings': _settings,
+      'preferences': {
+        for (final key in _backupPreferences)
+          if (preferences.get(key) case final Object value) key: value,
+      },
+      ...extras,
     });
-    if (utf8.encode(content).length > 8 * 1024 * 1024) {
-      throw StateError('备份超过 8 MiB 保存上限，请先整理记录；尚未写出备份文件');
+    if (utf8.encode(content).length > backupSizeLimit) {
+      throw StateError('备份超过 16 MiB 保存上限，请先整理记录或减少模块；尚未写出备份文件');
     }
     validateBackup(content);
     return content;
   }
 
   Map<String, dynamic> validateBackup(String content) {
-    if (utf8.encode(content).length > 8 * 1024 * 1024) {
+    if (utf8.encode(content).length > backupSizeLimit) {
       throw const FormatException('备份文件过大');
     }
     final data = jsonDecode(content) as Map<String, dynamic>;
@@ -1443,6 +1476,53 @@ class LocalStore extends ChangeNotifier {
         throw const FormatException('备份站源分组无效');
       }
     }
+    if (data['settings'] case final Object settings) {
+      if (settings is! Map ||
+          settings.length > 200 ||
+          settings.entries.any((entry) => entry.key is! String)) {
+        throw const FormatException('备份设置无效');
+      }
+      final custom = settings['customSources'];
+      if (custom != null && custom is! String) {
+        throw const FormatException('备份自定义XBPQ无效');
+      }
+    }
+    if (data['preferences'] case final Object preferences) {
+      if (preferences is! Map ||
+          preferences.entries.any(
+            (entry) => entry.key is! String || !_knownPreference(entry),
+          )) {
+        throw const FormatException('备份偏好设置无效');
+      }
+    }
+    if (data['customSources'] case final Object customSources) {
+      if (customSources is! String || customSources.length > backupSizeLimit) {
+        throw const FormatException('备份自定义XBPQ无效');
+      }
+    }
+    for (final name in const ['jsSources', 'pySources']) {
+      if (data[name] case final Object section) {
+        if (section is! Map ||
+            section['archive'] is! String ||
+            (section['active'] is! String && section['active'] != null)) {
+          throw const FormatException('备份脚本源无效');
+        }
+        final archive = section['archive'] as String;
+        if (archive.isEmpty ||
+            archive.length > backupSizeLimit ||
+            !_base64Decodes(archive)) {
+          throw const FormatException('备份脚本源损坏');
+        }
+      }
+    }
+    if (data['moduleArchive'] case final Object archive) {
+      if (archive is! String ||
+          archive.isEmpty ||
+          archive.length > backupSizeLimit ||
+          !_base64Decodes(archive)) {
+        throw const FormatException('备份模块包损坏');
+      }
+    }
     final libraries = data['libraries'] as Map;
     for (final profile in profiles) {
       final library = libraries[profile.id] as Map;
@@ -1486,12 +1566,32 @@ class LocalStore extends ChangeNotifier {
     return data;
   }
 
+  static bool _knownPreference(MapEntry<dynamic, dynamic> entry) =>
+      switch (entry.key) {
+        'sideBarExpanded' || 'playerWide' => entry.value is bool,
+        'playerVolume' => entry.value is num,
+        'bossKey' => entry.value is String,
+        // 未知键（更新版本写的）不拦，恢复时跳过即可。
+        _ => true,
+      };
+
+  static bool _base64Decodes(String value) {
+    try {
+      base64Decode(value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _installBackup(Map<String, dynamic> data) async {
     final profiles = _readProfiles(data['profiles']);
     final libraries = data['libraries'] as Map;
+    final savedSettings = data['settings'];
     final contents = <String, Object?>{
       _settingsFile: {
         ..._settings,
+        if (savedSettings is Map) ...Map<String, Object?>.from(savedSettings),
         'displayMode': _displayModes.contains(data['displayMode'])
             ? data['displayMode']
             : 'auto',
@@ -1539,6 +1639,19 @@ class LocalStore extends ChangeNotifier {
       throw StateError('未能保存，原有记录已保留；请检查存储空间和权限后重试');
     }
     await _removeLegacy();
+    if (data['preferences'] case final Map saved) {
+      for (final key in _backupPreferences) {
+        if (!saved.containsKey(key)) continue;
+        final value = saved[key];
+        if (key == 'playerVolume') {
+          if (value is num) await preferences.setDouble(key, value.toDouble());
+        } else if (value is bool) {
+          await preferences.setBool(key, value);
+        } else if (value is String) {
+          await preferences.setString(key, value);
+        }
+      }
+    }
     await _initialize();
     _restoredModules = [
       if (data['modules'] case final List modules) ...modules.cast<String>(),

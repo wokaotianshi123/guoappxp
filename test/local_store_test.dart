@@ -511,6 +511,107 @@ void main() {
       );
     });
 
+    test('settings and window preferences travel with the backup', () async {
+      final store = await _open();
+      await store.setIncognitoBrowse('adult');
+      await store.setPureBlack(true);
+      await store.setSideBarExpanded(false);
+      await store.setPlayerWide(true);
+      await store.setPlayerVolume(64);
+      await store.preferences.setString('bossKey', 'ctrl+q');
+      final backup = jsonDecode(await store.exportBackup()) as Map;
+      expect(backup['settings'], containsPair('incognitoBrowse', 'adult'));
+      expect(backup['preferences'], containsPair('bossKey', 'ctrl+q'));
+      expect(backup['preferences'], containsPair('playerVolume', 64.0));
+
+      await store.setIncognitoBrowse('off');
+      await store.setPureBlack(false);
+      await store.setSideBarExpanded(true);
+      await store.setPlayerWide(false);
+      await store.setPlayerVolume(100);
+      await store.preferences.remove('bossKey');
+      await store.importBackup(jsonEncode(backup));
+
+      final restarted = await restartStore(store);
+      expect(restarted.incognitoBrowse, 'adult');
+      expect(restarted.pureBlack, isTrue);
+      expect(restarted.sideBarExpanded, isFalse);
+      expect(restarted.playerWide, isTrue);
+      expect(restarted.playerVolume, 64);
+      expect(restarted.preferences.getString('bossKey'), 'ctrl+q');
+    });
+
+    test(
+      'backups without the settings snapshot keep local app settings',
+      () async {
+        final store = await _open();
+        await store.toggleFavorite(first);
+        final backup = jsonDecode(await store.exportBackup()) as Map
+          ..remove('settings')
+          ..remove('preferences');
+
+        await store.setIncognitoBrowse('all');
+        await store.setSideBarExpanded(false);
+        await store.importBackup(jsonEncode(backup));
+
+        expect(store.favorites.single.id, first.id);
+        expect(store.incognitoBrowse, 'all');
+        expect(store.sideBarExpanded, isFalse);
+      },
+    );
+
+    test('custom sources and script archives are accepted in a backup', () async {
+      final store = await _open();
+      final custom = jsonEncode({
+        'version': 1,
+        'sites': [
+          {'id': 'xbpq1', 'name': '站一', 'base': 'https://a.example'},
+        ],
+      });
+      final jsArchive = base64Encode([1, 2, 3]);
+      final pyArchive = base64Encode([4, 5]);
+      final moduleArchive = base64Encode([6, 7, 8]);
+      final backup =
+          jsonDecode(
+                await store.exportBackup(
+                  extras: {
+                    'customSources': custom,
+                    'jsSources': {'active': 'a', 'archive': jsArchive},
+                    'pySources': {'active': '', 'archive': pyArchive},
+                    'moduleArchive': moduleArchive,
+                  },
+                ),
+              )
+              as Map;
+
+      final restored = store.validateBackup(jsonEncode(backup));
+      expect(restored['customSources'], custom);
+      expect(restored['jsSources'], {'active': 'a', 'archive': jsArchive});
+      expect(restored['moduleArchive'], moduleArchive);
+    });
+
+    test('broken optional backup sections are rejected', () async {
+      final store = await _open();
+      final backup = jsonDecode(await store.exportBackup()) as Map;
+
+      for (final breakIt in <void Function(Map<String, dynamic>)>[
+        (data) => data['customSources'] = 1,
+        (data) => data['settings'] = {'customSources': 1},
+        (data) => data['preferences'] = {'playerWide': 'yes'},
+        (data) => data['jsSources'] = {'active': 'a'},
+        (data) => data['pySources'] = {'active': '', 'archive': '不是 base64'},
+        (data) => data['moduleArchive'] = '%%%%',
+      ]) {
+        final copy = jsonDecode(jsonEncode(backup)) as Map<String, dynamic>;
+        breakIt(copy);
+        await expectLater(
+          store.importBackup(jsonEncode(copy)),
+          throwsFormatException,
+        );
+      }
+      expect(store.configurationError, isNull);
+    });
+
     test(
       'cover blur settings restore and older launch flags migrate',
       () async {
