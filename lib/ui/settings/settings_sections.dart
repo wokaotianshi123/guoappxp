@@ -28,6 +28,7 @@ import 'boss_key_tile.dart';
 import 'diary_view.dart';
 import 'settings_rows.dart';
 import 'storage_view.dart';
+import 'update_tile.dart';
 
 enum SettingsGroup {
   appearance('外观', Icons.palette_outlined),
@@ -656,6 +657,7 @@ class SettingsSection extends StatelessWidget {
             title: appName,
             value: version.isEmpty ? '版本未知' : '版本 $version',
           ),
+          UpdateCheckTile(currentVersion: version),
         ],
       ),
       for (final links in _links)

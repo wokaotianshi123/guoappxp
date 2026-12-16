@@ -4,6 +4,7 @@
 
 从 guoappxpx 移植功能，并保留 guoappxp 独有模块 / 入口（开发快照，需各平台实机验证）。
 
+- 设置 › 关于 新增「检查更新」：读 GitHub Releases（wokaotianshi123/guoappxp），按当前平台与 ABI 挑安装包（安卓按 v7a / arm64 / x86_64，Windows 安装版下 setup、便携版下 zip），安装包下载默认走 `ghproxy.net` 加速、失败退回 GitHub 原链接，并用发布信息里的 sha256 判断同版本重新出包。
 - 内置订阅与网络导入预设的加速前缀由 `cfkua.wokaotianshi.eu.org` 切换为 `ghproxy.net`。
 - 站源模块（api:2）新增 `coverDecrypt` 能力：由脚本按封面地址返回解密规则（aes-cbc / aes-ecb / xor / text-xor，支持多规则回退），核心硬编码封面密钥保留为兜底（#348）。
 - 搜索页新增按分类搜索：站源声明 `searchCategories` 后搜索框下方出现分类切换；核心、JS / PY 沙箱、模块脚本均支持 category 参数（向后兼容老脚本）（#350）。

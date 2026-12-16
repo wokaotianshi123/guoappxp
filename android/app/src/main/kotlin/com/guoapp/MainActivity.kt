@@ -44,6 +44,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
+import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterShellArgs
 import io.flutter.plugin.common.MethodChannel
@@ -265,6 +266,61 @@ class MainActivity : FlutterActivity() {
                 device != null && !device.isVirtual && device.supportsSource(InputDevice.SOURCE_DPAD)
             }
         return remoteNavigation || packageManager.hasSystemFeature(PackageManager.FEATURE_LIVE_TV)
+    }
+
+    /// 当前安装包自带的 ABI。
+    ///
+    /// 按 APK 解压出来的原生库目录判断（`lib/arm64` 之类），而不是设备的首选
+    /// ABI：v7a 包装在 64 位机器上时，设备首选是 arm64，但只有 v7a 的升级包
+    /// 才能覆盖安装。
+    private fun appAbi(): String {
+        val directory = applicationInfo.nativeLibraryDir.orEmpty()
+        val name = File(directory).name
+        // 解压安装时目录名是 arm64 / arm / x86_64；未解压时可能是完整 ABI 名。
+        val abi = when (name) {
+            "arm64", "arm64-v8a" -> "arm64-v8a"
+            "arm", "armeabi-v7a", "armeabi" -> "armeabi-v7a"
+            "x86_64", "x86-64" -> "x86_64"
+            "x86" -> "x86"
+            else -> ""
+        }
+        if (abi.isNotEmpty()) return abi
+        return Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+    }
+
+    /// 用系统安装器打开下载好的 APK。
+    ///
+    /// Android 8 起要先有「安装未知应用」权限，缺权限时跳到本应用的授权页，
+    /// 并回一条可读的错误，让设置页告诉用户点完再试。
+    private fun installApk(path: String, result: MethodChannel.Result) {
+        try {
+            val file = File(path)
+            if (!file.exists()) {
+                result.error("install_missing", "升级包不存在，请重新下载", null)
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !packageManager.canRequestPackageInstalls()) {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+                result.error(
+                    "install_permission",
+                    "请先允许「$packageName」安装应用，再点一次「下载并安装」",
+                    null
+                )
+                return
+            }
+            // FileProvider 的 authorities 必须和 AndroidManifest 里一致。
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("install_failed", error.message ?: "无法打开系统安装程序", null)
+        }
     }
 
     private fun renderingPreferences() =
@@ -614,6 +670,17 @@ class MainActivity : FlutterActivity() {
                         "deviceInfo" -> {
                             val version = packageManager.getPackageInfo(packageName, 0).versionName
                             result.success(mapOf("television" to isTelevisionDevice(), "version" to version))
+                        }
+                        // 升级包按「当前安装包的 ABI」挑，不能按设备首选 ABI：
+                        // v7a 包装在 64 位机器上时仍要下 v7a 的包才装得上。
+                        "abi" -> result.success(appAbi())
+                        "installApk" -> {
+                            val path = call.argument<String>("path")
+                            if (path.isNullOrEmpty()) {
+                                result.error("invalid_path", "缺少升级包路径", null)
+                            } else {
+                                installApk(path, result)
+                            }
                         }
                         "setTelevisionMode" -> {
                             val enabled = call.argument<Boolean>("enabled")

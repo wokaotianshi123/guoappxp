@@ -131,6 +131,9 @@ kotlin {
 }
 
 dependencies {
+    // 升级包交给系统安装器要经 FileProvider 授权临时读取，显式声明避免依赖
+    // Flutter embedding 的传递依赖（不同版本可能不再带 androidx.core）。
+    implementation("androidx.core:core-ktx:1.13.1")
     // TVBox spider jar 通过 DexClassLoader 在运行时链接这些库（R8 看不到引用，
     // 所以 proguard-rules.pro 里同时 keep），缺失会报 NoClassDefFoundError。
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

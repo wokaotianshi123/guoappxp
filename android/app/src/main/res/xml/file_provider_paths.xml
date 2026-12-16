@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider 只暴露升级包目录：下载器把安装包写在缓存目录的 update/ 下，
+     其余缓存内容不对外。路径要和 dart 侧 getTemporaryDirectory()/update 一致。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="update" path="update/"/>
+</paths>

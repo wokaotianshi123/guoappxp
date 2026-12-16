@@ -235,6 +235,28 @@ class AppDevice {
       return null;
     }
   }
+
+  /// 当前安装包的 ABI（`arm64-v8a` / `armeabi-v7a` / `x86_64`）。
+  ///
+  /// 按 APK 自带的原生库目录判断，而不是设备的首选 ABI：v7a 包装在 64 位机器
+  /// 上时仍要下 v7a 的升级包，否则换个包就装不上了。
+  static Future<String> nativeAbi() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return '';
+    try {
+      return await channel.invokeMethod<String>('abi') ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 用系统安装器打开下载好的 APK。
+  static Future<void> installApk(String path) async {
+    try {
+      await channel.invokeMethod<void>('installApk', {'path': path});
+    } on PlatformException catch (error) {
+      throw AppFailure(error.message ?? '无法打开系统安装程序');
+    }
+  }
 }
 
 enum PlayerOrientation {
