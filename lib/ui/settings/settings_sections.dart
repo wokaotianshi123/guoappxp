@@ -27,6 +27,7 @@ import 'backup_actions.dart';
 import 'boss_key_tile.dart';
 import 'diary_view.dart';
 import 'settings_rows.dart';
+import 'skip_default_settings.dart';
 import 'storage_view.dart';
 import 'update_tile.dart';
 
@@ -206,6 +207,18 @@ class SettingsSection extends StatelessWidget {
             value: preferences.quality,
             onChanged: (quality) =>
                 savePreferences(preferences.copyWith(quality: quality)),
+          ),
+        ],
+      ),
+      SettingsCard(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: SkipDefaultSettings(
+              range: store.dramaSkipDefault,
+              onCommit: (range) =>
+                  saveSetting(context, () => store.setDramaSkipDefault(range)),
+            ),
           ),
         ],
       ),

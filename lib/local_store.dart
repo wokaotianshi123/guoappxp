@@ -795,22 +795,54 @@ class LocalStore extends ChangeNotifier {
       final key = entry.key;
       final value = entry.value;
       if (key is! String || key.isEmpty || value is! Map) continue;
+      // 空的区间也要留着：它表示「这部剧明确不跳过」，用来压过全局默认值。
       final range = DramaSkipRange.fromJson(Map<String, dynamic>.from(value));
-      if (!range.isEmpty) cleaned[key] = range.toJson();
+      cleaned[key] = range.toJson();
     }
     return cleaned;
+  }
+
+  Map<String, int> _cleanSkipRange(Object? raw) =>
+      raw is Map
+      ? DramaSkipRange.fromJson(Map<String, dynamic>.from(raw)).toJson()
+      : DramaSkipRange.none.toJson();
+
+  /// 全局默认跳过区间：只对还没单独设置过的剧生效。
+  DramaSkipRange get dramaSkipDefault {
+    if (locked) return DramaSkipRange.none;
+    final raw = _userSettings['dramaSkipDefault'];
+    if (raw is! Map) return DramaSkipRange.none;
+    try {
+      return DramaSkipRange.fromJson(Map<String, dynamic>.from(raw));
+    } catch (_) {
+      return DramaSkipRange.none;
+    }
+  }
+
+  Future<void> setDramaSkipDefault(DramaSkipRange range) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError('当前用户已变更，请重试');
+      final settings = {
+        ..._userSettings,
+        'dramaSkipDefault': range.normalized().toJson(),
+      };
+      await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
+      _notify();
+    });
   }
 
   DramaSkipRange dramaSkip(String dramaId) {
     if (locked || dramaId.isEmpty) return DramaSkipRange.none;
     final raw = _userSettings['dramaSkips'];
-    if (raw is! Map) return DramaSkipRange.none;
+    if (raw is! Map) return dramaSkipDefault;
     final entry = raw[dramaId];
-    if (entry is! Map) return DramaSkipRange.none;
+    if (entry is! Map) return dramaSkipDefault;
     try {
       return DramaSkipRange.fromJson(Map<String, dynamic>.from(entry));
     } catch (_) {
-      return DramaSkipRange.none;
+      return dramaSkipDefault;
     }
   }
 
@@ -821,7 +853,8 @@ class LocalStore extends ChangeNotifier {
       if (dramaId.isEmpty) return;
       final clean = range.normalized();
       final next = <String, Map<String, int>>{};
-      if (!clean.isEmpty) next[dramaId] = clean.toJson();
+      // 空区间也写进去：它是「这部剧不跳过」的显式记录，否则会退回全局默认值。
+      next[dramaId] = clean.toJson();
       final existing = _cleanDramaSkips(_userSettings['dramaSkips']);
       for (final entry in existing.entries) {
         if (entry.key == dramaId) continue;
@@ -1359,6 +1392,7 @@ class LocalStore extends ChangeNotifier {
         'downloadPreferences': _map(settings['downloadPreferences']),
         'recentSearches': _list(settings['recentSearches']),
         'dramaSkips': _cleanDramaSkips(settings['dramaSkips']),
+        'dramaSkipDefault': _cleanSkipRange(settings['dramaSkipDefault']),
       };
     }
     final content = jsonEncode({
@@ -1635,6 +1669,7 @@ class LocalStore extends ChangeNotifier {
           'downloadPreferences': library['downloadPreferences'] ?? {},
           'recentSearches': library['recentSearches'] ?? [],
           'dramaSkips': _cleanDramaSkips(library['dramaSkips']),
+          'dramaSkipDefault': _cleanSkipRange(library['dramaSkipDefault']),
         },
       });
     }

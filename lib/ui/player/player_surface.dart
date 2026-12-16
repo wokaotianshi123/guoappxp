@@ -327,6 +327,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     _session.endBoost();
   }
 
+  /// 桌面 / 电视播放页此前完全没有设置入口，倍速滑块、跳过片头片尾、
+  /// 弹幕样式这些只能在手机竖屏播放页里找到。这里补上齿轮按钮。
+  Future<void> _openSettings() async {
+    _close();
+    widget.onSurface();
+    await showPlayerSheet(
+      context,
+      (sheet) => PlaybackSettings(
+        session: _session,
+        onFailure: () => ScaffoldMessenger.maybeOf(sheet)?.showSnackBar(
+          const SnackBar(content: Text('播放偏好未能保存，请重试')),
+        ),
+        onMiniWindow: widget.onMiniWindow,
+      ),
+      fitContent: true,
+    );
+  }
+
   Future<void> _change(
     Future<void> Function() change, {
     String failure = '播放偏好未能保存，请重试',
@@ -735,7 +753,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final speed = '${_session.speed}x';
-    var room = width - _iconSlot * 4 - 8 - _textWidth(clock, clockStyle);
+    // 4 个固定图标（上一集 / 播放 / 下一集 / 设置），设置图标不参与省略，
+    // 否则窗口窄一点就没有进入播放设置（含跳过片头片尾）的入口了。
+    var room = width - _iconSlot * 5 - 8 - _textWidth(clock, clockStyle);
     bool fits(double slot) {
       if (room < slot) {
         room = 0;
@@ -867,6 +887,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             widget.onWide,
             color: widget.wide ? colors.primary : null,
           ),
+        _icon(
+          Icons.tune_rounded,
+          '播放设置',
+          () => unawaited(_openSettings()),
+        ),
         _icon(
           widget.fullscreen
               ? Icons.fullscreen_exit_rounded
