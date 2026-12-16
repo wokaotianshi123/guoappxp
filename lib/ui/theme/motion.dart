@@ -27,6 +27,12 @@ abstract final class Motion {
   }
 }
 
+/// 子页面入栈：淡入 + 轻微放大，外加一层共享轴位移。
+///
+/// 为什么不是纯 Material 默认的「从右侧整页推入」：本应用大量页面是
+/// 「发现 → 详情 → 播放」这种深栈，整页横推在窄屏上会让顶栏反复横移，
+/// 观感比淡入 + 微缩放更跳。这里把横向位移压到 6%，只用来给出「层级」和
+/// 方向感，主视觉仍是淡入，退栈时反向，不会出现方向不一致。
 class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
   const _FadeScalePageTransitionsBuilder();
 
@@ -52,11 +58,29 @@ class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
         curve: Motion.enter,
         reverseCurve: Motion.exit,
       );
-      return FadeTransition(
-        opacity: enter,
-        child: ScaleTransition(
-          scale: Tween(begin: 0.92, end: 1.0).animate(enter),
-          child: child,
+      final leave = CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: Motion.enter,
+        reverseCurve: Motion.exit,
+      );
+      return SlideTransition(
+        // 被盖住的旧页往左退 6%：给层级一点暗示，又不至于像整页横推。
+        position: Tween(
+          begin: Offset.zero,
+          end: const Offset(-0.06, 0),
+        ).animate(leave),
+        child: SlideTransition(
+          position: Tween(
+            begin: const Offset(0.06, 0),
+            end: Offset.zero,
+          ).animate(enter),
+          child: FadeTransition(
+            opacity: enter,
+            child: ScaleTransition(
+              scale: Tween(begin: 0.96, end: 1.0).animate(enter),
+              child: child,
+            ),
+          ),
         ),
       );
     }
@@ -247,9 +271,7 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-PageTransitionsTheme pageTransitions({
-  required bool television,
-}) {
+PageTransitionsTheme pageTransitions({required bool television}) {
   if (television) {
     const fade = _FadePageTransitionsBuilder();
     return const PageTransitionsTheme(

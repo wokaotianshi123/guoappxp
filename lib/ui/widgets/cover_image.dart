@@ -249,13 +249,13 @@ class _CoverImageState extends State<CoverImage> {
 
   @override
   void dispose() {
-    _request?.cancel();
+    _request?.release();
     widget.repository.catalogUpdates.removeListener(_metadataChanged);
     super.dispose();
   }
 
   void _load() {
-    _request?.cancel();
+    _request?.release();
     _request = null;
     _known = widget.repository.knownCover(widget.drama);
     _file = CoverLoader.cached(widget.repository, widget.drama);
@@ -298,7 +298,8 @@ class _CoverImageState extends State<CoverImage> {
       ).evict();
     }
     if (!mounted) return;
-    _request?.cancel();
+    // 重试走的是「强制刷新」，不能和其它 widget 共享同一个请求。
+    _request?.release();
     setState(() {
       _request = null;
       _known = null;
@@ -353,7 +354,15 @@ class _CoverImageState extends State<CoverImage> {
         final known = _known;
         return known == null ? widget.placeholder : _image(known);
       }
-      if (snapshot.hasError || !snapshot.hasData) return _failure(null);
+      if (snapshot.hasError) {
+        // 被取消（组件销毁 / 换剧 / 让位给别的请求）不是失败：既不该弹重试
+        // 按钮，也不该记进 _failed，否则列表复用时会把「取消」当成真错误。
+        if (snapshot.error is CoverCancelled) {
+          return widget.placeholder;
+        }
+        return _failure(null);
+      }
+      if (!snapshot.hasData) return _failure(null);
       return _image(snapshot.data!);
     },
   );

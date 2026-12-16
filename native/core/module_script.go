@@ -583,6 +583,11 @@ func (p *jsProvider) acquire(ctx context.Context) (*jsInstance, error) {
 }
 
 func (p *jsProvider) newInstance() (*jsInstance, error) {
+	// 编译放在这里：模块注册时只做了语法检查，第一次真正起 VM 才编译。
+	program, err := p.module.moduleScript()
+	if err != nil {
+		return nil, err
+	}
 	vm := goja.New()
 	vm.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	instance := &jsInstance{vm: vm, ctx: context.Background()}
@@ -596,7 +601,7 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 	if err := installRuntimeGlobals(vm); err != nil {
 		return nil, err
 	}
-	wrapper, err := vm.RunProgram(p.module.program)
+	wrapper, err := vm.RunProgram(program)
 	if err != nil {
 		return nil, moduleError(instance.ctx, err)
 	}

@@ -683,6 +683,10 @@ class LocalStore extends ChangeNotifier {
   }
 
   bool get followSystemColor => _flag('followSystemColor', true);
+
+  /// 底部导航是否用玻璃折射底栏。默认开；电视端不适用（见 glassDockSupported），
+  /// 低端机或觉得费电的人可以在 设置 › 外观 里关掉，退回普通 Material 底栏。
+  bool get glassDock => _flag('glassDock', true);
   ThemeColor get themeColor =>
       ThemeColor.byName(_settings['themeColor']) ?? ThemeColor.orange;
   bool get sideBarExpanded => preferences.getBool('sideBarExpanded') ?? true;
@@ -905,6 +909,7 @@ class LocalStore extends ChangeNotifier {
       : Future.value();
   Future<void> setFollowSystemColor(bool value) =>
       _setting('followSystemColor', value);
+  Future<void> setGlassDock(bool value) => _setting('glassDock', value);
   Future<void> setThemeColor(ThemeColor value) =>
       _setting('themeColor', value.name);
   Future<void> setSideBarExpanded(bool value) => _queue(() async {

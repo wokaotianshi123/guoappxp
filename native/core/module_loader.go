@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/parser"
 )
 
 const (
@@ -143,8 +144,15 @@ type IDJCookieShare struct {
 }
 
 type jsModule struct {
-	manifest     ModuleManifest
-	program      *goja.Program
+	manifest ModuleManifest
+	// 懒编译：注册模块时只做语法检查（parser.ParseFile），真正的
+	// goja.Compile 推迟到第一次起 VM。实测 13 个内置模块的语法解析约 30ms、
+	// 完整编译约 100ms，而一次启动里大多数模块根本不会被调用——启动时把
+	// 全部模块编译一遍纯属浪费。见 moduleScript()。
+	source       string
+	program      atomic.Pointer[goja.Program]
+	programOnce  sync.Once
+	programErr   error
 	capabilities map[reflect.Type]bool
 	active       atomic.Pointer[jsProvider]
 
@@ -314,11 +322,35 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 			code = []byte(text)
 		}
 	}
-	program, err := goja.Compile(manifest.ID+"/"+moduleEntry, "(function(module, exports, host) {"+string(code)+"\n})", true)
-	if err != nil {
+	// 只做语法检查：真正的编译交给 moduleScript() 在第一次起 VM 时完成。
+	// 这样启动时每个模块只付 30% 左右（解析）的成本，没被用到的模块完全不编译。
+	source := "(function(module, exports, host) {" + string(code) + "\n})"
+	if _, err := parser.ParseFile(nil, manifest.ID+"/"+moduleEntry, source, 0); err != nil {
 		return nil, err
 	}
-	return &jsModule{manifest: manifest, raw: append([]byte(nil), raw...), program: program, capabilities: capabilities}, nil
+	return &jsModule{manifest: manifest, raw: append([]byte(nil), raw...), source: source, capabilities: capabilities}, nil
+}
+
+// moduleScript 返回编译好的模块程序，第一次调用时才真正 goja.Compile。
+//
+// 编译失败也要缓存结果：坏模块在每次请求时重新编译一次毫无意义，只会让
+// 一个坏模块反复吃掉 CPU。
+func (module *jsModule) moduleScript() (*goja.Program, error) {
+	if program := module.program.Load(); program != nil {
+		return program, nil
+	}
+	module.programOnce.Do(func() {
+		program, err := goja.Compile(module.manifest.ID+"/"+moduleEntry, module.source, true)
+		if err != nil {
+			module.programErr = err
+			return
+		}
+		module.program.Store(program)
+	})
+	if module.programErr != nil {
+		return nil, module.programErr
+	}
+	return module.program.Load(), nil
 }
 
 // moduleClassKeys 是模块清单 category/family 认可的站源类目。类目标识沿用

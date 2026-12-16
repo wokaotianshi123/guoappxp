@@ -23,6 +23,8 @@ import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/source_bar.dart';
+import 'glass_dock_bar.dart';
+import 'tab_transition.dart';
 
 enum AppTab {
   explore('发现', Icons.explore_outlined, Icons.explore),
@@ -405,30 +407,27 @@ class _AppShellState extends State<AppShell> {
         setState(() {});
         return false;
       },
-      child: IndexedStack(
+      child: TabTransition(
         index: _tab.index,
         children: [
           for (final tab in AppTab.values)
             if (_mountedTabs.contains(tab))
-              _TabFade(
-                selected: tab == _tab,
-                child: HeroControllerScope(
-                  controller: _heroes[tab.index],
-                  child: Navigator(
-                    key: _navigators[tab.index],
-                    routeTraversalEdgeBehavior:
-                        TraversalEdgeBehavior.parentScope,
-                    routeDirectionalTraversalEdgeBehavior:
-                        TraversalEdgeBehavior.parentScope,
-                    onGenerateInitialRoutes: (_, _) => [
-                      MaterialPageRoute<void>(
-                        builder: (_) => PrimaryScrollController(
-                          controller: _tabScrolls[tab.index],
-                          child: _root(tab),
-                        ),
+              HeroControllerScope(
+                controller: _heroes[tab.index],
+                child: Navigator(
+                  key: _navigators[tab.index],
+                  routeTraversalEdgeBehavior:
+                      TraversalEdgeBehavior.parentScope,
+                  routeDirectionalTraversalEdgeBehavior:
+                      TraversalEdgeBehavior.parentScope,
+                  onGenerateInitialRoutes: (_, _) => [
+                    MaterialPageRoute<void>(
+                      builder: (_) => PrimaryScrollController(
+                        controller: _tabScrolls[tab.index],
+                        child: _root(tab),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               )
             else
@@ -473,23 +472,7 @@ class _AppShellState extends State<AppShell> {
                       HideOnScroll(
                         alignment: Alignment.topCenter,
                         enabled: !mobilePlatform,
-                        child: NavigationBar(
-                          height: 72,
-                          selectedIndex: tabs.indexOf(_tab),
-                          onDestinationSelected: (index) => _tap(tabs[index]),
-                          destinations: [
-                            for (final tab in tabs)
-                              NavigationDestination(
-                                key: ValueKey('nav-${tab.name}'),
-                                icon: _badged(tab, Icon(tab.icon)),
-                                selectedIcon: _badged(
-                                  tab,
-                                  Icon(tab.selectedIcon),
-                                ),
-                                label: tab.label,
-                              ),
-                          ],
-                        ),
+                        child: _dock(tabs),
                       ),
                     ],
                   ),
@@ -543,6 +526,49 @@ class _AppShellState extends State<AppShell> {
   Widget _badged(AppTab tab, Widget icon) => tab == AppTab.mine
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
+
+  /// 底部导航：默认用玻璃底栏（着色器折射），电视端或用户关掉后回到
+  /// Material 的 [NavigationBar]。两条分支都保留 `nav-<tab>` 这个 key，
+  /// 焦点、测试和自动化都按它找。
+  Widget _dock(List<AppTab> tabs) {
+    final selected = tabs.indexOf(_tab);
+    if (!glassDockSupported(television: AppScope.of(context).television) ||
+        !widget.store.glassDock) {
+      return NavigationBar(
+        height: 72,
+        selectedIndex: selected,
+        onDestinationSelected: (index) => _tap(tabs[index]),
+        destinations: [
+          for (final tab in tabs)
+            NavigationDestination(
+              key: ValueKey('nav-${tab.name}'),
+              icon: _badged(tab, Icon(tab.icon)),
+              selectedIcon: _badged(tab, Icon(tab.selectedIcon)),
+              label: tab.label,
+            ),
+        ],
+      );
+    }
+    return GlassDockBar(
+      count: tabs.length,
+      selected: selected,
+      height: 64,
+      onSelect: (index) => _tap(tabs[index]),
+      builder: (index, selected, lifted) {
+        final tab = tabs[index];
+        return KeyedSubtree(
+          key: ValueKey('nav-${tab.name}'),
+          child: GlassDockItem(
+            icon: tab.icon,
+            selectedIcon: tab.selectedIcon,
+            label: tab.label,
+            selected: selected,
+            lifted: lifted,
+          ),
+        );
+      },
+    );
+  }
 
   Widget _televisionHeader() {
     final tabs = Row(
@@ -647,20 +673,6 @@ _SideMetrics _sideMetrics({required bool desktop, required bool expanded}) =>
         labelSize: 15,
         labelPadding: const EdgeInsets.fromLTRB(16, 0, 20, 0),
       );
-
-class _TabFade extends StatelessWidget {
-  const _TabFade({required this.selected, required this.child});
-  final bool selected;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AnimatedOpacity(
-    opacity: selected ? 1 : 0,
-    duration: selected ? Motion.of(context, Motion.medium) : Duration.zero,
-    curve: Motion.enter,
-    child: child,
-  );
-}
 
 class _SideBar extends StatefulWidget {
   const _SideBar({
