@@ -167,4 +167,21 @@ class Spider:
       expect(script.contains('"+".join(sorted(self.mode_pans))'), isTrue);
     });
   });
+
+  group('内置央视源', () {
+    test('随包的 cctv.py 能解析出显示名与稳定标识', () {
+      final script = File('assets/py/cctv.py').readAsStringSync();
+      expect(script.contains('class Spider'), isTrue);
+      final result = pyMetaFromFileName('cctv.py', script: script);
+      expect(result.meta, isNotNull);
+      expect(result.meta!.name, '央视节目');
+      expect(result.meta!.id, 'cctv');
+      expect(result.meta!.sourceId, 'py:cctv');
+    });
+
+    test('内置央视源已登记进 pubspec 的 assets', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec.contains('assets/py/cctv.py'), isTrue);
+    });
+  });
 }

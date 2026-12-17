@@ -70,7 +70,6 @@ var sourceNames = []struct {
 	{"ikanbot", "爱看机器人"},
 	{"a123", "A123"},
 	{"hanxiaoquan", "韩小圈"},
-	{"guipian", "鬼片"},
 	{"huangdou", "黄豆"},
 	{"huangju", "剧果"},
 	{"yeguo", "野果"},

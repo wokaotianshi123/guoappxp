@@ -15,6 +15,11 @@ import (
 )
 
 const bundledRemovedFile = ".bundled-removed.json"
+const bundledRetiredFile = ".bundled-retired.json"
+
+// retiredBundledModules 是从前随包内置、现在已经下线的模块。
+// 升级时只清理一次并写迁移标记；用户之后自己重新装回来的副本不再被删。
+var retiredBundledModules = []string{"guipian"}
 
 //go:embed all:bundled
 var embeddedModules embed.FS
@@ -71,6 +76,7 @@ func isBundledModule(id string) bool {
 }
 
 func (d *Downloader) installBundledModulesLocked() {
+	d.retireBundledModulesLocked()
 	modules, failures := readBundledModules()
 	for _, err := range failures {
 		d.recordModuleFailure("", err)
@@ -88,6 +94,52 @@ func (d *Downloader) installBundledModulesLocked() {
 			d.recordModuleFailure(id, err)
 		}
 	}
+}
+
+func (d *Downloader) retireBundledModulesLocked() {
+	if len(retiredBundledModules) == 0 {
+		return
+	}
+	marker := filepath.Join(d.moduleRoot(), bundledRetiredFile)
+	done := map[string]bool{}
+	if raw, err := os.ReadFile(marker); err == nil {
+		var ids []string
+		if json.Unmarshal(raw, &ids) == nil {
+			for _, id := range ids {
+				if id = strings.TrimSpace(id); id != "" {
+					done[id] = true
+				}
+			}
+		}
+	}
+	changed := false
+	for _, id := range retiredBundledModules {
+		if done[id] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(d.moduleRoot(), id)); err != nil {
+			d.recordModuleFailure(id, err)
+			continue
+		}
+		done[id] = true
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	ids := make([]string, 0, len(done))
+	for id := range done {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(d.moduleRoot(), 0o700); err != nil {
+		return
+	}
+	_ = os.WriteFile(marker, raw, 0o600)
 }
 
 func (d *Downloader) removedBundledModules() map[string]bool {

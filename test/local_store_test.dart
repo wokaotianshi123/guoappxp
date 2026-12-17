@@ -461,6 +461,16 @@ void main() {
       );
     });
 
+    test('网盘分享默认隐藏，但校验入口不受显示开关影响', () async {
+      installSourceFixture();
+      final store = await _open();
+      expect(store.sourceEnabled('netdisk'), isFalse);
+
+      await store.setSourceEnabled('hongguo', false);
+      expect(store.allowsSource('hongguo'), isFalse);
+      expect(store.allowsSource('hongguo', ignoreSwitch: true), isTrue);
+    });
+
     test('the backed up module list is offered once after a restore', () async {
       final store = await _open();
       final backup =

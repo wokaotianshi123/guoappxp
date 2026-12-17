@@ -19,8 +19,11 @@ func TestRepositoryBundledModulesReportAdult(t *testing.T) {
 	if _, ok := modules["missav"]; ok {
 		t.Fatal("missav 不应内置")
 	}
-	if _, ok := modules["guipian"]; !ok {
-		t.Fatal("鬼片应内置")
+	if _, ok := modules["guipian"]; ok {
+		t.Fatal("鬼片不应再内置")
+	}
+	if _, ok := modules["a123"]; !ok {
+		t.Fatal("A123 应内置")
 	}
 
 	adult, normal := 0, 0

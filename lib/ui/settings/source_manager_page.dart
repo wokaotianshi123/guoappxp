@@ -56,7 +56,7 @@ Future<SourceCheckResult> probeSource(
   final watch = Stopwatch()..start();
   try {
     final page = await repository
-        .catalog(site.id, force: true)
+        .probeSource(site.id)
         .timeout(const Duration(seconds: 25));
     watch.stop();
     return SourceCheckResult(

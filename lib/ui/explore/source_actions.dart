@@ -36,14 +36,14 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
         : null,
     selected: store.source,
     grid: ChoiceGrid.sources,
-    // 桌面 / 电视上让「全部站源 xx个」与「管理站源」保持同一行。
+    // 桌面 / 电视上让「全部站源 xx个」与「分组优化」保持同一行。
     inlineActions: true,
-    // 右上角只留「管理站源」；模块 / XBPQ / JS / PY 各自的管理入口已收进
+    // 右上角只留「分组优化」；模块 / XBPQ / JS / PY 各自的管理入口已收进
     // 「我的」页，站源菜单不再堆一排快捷按钮。
     actions: [
       if (store.profile.admin)
         (
-          label: '管理站源',
+          label: '分组优化',
           icon: Icons.account_tree_outlined,
           onPressed: () =>
               openPage<void>(anchor, (_) => SourceManagerPage(store: store)),

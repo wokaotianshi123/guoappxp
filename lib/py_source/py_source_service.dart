@@ -32,10 +32,20 @@ class PySourceService extends ChangeNotifier {
   ///
   /// 播种一次就记在 SharedPreferences 里，之后用户删掉不会再自己长回来；
   /// 内置脚本内容升级时版本号跟着变，会重新播种并覆盖旧文件。
-  static const _bundledAsset = 'assets/py/wangpan.py';
-  static const _bundledFileName = 'wangpan.py';
-  static const _bundledVersionKey = 'py_bundled_wangpan_version';
-  static const bundledVersion = 1;
+  static const _bundledSources = [
+    (
+      asset: 'assets/py/wangpan.py',
+      fileName: 'wangpan.py',
+      versionKey: 'py_bundled_wangpan_version',
+      version: 1,
+    ),
+    (
+      asset: 'assets/py/cctv.py',
+      fileName: 'cctv.py',
+      versionKey: 'py_bundled_cctv_version',
+      version: 1,
+    ),
+  ];
 
   SharedPreferences? _preferences;
   Directory? _directory;
@@ -111,30 +121,32 @@ class PySourceService extends ChangeNotifier {
   /// 把随包内置的 py 源播种到脚本目录。
   ///
   /// 只播种一次：记版本号，播种过就不再动——用户删掉内置源是明确意图，
-  /// 不能每次启动又给装回来。内置脚本内容有更新时把 [bundledVersion] 加一，
+  /// 不能每次启动又给装回来。内置脚本内容有更新时把对应版本号加一，
   /// 老版本号对不上就会覆盖重播一次。
   Future<void> _seedBundled() async {
     final preferences = _preferences;
     if (preferences == null) return;
-    if (preferences.getInt(_bundledVersionKey) == bundledVersion) return;
-    try {
-      final script = normalizePyScript(
-        await rootBundle.loadString(_bundledAsset),
-      );
-      if (!script.contains('class Spider')) {
-        // 内置资源损坏时不写盘，否则沙箱会收进一个加载不起来的源。
-        DiaryService.add('[PY] 内置源缺少 class Spider，跳过播种');
-        return;
+    for (final bundled in _bundledSources) {
+      if (preferences.getInt(bundled.versionKey) == bundled.version) continue;
+      try {
+        final script = normalizePyScript(
+          await rootBundle.loadString(bundled.asset),
+        );
+        if (!script.contains('class Spider')) {
+          // 内置资源损坏时不写盘，否则沙箱会收进一个加载不起来的源。
+          DiaryService.add('[PY] 内置源 ${bundled.fileName} 缺少 class Spider，跳过播种');
+          continue;
+        }
+        final directory = await _root();
+        await File(
+          p.join(directory.path, bundled.fileName),
+        ).writeAsString(script, flush: true);
+        await preferences.setInt(bundled.versionKey, bundled.version);
+        DiaryService.add('[PY] 已内置 ${bundled.fileName}');
+      } catch (error) {
+        // 播种失败不该挡住沙箱启动：用户仍可手动导入。
+        DiaryService.add('[PY] 内置源 ${bundled.fileName} 播种失败：$error');
       }
-      final directory = await _root();
-      await File(
-        p.join(directory.path, _bundledFileName),
-      ).writeAsString(script, flush: true);
-      await preferences.setInt(_bundledVersionKey, bundledVersion);
-      DiaryService.add('[PY] 已内置 ${_bundledFileName}');
-    } catch (error) {
-      // 播种失败不该挡住沙箱启动：用户仍可手动导入。
-      DiaryService.add('[PY] 内置源播种失败：$error');
     }
   }
 

@@ -2,6 +2,11 @@ import 'dart:convert';
 
 const hongguoSourceId = 'hongguo';
 
+/// 没有手动开关记录时默认不出现在站源菜单 / 搜索里的内置站源。
+/// 网盘分享是粘贴分享链接才能用的工具源，默认收起来，需要时可在
+/// 「分组优化」里打开。
+const defaultHiddenSourceIds = {'netdisk'};
+
 bool validSourceId(String id) => RegExp(r'^[a-z0-9_-]{1,64}$').hasMatch(id);
 
 /// 站源分组：站源管理页的默认分组、站源菜单的默认分段、模块页的分组都按

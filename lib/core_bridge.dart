@@ -318,6 +318,10 @@ abstract class AppRepository {
     String lane = '',
     bool force = false,
   });
+  /// 分组优化校验站源：只读拉一次目录，即使这个源的显示开关是关着的，
+  /// 只要当前用户有该源的权限就必须能校验，不能报「没有操作权限」。
+  Future<CatalogPage> probeSource(String source) =>
+      catalog(source, force: true);
   Future<CatalogPage> cached(String source, {String category = ''});
 
   /// 跨源聚合搜索：启动一轮并发搜索并立刻返回首个快照，
@@ -497,16 +501,20 @@ class NativeRepository extends AppRepository {
 
   Future<Map<String, dynamic>> _read(
     String scope,
-    Map<String, dynamic> input,
-  ) async {
+    Map<String, dynamic> input, {
+    bool ignoreSourceSwitch = false,
+  }) async {
     final sequence = ++_readSequence;
     _activeReads[scope] = sequence;
     try {
-      return await _call({
-        ...input,
-        'session': '$_readOwner:$scope',
-        'sequence': sequence,
-      });
+      return await _call(
+        {
+          ...input,
+          'session': '$_readOwner:$scope',
+          'sequence': sequence,
+        },
+        ignoreSourceSwitch: ignoreSourceSwitch,
+      );
     } finally {
       if (_activeReads[scope] == sequence) _activeReads.remove(scope);
     }
@@ -794,7 +802,11 @@ class NativeRepository extends AppRepository {
     );
   }
 
-  void _authorize(String source, {bool download = false}) {
+  void _authorize(
+    String source, {
+    bool download = false,
+    bool ignoreSwitch = false,
+  }) {
     // 自定义源 / JS 沙箱源不进核心注册源列表，显式放行，避免顶层可用性
     // 判定再次收窄时把所有 XBPQ / MacCMS / 脚本源拦成「当前版本不包含此站源」。
     if (!SourceSite.isCustomId(source) && !SourceSite.isAvailable(source)) {
@@ -802,7 +814,7 @@ class NativeRepository extends AppRepository {
     }
     if (access == null) return;
     if (access!.locked ||
-        !access!.allowsSource(source) ||
+        !access!.allowsSource(source, ignoreSwitch: ignoreSwitch) ||
         download && !access!.canDownload) {
       throw AppFailure('当前用户没有此操作权限');
     }
@@ -1117,7 +1129,10 @@ class NativeRepository extends AppRepository {
     );
   }
 
-  Future<Map<String, dynamic>> _call(Map<String, dynamic> input) async {
+  Future<Map<String, dynamic>> _call(
+    Map<String, dynamic> input, {
+    bool ignoreSourceSwitch = false,
+  }) async {
     try {
       final action = input['action'] as String;
       final unrestricted =
@@ -1151,7 +1166,10 @@ class NativeRepository extends AppRepository {
         'idjAccountAction',
         'idjImportCookies',
       }.contains(action)) {
-        _authorize(input['source'] as String);
+        _authorize(
+          input['source'] as String,
+          ignoreSwitch: ignoreSourceSwitch,
+        );
       }
       if ({
             'cover',
@@ -1593,6 +1611,32 @@ class NativeRepository extends AppRepository {
           'category': category,
           'force': force,
         },
+      ),
+    );
+  }
+
+  @override
+  Future<CatalogPage> probeSource(String source) async {
+    final sandbox = jsSandbox;
+    if (sandbox != null && sandbox.handles(source)) {
+      return sandbox.catalog(source, '', 1, force: true);
+    }
+    final py = pySandbox;
+    if (py != null && py.handles(source)) {
+      return py.catalog(source, '', 1, force: true);
+    }
+    return CatalogPage.fromJson(
+      await _read(
+        'probe-source-$source',
+        {
+          'action': 'catalog',
+          'source': source,
+          'page': 1,
+          'query': '',
+          'category': '',
+          'force': true,
+        },
+        ignoreSourceSwitch: true,
       ),
     );
   }

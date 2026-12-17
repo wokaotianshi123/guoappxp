@@ -491,14 +491,14 @@ class LocalStore extends ChangeNotifier {
   /// [SourceSite.isAvailable] 去卡它们；它和站源模块一样属于「谁用谁配」的
   /// 本机内容——谁加的源谁自己看，装上就属于这台设备——两者都不参与用户级源
   /// 权限判定，只看各自的显示开关。其余源仍按核心列表 + 用户权限判定。
-  bool allowsSource(String source) =>
+  bool allowsSource(String source, {bool ignoreSwitch = false}) =>
       !locked &&
       (SourceSite.isCustomId(source) ||
           SourceSite.isJsId(source) ||
           SourceSite.isPyId(source) ||
           (SourceSite.isAvailable(source) &&
               (SourceSite.isModule(source) || profile.allows(source)))) &&
-      sourceEnabled(source);
+      (ignoreSwitch || sourceEnabled(source));
   List<SourceSite> get sources => [
     ...SourceSite.values.where((site) => allowsSource(site.id)),
     for (final site in _customSources)
@@ -521,13 +521,14 @@ class LocalStore extends ChangeNotifier {
 
   /// 站源是否在发现、搜索、追剧等入口显示。
   ///
-  /// 用户没有显式开关过的站源按内容分级决定默认值：限制级站源（内置的成人
-  /// 模块）默认关闭，其余默认开启。用户手动开关一次之后以开关记录为准，
-  /// 升级新增的限制级模块也不会把已开启的翻回关闭。
+  /// 用户没有显式开关过的站源按内容分级 / 工具属性决定默认值：限制级站源
+  /// （内置的成人模块）与 [defaultHiddenSourceIds] 默认关闭，其余默认开启。
+  /// 用户手动开关一次之后以开关记录为准，升级新增的限制级模块也不会把已开启的
+  /// 翻回关闭。
   bool sourceEnabled(String source) => switch (_settings['sourceSwitches']) {
     final Map switches when switches[source] is bool =>
       switches[source] as bool,
-    _ => !SourceSite.isAdult(source),
+    _ => !SourceSite.isAdult(source) && !defaultHiddenSourceIds.contains(source),
   };
 
   Future<void> setSourceEnabled(String source, bool enabled) {

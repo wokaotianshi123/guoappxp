@@ -20,17 +20,18 @@ const visibilityFile = "source-visibility.json"
 // sourceVisibilityRevision 标记源显示列表的结构版本。
 // 新增默认隐藏的内置源时递增，并在 loadVisibility 里按版本把新增项补进旧存档，
 // 保证升级后的老用户也默认看不到这些站源，同时不覆盖用户之后手动开启的选择。
-const sourceVisibilityRevision = 3
+const sourceVisibilityRevision = 4
 
 // revisionHiddenSources 按版本记录「该版本起默认隐藏」的内置源。
 // 加载旧存档时只补 parsed.Revision 之后的版本，已经手动开启过的源不会被翻回隐藏。
 var revisionHiddenSources = map[int][]string{
 	2: {"xchina", "theporny"},
 	3: {"beabox", "jinguo", "jinguoduanju"},
+	4: {"netdisk"},
 }
 
 // 从未保存过源显示列表时的默认隐藏集，与 App 端一致：
-// 默认可见 = 红果、韩小圈、鬼片、A123、爱看机器人，其余内置源默认隐藏。
+// 默认可见 = 红果、韩小圈、A123、爱看机器人，其余内置源默认隐藏。
 var defaultHiddenSources = map[string]bool{
 	"huangdou": true, "huangju": true, "yeguo": true, "dsd": true,
 	"xchina": true, "theporny": true,
@@ -39,6 +40,7 @@ var defaultHiddenSources = map[string]bool{
 	"huaguo":  true,
 	"wangguo": true, "faguo": true, "wuguo": true,
 	"beabox": true, "jinguo": true, "jinguoduanju": true,
+	"netdisk": true,
 }
 
 // adultModuleSources 返回清单里标记为限制级的站源模块。

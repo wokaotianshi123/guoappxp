@@ -54,7 +54,8 @@ class PlatformBundledModulesTest(unittest.TestCase):
         ids = sorted(p.name for p in modules.iterdir() if p.is_dir())
         self.assertGreater(len(ids), 0, 'modules/ 下没有任何模块')
         self.assertNotIn('missav', ids, 'missav 不应内置')
-        self.assertIn('guipian', ids, '鬼片应内置')
+        self.assertNotIn('guipian', ids, '鬼片不应再内置')
+        self.assertIn('a123', ids, 'A123 应内置')
 
 
 if __name__ == '__main__':

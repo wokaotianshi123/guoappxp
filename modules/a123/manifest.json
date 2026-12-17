@@ -1,0 +1,19 @@
+{
+  "id": "a123",
+  "name": "A123",
+  "version": "1.0.1",
+  "description": "A123TV（w4 模板）全站影视聚合：电影 · 连续剧 · 综艺 · 动漫 · 福利，多线路直连 m3u8",
+  "runtime": "js",
+  "api": 1,
+  "adult": false,
+  "baseUrl": "https://a123tv.com",
+  "hosts": [
+    "a123tv.com",
+    "www.a123tv.com",
+    "*.a123tv.com"
+  ],
+  "hostSuffixes": [
+    "a123tv.com"
+  ],
+  "capabilities": ["search"]
+}
