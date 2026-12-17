@@ -253,7 +253,7 @@ class AppearanceSettings extends StatelessWidget {
                 title: '玻璃底栏',
                 subtitle: store.glassDock
                     ? '底部导航用折射着色器做玻璃效果，滑动与悬停时镜面跟随'
-                    : '已关闭，使用普通底栏；低端机或觉得费电时可以关掉',
+                    : '已关闭，使用普通底栏并减弱转场动画；低端机或觉得费电时可以关掉',
                 value: store.glassDock,
                 onChanged: (value) =>
                     saveSetting(context, () => store.setGlassDock(value)),

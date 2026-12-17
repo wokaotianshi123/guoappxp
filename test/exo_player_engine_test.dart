@@ -6,10 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// 真正的内核切换需要 Android 设备，这里锁住不依赖平台的部分。
 void main() {
   group('播放内核偏好', () {
-    test('默认是 ExoPlayer', () {
+    test('默认是 mpv', () {
       expect(
         const PlaybackPreferences().androidEngine,
-        AndroidPlayerEngine.exoplayer,
+        AndroidPlayerEngine.mpv,
       );
     });
 
@@ -21,23 +21,23 @@ void main() {
       expect(AndroidPlayerEngine.mpv.label, contains('mpv'));
     });
 
-    test('切到 mpv 后 copyWith 能保持', () {
+    test('切到 ExoPlayer 后 copyWith 能保持', () {
       final preferences = const PlaybackPreferences().copyWith(
-        androidEngine: AndroidPlayerEngine.mpv,
+        androidEngine: AndroidPlayerEngine.exoplayer,
       );
-      expect(preferences.androidEngine, AndroidPlayerEngine.mpv);
+      expect(preferences.androidEngine, AndroidPlayerEngine.exoplayer);
       // 其它字段不该被这次切换带偏。
       expect(preferences.speed, const PlaybackPreferences().speed);
       expect(preferences.quality, const PlaybackPreferences().quality);
     });
 
-    test('旧配置没有 androidEngine 字段时按默认 ExoPlayer 处理', () {
+    test('旧配置没有 androidEngine 字段时按默认 mpv 处理', () {
       final legacy = PlaybackPreferences.fromJson(const {
         'speed': 1.25,
         'quality': 1080,
         'danmaku': false,
       });
-      expect(legacy.androidEngine, AndroidPlayerEngine.exoplayer);
+      expect(legacy.androidEngine, AndroidPlayerEngine.mpv);
       expect(legacy.speed, 1.25);
       expect(legacy.quality, 1080);
     });

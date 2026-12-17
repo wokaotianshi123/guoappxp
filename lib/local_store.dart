@@ -371,6 +371,7 @@ class LocalStore extends ChangeNotifier {
       '|${blurCoversButton ? 1 : 0}'
       '|$blurCoversLaunch'
       '|${blurAllCovers ? 1 : 0}'
+      '|${glassDock ? 1 : 0}'
       '|${historyTab ? 1 : 0}'
       '|${sideBarExpanded ? 1 : 0}'
       '|$source'
@@ -685,7 +686,8 @@ class LocalStore extends ChangeNotifier {
   bool get followSystemColor => _flag('followSystemColor', true);
 
   /// 底部导航是否用玻璃折射底栏。默认开；电视端不适用（见 glassDockSupported），
-  /// 低端机或觉得费电的人可以在 设置 › 外观 里关掉，退回普通 Material 底栏。
+  /// 低端机或觉得费电的人可以在 设置 › 外观 里关掉，退回普通 Material 底栏
+  /// 并同时减弱全局转场 / 动画。
   bool get glassDock => _flag('glassDock', true);
   ThemeColor get themeColor =>
       ThemeColor.byName(_settings['themeColor']) ?? ThemeColor.orange;

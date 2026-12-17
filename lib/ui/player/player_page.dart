@@ -9,6 +9,7 @@ import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
 import 'episode_grid.dart';
@@ -256,6 +257,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             theme.colorScheme.primary,
             Brightness.dark,
             television: false,
+            quietMotion: Motion.quiet(context),
           );
     final surface = Theme(
       data: dark,

@@ -630,12 +630,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
         SizedBox.square(
           dimension: 72,
           child: busy
-              ? const Padding(
-                  padding: EdgeInsets.all(18),
-                  child: CircularProgressIndicator(
-                    strokeWidth: 3,
-                    color: Colors.white,
-                  ),
+              ? const Center(
+                  child: PlaybackBufferingIndicator(color: Colors.white),
                 )
               : IconButton(
                   onPressed: session.togglePlayback,

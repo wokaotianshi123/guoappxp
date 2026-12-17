@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'focus_ring.dart';
 
-/// 站源管理里的可折叠分组标题。
+/// 分组优化里的可折叠分组标题。
 ///
 /// 手机 / 平板点整行展开收起，电视端整行是一个焦点站点，按确定键切换；
 /// 右侧整组开关不长在焦点链上（[ExcludeFocus]），遥控器用「分组管理」

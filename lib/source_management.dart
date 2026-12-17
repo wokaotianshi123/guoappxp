@@ -1,6 +1,6 @@
 import 'models.dart';
 
-/// 站源管理里的一个分组。键是 [SourceLayout] 里持久化的分组标识，
+/// 分组优化里的一个分组。键是 [SourceLayout] 里持久化的分组标识，
 /// 默认取 [SourceSite.classKey]，被用户改到自定义分组后取自定义键。
 class ManagedSourceGroup {
   const ManagedSourceGroup(this.key, this.name, this.sources);
@@ -114,11 +114,21 @@ class SourceLayout {
     return list;
   }
 
-  /// 把站源按当前分组归类。只返回有源的分组；空分组不占地方。
-  List<ManagedSourceGroup> groups(Iterable<SourceSite> sources) {
+  /// 把站源按当前分组归类。默认只返回有源的分组，空分组不占地方；
+  /// 传入 [includeEmpty] 时也带上用户显式新建的空分组，供分组管理 /
+  /// 修改分组时选择。
+  List<ManagedSourceGroup> groups(
+    Iterable<SourceSite> sources, {
+    bool includeEmpty = false,
+  }) {
     final buckets = <String, List<SourceSite>>{};
     for (final source in sources) {
       (buckets[keyOf(source)] ??= []).add(source);
+    }
+    if (includeEmpty) {
+      for (final key in names.keys) {
+        buckets.putIfAbsent(key, () => []);
+      }
     }
     return [
       for (final key in arrangeKeys(buckets.keys))

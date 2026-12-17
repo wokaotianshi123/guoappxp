@@ -37,11 +37,11 @@ enum PlaybackEngine {
 
 /// Android 播放内核（#144、#240、#244）。
 ///
-/// - [exoplayer]：默认。单实例队列无感连播、加密视频实时解密，失败自动回退 mpv；
-/// - [mpv]：兼容内核，遇到 ExoPlayer 处理不了的容器/编码时手动切回来。
+/// - [mpv]：默认。兼容性优先，大多数容器 / 编码都能直接播放；
+/// - [exoplayer]：单实例队列无感连播、加密视频实时解密，需要时手动切换。
 enum AndroidPlayerEngine {
-  exoplayer('ExoPlayer（默认）'),
-  mpv('mpv（兼容）');
+  exoplayer('ExoPlayer（兼容）'),
+  mpv('mpv（默认）');
 
   const AndroidPlayerEngine(this.label);
 
@@ -128,7 +128,7 @@ class PlaybackPreferences {
     this.preload = true,
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.playbackEngine = PlaybackEngine.compat,
-    this.androidEngine = AndroidPlayerEngine.exoplayer,
+    this.androidEngine = AndroidPlayerEngine.mpv,
     this.preopen,
     this.doubleTapSeek = true,
     this.swipeLevels = true,
@@ -168,7 +168,7 @@ class PlaybackPreferences {
   final TelevisionDecoder televisionDecoder;
   final PlaybackEngine playbackEngine;
 
-  /// Android 播放内核。默认 ExoPlayer，失败会自动回退 mpv。
+  /// Android 播放内核。默认 mpv，可手动切到 ExoPlayer。
   final AndroidPlayerEngine androidEngine;
   final bool? preopen;
   final bool doubleTapSeek;
@@ -357,7 +357,7 @@ class PlaybackPreferences {
           PlaybackEngine.compat,
       androidEngine:
           AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
-          AndroidPlayerEngine.exoplayer,
+          AndroidPlayerEngine.mpv,
       preopen: value['preopen'] as bool?,
       doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
       swipeLevels: value['swipeLevels'] as bool? ?? true,

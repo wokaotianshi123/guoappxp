@@ -486,7 +486,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   ? PlaybackLoading(session: _session)
                   : _session.ready && _session.stalled
                   ? const IgnorePointer(
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(child: PlaybackBufferingIndicator()),
                     )
                   : null,
             ),
@@ -1283,9 +1283,7 @@ class PlaybackLoading extends StatelessWidget {
     // 加载。转场动画恰好也在 session.loading 这几秒跑，每帧全屏模糊直接把
     // 帧率打穿，播放页就冻在滑进来的半路上（看起来像卡在详情页），等加载
     // 结束遮罩撤掉才继续走完。纯色遮罩几乎没有合成开销。
-    final message = session.loadingMessage.isEmpty
-        ? '正在缓冲视频…'
-        : session.loadingMessage;
+    final message = session.loadingMessage;
     return ColoredBox(
       color: Colors.black.withValues(alpha: .78),
       child: Center(
@@ -1293,19 +1291,37 @@ class PlaybackLoading extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: 16),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
+              const PlaybackBufferingIndicator(),
+              if (message.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// 播放缓冲圈。Material 默认直径 36，这里按需求缩到十分之一；
+/// 「正在准备播放」这类文案由 [PlaybackSession.loadingMessage] 决定，
+/// 初始加载不再固定显示。
+class PlaybackBufferingIndicator extends StatelessWidget {
+  const PlaybackBufferingIndicator({super.key, this.color});
+  final Color? color;
+
+  static const diameter = 36.0 / 10;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: diameter,
+    child: CircularProgressIndicator(strokeWidth: 0.8, color: color),
+  );
 }
 
 class PlaybackFailure extends StatelessWidget {

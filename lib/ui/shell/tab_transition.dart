@@ -61,11 +61,10 @@ class _TabTransitionState extends State<TabTransition>
   @override
   void didUpdateWidget(covariant TabTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.duration != widget.duration) {
-      _controller.duration = widget.duration;
-    }
+    final duration = Motion.of(context, widget.duration);
+    _controller.duration = duration;
     if (oldWidget.index == widget.index) return;
-    if (Motion.reduced(context)) {
+    if (duration == Duration.zero) {
       _leaving = null;
       return;
     }
@@ -95,7 +94,7 @@ class _TabTransitionState extends State<TabTransition>
         final progress = _curve.value;
         // 位移取固定逻辑像素：这里没有 LayoutBuilder，按比例算需要额外
         // 一层测量；24px 足够看出方向，又不会夸张到像整页翻书。
-        const travel = 24.0;
+        final travel = Motion.quiet(context) ? 0.0 : 24.0;
         return Stack(
           fit: StackFit.expand,
           children: [

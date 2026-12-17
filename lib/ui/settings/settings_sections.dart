@@ -60,10 +60,10 @@ const _decoders = {
   TelevisionDecoder.software: '软解（兼容）',
 };
 // 「硬解（修正偏蓝）」已移除：它在多数设备上并不生效，还容易导致黑屏（#144、#240、#244）。
-// 现在 Android 默认走 ExoPlayer 内核，需要换色的场景由内核自己处理。
+// Android 默认走 mpv 内核，需要队列连播 / 实时解密时再切 ExoPlayer。
 const _androidEngines = {
-  AndroidPlayerEngine.exoplayer: 'ExoPlayer（默认）',
-  AndroidPlayerEngine.mpv: 'mpv（兼容）',
+  AndroidPlayerEngine.mpv: 'mpv（默认）',
+  AndroidPlayerEngine.exoplayer: 'ExoPlayer（兼容）',
 };
 const _links = [
   [
@@ -224,12 +224,11 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
-          // Android 播放内核：默认 ExoPlayer，失败自动回退 mpv（#144）。
+          // Android 播放内核：默认 mpv，可按需手动切到 ExoPlayer。
           if (Platform.isAndroid)
             ValueTile<AndroidPlayerEngine>(
               title: '播放内核',
-              subtitle: 'ExoPlayer 支持队列无感连播与加密视频实时解密；'
-                  '遇到它处理不了的片源会自动回退 mpv',
+              subtitle: 'mpv 为默认，兼容性优先；ExoPlayer 支持队列无感连播与加密视频实时解密',
               options: _androidEngines,
               value: preferences.androidEngine,
               onChanged: (engine) => savePreferences(
@@ -591,9 +590,13 @@ class SettingsSection extends StatelessWidget {
     ResourceSettings settings,
     bool editable,
   ) {
-    final groups = <String, String>{
-      for (final site in SourceSite.allValues) site.groupId: site.groupName,
-    };
+    // 内核只注册了内置 / 模块源；XBPQ、JS、PY 沙箱源由 LocalStore 单独装着。
+    // 两处合起来才是用户能看到的全部站源，代理设置都要列出来。
+    final groups = <String, String>{};
+    for (final site in [...SourceSite.allValues, ...store.permittedSources]) {
+      if (site.id.isEmpty) continue;
+      groups.putIfAbsent(site.groupId, () => site.groupName);
+    }
     if (groups.isEmpty) return const [];
     return [
       const _Note('站源单独设置后，该站源的请求、播放与下载优先使用这里的方式'),

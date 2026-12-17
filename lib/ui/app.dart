@@ -50,7 +50,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool)? _themeKey;
+  (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
 
@@ -271,19 +271,22 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final seed =
         systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    if ((seed, television, pureBlack) != _themeKey) {
-      _themeKey = (seed, television, pureBlack);
+    final glassDock = store?.glassDock ?? true;
+    if ((seed, television, pureBlack, glassDock) != _themeKey) {
+      _themeKey = (seed, television, pureBlack, glassDock);
       _themes = (
         AppTheme.build(
           seed,
           Brightness.light,
           television: television,
+          quietMotion: !glassDock,
         ),
         AppTheme.build(
           seed,
           Brightness.dark,
           television: television,
           pureBlack: pureBlack,
+          quietMotion: !glassDock,
         ),
       );
     }
@@ -324,6 +327,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               systemColorAvailable: _systemColor != null,
               version: widget.version,
               backgroundPlayback: _backgroundPlayback,
+              glassDock: glassDock,
               child: CoverBlurScope(
                 mode: coverBlur,
                 enabled: !television && (store?.blurCoversButton ?? false),
@@ -360,7 +364,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      themeAnimationDuration: Motion.long,
+      themeAnimationDuration: glassDock ? Motion.long : Motion.short,
       themeAnimationCurve: Motion.standard,
       home: switch (store) {
         null => _BootScreen(

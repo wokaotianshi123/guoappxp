@@ -24,6 +24,10 @@ abstract final class SourceClass {
   /// 饭太硬 / TVBox 订阅导入的源（`tvbox_` 前缀），独立成组。
   static const subscription = 'subscription';
 
+  /// 「已失效」分组：校验失败后由用户一键移入，支持批量卸载。
+  /// 它只靠 [SourceLayout.assignments] 归类，不会成为站源的默认类目。
+  static const expired = 'expired';
+
   /// 历史内容类目：仅为兼容旧版持久化的分组配置保留，不再作为默认分组产生。
   static const shortDrama = 'shortDrama';
   static const video = 'video';
@@ -46,6 +50,7 @@ abstract final class SourceClass {
     jsSandbox => 'JS 沙箱',
     pySandbox => 'PY 沙箱',
     subscription => '订阅源',
+    expired => '已失效',
     shortDrama => '短剧类',
     video => '视频类',
     huangguo => '黄果类',

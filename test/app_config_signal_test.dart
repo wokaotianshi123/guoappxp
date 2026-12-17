@@ -31,6 +31,15 @@ void main() {
     expect(configFired, greaterThan(0));
   });
 
+  test('关闭玻璃底栏会触发 appConfig 以应用轻量动效', () async {
+    var configFired = 0;
+    store.appConfig.addListener(() => configFired++);
+
+    await store.setGlassDock(false);
+    expect(store.glassDock, isFalse);
+    expect(configFired, greaterThan(0));
+  });
+
   test('保存观看进度不触发 appConfig', () async {
     var configFired = 0;
     var storeFired = 0;

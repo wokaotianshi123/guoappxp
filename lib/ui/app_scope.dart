@@ -32,12 +32,16 @@ class AppScope extends InheritedWidget {
     this.systemColorAvailable = false,
     this.version = '',
     this.backgroundPlayback,
+    this.glassDock = true,
     required super.child,
   });
   final AppRepository repository;
   final FormFactor? formFactor;
   final bool systemColorAvailable;
   final String version;
+
+  /// 底部导航是否启用玻璃底栏。关闭时全局转场与动画也一起减弱。
+  final bool glassDock;
 
   /// 「退出播放页后继续播放」的会话托管者。没装（比如电视端）时为 null。
   final BackgroundPlaybackController? backgroundPlayback;
@@ -62,5 +66,6 @@ class AppScope extends InheritedWidget {
       formFactor != oldWidget.formFactor ||
       systemColorAvailable != oldWidget.systemColorAvailable ||
       version != oldWidget.version ||
+      glassDock != oldWidget.glassDock ||
       backgroundPlayback != oldWidget.backgroundPlayback;
 }

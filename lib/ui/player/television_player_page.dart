@@ -486,6 +486,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             theme.colorScheme.primary,
             Brightness.dark,
             television: true,
+            quietMotion: Motion.quiet(context),
           );
     return Theme(
       data: dark,
@@ -524,7 +525,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       child: _session.loading
                           ? PlaybackLoading(session: _session)
                           : _session.ready && _session.stalled
-                          ? const Center(child: CircularProgressIndicator())
+                          ? const Center(child: PlaybackBufferingIndicator())
                           : null,
                     ),
                     if (_session.routeNotice case final notice?)

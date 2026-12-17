@@ -13,13 +13,27 @@ abstract final class Motion {
   static const enter = Easing.emphasizedDecelerate;
   static const exit = Easing.emphasizedAccelerate;
   static const standard = Easing.standard;
+  static const _quietMax = Duration(milliseconds: 120);
 
   static bool reduced(BuildContext context) =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
+  /// 玻璃底栏关闭 = 轻量动效模式：转场保留基本淡入，但去掉夸张位移，
+  /// 其余动画时长压短，降低低端机上的合成开销。
+  static bool quiet(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<AppScope>();
+    return scope != null && !scope.glassDock;
+  }
+
   static Duration of(BuildContext context, Duration duration) {
     if (reduced(context)) return Duration.zero;
     final scope = context.getInheritedWidgetOfExactType<AppScope>();
+    if (scope != null && !scope.glassDock) {
+      final scaled = Duration(
+        microseconds: (duration.inMicroseconds * 0.35).round(),
+      );
+      return scaled > _quietMax ? _quietMax : scaled;
+    }
     if (scope?.television ?? false) {
       return duration > short ? short : duration;
     }
@@ -271,7 +285,50 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-PageTransitionsTheme pageTransitions({required bool television}) {
+/// 轻量动效下的转场：只保留一次短淡入，平台差异（侧滑 / 缩放 / 位移）
+/// 全部收掉，页面切换仍然有基本的方向感。
+class _CalmPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _CalmPageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 100);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 80);
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (Motion.reduced(context)) return child;
+    return FadeTransition(
+      opacity: CurvedAnimation(parent: animation, curve: Motion.standard),
+      child: child,
+    );
+  }
+}
+
+PageTransitionsTheme pageTransitions({
+  required bool television,
+  bool quiet = false,
+}) {
+  if (quiet) {
+    const fade = _CalmPageTransitionsBuilder();
+    return const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: fade,
+        TargetPlatform.iOS: fade,
+        TargetPlatform.macOS: fade,
+        TargetPlatform.windows: fade,
+        TargetPlatform.linux: fade,
+        TargetPlatform.fuchsia: fade,
+      },
+    );
+  }
   if (television) {
     const fade = _FadePageTransitionsBuilder();
     return const PageTransitionsTheme(

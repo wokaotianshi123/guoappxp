@@ -70,7 +70,7 @@ class MinePage extends StatelessWidget {
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
-  /// 站源管理：模块源、XBPQ、JS / PY 沙箱源与订阅源统一在这里整理、折叠和
+  /// 分组优化：模块源、XBPQ、JS / PY 沙箱源与订阅源统一在这里整理、折叠和
   /// 校验。原先藏在发现页站源菜单和各管理页里，现在收进「我的」独立成入口。
   void _openSourceManager(BuildContext context) =>
       openPage<void>(context, (_) => SourceManagerPage(store: store));
@@ -129,7 +129,7 @@ class MinePage extends StatelessWidget {
     ),
     _Entry(
       icon: Icons.account_tree_outlined,
-      title: '站源管理',
+      title: '分组优化',
       onTap: () => _openSourceManager(context),
     ),
     _Entry(
@@ -267,7 +267,7 @@ class MinePage extends StatelessWidget {
       ),
       _TelevisionEntry(
         icon: Icons.account_tree_outlined,
-        title: '站源管理',
+        title: '分组优化',
         subtitle: '分组、开关与站源校验',
         onTap: () => _openSourceManager(context),
       ),
@@ -499,4 +499,3 @@ class _TelevisionEntry extends StatelessWidget {
     );
   }
 }
-

@@ -69,4 +69,25 @@ void main() {
     expect(find.text('无效站源'), findsOneWidget);
     expect(find.textContaining('校验失败'), findsWidgets);
   });
+
+  testWidgets('校验失败后可以一键移入「已失效」分组', (tester) async {
+    final store = await openStore();
+    final repository = FakeRepository()..failure = '站点无法访问';
+    await _pump(tester, store: store, repository: repository);
+
+    await tester.tap(find.byTooltip('校验站源'));
+    await tester.pumpAndSettle();
+    expect(find.text('一键移动到失效源'), findsOneWidget);
+
+    await tester.tap(find.text('一键移动到失效源'));
+    await tester.pumpAndSettle();
+
+    expect(
+      store.sourceLayout.keyOf(SourceSite.byId('hongguo')),
+      SourceClass.expired,
+    );
+    expect(find.text('已失效'), findsOneWidget);
+    // 全部失效源都已移走，临时「无效站源」区不再重复展示。
+    expect(find.text('无效站源'), findsNothing);
+  });
 }

@@ -95,26 +95,26 @@ void main() {
     );
   });
 
-  test('Android 播放内核默认 ExoPlayer 并能往返序列化', () {
-    // 默认必须是 ExoPlayer：这是「设为默认」这条需求的核心（#144）。
+  test('Android 播放内核默认 mpv 并能往返序列化', () {
+    // 默认必须是 mpv；ExoPlayer 作为手动可选的兼容内核保留。
     expect(
       PlaybackPreferences.fromJson(const {'speed': 1}).androidEngine,
-      AndroidPlayerEngine.exoplayer,
+      AndroidPlayerEngine.mpv,
     );
     // 未知值也要退回默认，不能崩。
     expect(
       PlaybackPreferences.fromJson(
         const {'androidEngine': 'unknown'},
       ).androidEngine,
-      AndroidPlayerEngine.exoplayer,
+      AndroidPlayerEngine.mpv,
     );
-    // 手动切到 mpv 后要能存住。
+    // 手动切到 ExoPlayer 后要能存住。
     const preferences = PlaybackPreferences(
-      androidEngine: AndroidPlayerEngine.mpv,
+      androidEngine: AndroidPlayerEngine.exoplayer,
     );
     expect(
       PlaybackPreferences.fromJson(preferences.toJson()).androidEngine,
-      AndroidPlayerEngine.mpv,
+      AndroidPlayerEngine.exoplayer,
     );
   });
 

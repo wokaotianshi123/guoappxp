@@ -90,6 +90,27 @@ void main() {
     expect(cleaned.toJson(), isEmpty);
   });
 
+  test('失效源归到「已失效」分组，显式新建的空分组可单独列出', () {
+    final site = _site('js:demo');
+    final layout = SourceLayout.empty
+        .withName('group:empty', '备用')
+        .withAssignment(site.id, SourceClass.expired);
+    final groups = layout.groups([site]);
+    expect(groups.single.key, SourceClass.expired);
+    expect(groups.single.name, '已失效');
+    // 空分组默认不占位置，但分组管理 / 修改分组需要能看到它。
+    expect(
+      layout.groups([site], includeEmpty: true).map((group) => group.name),
+      containsAll(['已失效', '备用']),
+    );
+    expect(
+      layout.groups([site], includeEmpty: true).any(
+        (group) => group.key == 'group:empty' && group.sources.isEmpty,
+      ),
+      isTrue,
+    );
+  });
+
   test('损坏或旧格式的分组配置按空配置处理', () {
     expect(SourceLayout.fromJson(null).toJson(), isEmpty);
     expect(SourceLayout.fromJson('oops').toJson(), isEmpty);

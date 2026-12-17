@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../core_bridge.dart';
+import '../../js_source/js_source_gateway.dart';
+import '../../js_source/js_source_models.dart';
+import '../../js_source/js_source_service.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../py_source/py_bridge.dart';
+import '../../py_source/py_source_gateway.dart';
+import '../../py_source/py_source_models.dart';
+import '../../py_source/py_source_service.dart';
 import '../../source_management.dart';
 import '../app_scope.dart';
 import '../widgets/bar_button.dart';
@@ -12,11 +19,12 @@ import '../widgets/source_group_header.dart';
 import 'custom_sources_view.dart';
 import 'settings_rows.dart';
 
-/// 站源管理：把模块源、自定义XBPQ、JS / PY 沙箱源放在一张列表里，
+/// 分组优化：把模块源、自定义XBPQ、JS / PY 沙箱源放在一张列表里，
 /// 支持自定义分组、按组折叠、整组显示 / 隐藏，以及逐个校验和调试。
 ///
 /// 这里不搬运各来源的安装 / 编辑逻辑：自定义源仍然去「自定义XBPQ」编辑，
-/// 模块仍然去「自定义模块」更新卸载，这一页只做「整理和体检」。
+/// 模块仍然去「自定义模块」更新卸载；这一页负责分组整理、体检，并把校验
+/// 失败的源收进「已失效」分组里批量卸载。
 class SourceManagerPage extends StatefulWidget {
   const SourceManagerPage({super.key, required this.store});
   final LocalStore store;
@@ -231,7 +239,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
 
   Future<void> _assignGroup(SourceSite site) async {
     final layout = _store.sourceLayout;
-    final groups = layout.groups(_sources(_store));
+    final groups = layout.groups(_sources(_store), includeEmpty: true);
     final current = layout.keyOf(site);
     final choice = await showDialog<_GroupChoice>(
       context: context,
@@ -300,10 +308,210 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
     }
   }
 
+  Future<void> _moveInvalidToExpired(List<SourceSite> sources) async {
+    if (!_editable || sources.isEmpty) return;
+    var layout = _store.sourceLayout;
+    final expiredName = SourceClass.labelOf(SourceClass.expired);
+    final groups = layout.groups(_sources(_store), includeEmpty: true);
+    // 用户可能已经用「新建分组」建过同名分组；有就并进去，不再造一个同名的。
+    var target = SourceClass.expired;
+    if (!groups.any((group) => group.key == SourceClass.expired)) {
+      for (final group in groups) {
+        if (group.name == expiredName) {
+          target = group.key;
+          break;
+        }
+      }
+    }
+    for (final site in sources) {
+      layout = layout.withAssignment(site.id, target);
+    }
+    // 移过去以后顺手展开，用户马上能看到并继续批量卸载。
+    layout = layout.withCollapsed(target, false);
+    await _saveLayout(layout);
+    _show('已移入「${layout.nameOf(target)}」分组：${sources.length} 个站源');
+  }
+
+  Future<void> _batchUninstall(ManagedSourceGroup group) async {
+    if (!_editable || group.sources.isEmpty) return;
+    final picked = await showDialog<Set<String>>(
+      context: context,
+      builder: (_) => _UninstallSourcePickerDialog(sources: group.sources),
+    );
+    if (!mounted || picked == null || picked.isEmpty) return;
+    final selected = [
+      for (final site in group.sources)
+        if (picked.contains(site.id)) site,
+    ];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('确认卸载 ${selected.length} 个站源？'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('将卸载：${selected.map((site) => site.name).join('、')}'),
+                const SizedBox(height: 12),
+                const Text(
+                  '模块 / XBPQ / JS / PY 源会从本机移除，观看记录仍保留；'
+                  '内置站源不会被自动卸载；订阅源只有全部勾选时才会清空整条订阅。',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('卸载'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _uninstallSources(selected);
+  }
+
+  Future<void> _uninstallSources(List<SourceSite> sources) async {
+    final removed = <String>[];
+    final removedIds = <String>{};
+    final failures = <String>[];
+    var customRemoved = false;
+    var subscriptionToClear = false;
+    final allSubscriptions = {
+      for (final site in _sources(_store))
+        if (isSubscriptionId(site.id)) site.id,
+    };
+    final selectedSubscriptions = {
+      for (final site in sources)
+        if (isSubscriptionId(site.id)) site.id,
+    };
+    final clearSubscriptions =
+        selectedSubscriptions.isNotEmpty &&
+        selectedSubscriptions.length == allSubscriptions.length &&
+        allSubscriptions.containsAll(selectedSubscriptions);
+    for (final site in sources) {
+      try {
+        if (SourceSite.isModule(site.id)) {
+          if (_repository.supportsDownloads) {
+            try {
+              await _repository.controlDownloads('pauseSource', id: site.id);
+            } catch (_) {
+              // 下载服务不可用不影响卸载。
+            }
+          }
+          final result = await _repository.uninstallModules([site.id]);
+          if (result.removed.contains(site.id)) {
+            _store.sourcesChanged();
+            removed.add(site.name);
+            removedIds.add(site.id);
+          } else {
+            failures.add('${site.name}：${result.failures.join('；')}');
+          }
+        } else if (SourceSite.isCustomId(site.id)) {
+          await _repository.removeCustomSource(site.id);
+          removed.add(site.name);
+          removedIds.add(site.id);
+          customRemoved = true;
+        } else if (SourceSite.isJsId(site.id)) {
+          final service =
+              JsSourceService.current ?? JsSourceGateway.instance.service;
+          final meta = service.sourceById(jsSourceScriptId(site.id));
+          if (meta == null) throw StateError('找不到脚本源');
+          await service.removeSource(meta.id);
+          JsSourceGateway.instance.refreshSources();
+          _store.sourcesChanged();
+          removed.add(site.name);
+          removedIds.add(site.id);
+        } else if (SourceSite.isPyId(site.id)) {
+          final service =
+              PySourceService.current ?? PySourceGateway.instance.service;
+          final meta = service.sourceById(pySourceScriptId(site.id));
+          if (meta == null) throw StateError('找不到脚本源');
+          final path = service.pathOf(meta.id) ?? '';
+          await service.removeSource(meta.id);
+          if (path.isNotEmpty) await PyBridge.dispose(path);
+          PySourceGateway.instance.refreshSources();
+          _store.sourcesChanged();
+          removed.add(site.name);
+          removedIds.add(site.id);
+        } else if (isSubscriptionId(site.id)) {
+          if (clearSubscriptions) {
+            subscriptionToClear = true;
+          } else {
+            failures.add('${site.name}：订阅源需到「网盘与订阅」清除整条订阅');
+          }
+        } else {
+          failures.add('${site.name}：内置站源不支持卸载');
+        }
+      } catch (error) {
+        failures.add('${site.name}：$error');
+      }
+    }
+    if (customRemoved) {
+      try {
+        await _store.syncCustomSources(await _repository.customSources());
+      } catch (error) {
+        failures.add('自定义源已删除，但本机列表刷新失败：$error');
+      }
+    }
+    if (subscriptionToClear) {
+      try {
+        await _repository.tvboxClear();
+        _store.sourcesChanged();
+        for (final site in sources) {
+          if (!isSubscriptionId(site.id)) continue;
+          removed.add(site.name);
+          removedIds.add(site.id);
+        }
+      } catch (error) {
+        failures.add('订阅源卸载失败：$error');
+      }
+    }
+    if (removedIds.isNotEmpty && mounted) {
+      // 站源已经不在本机了，顺手清掉它的分组归属，避免以后重装同名源
+      // 一开始就落进「已失效」。
+      var layout = _store.sourceLayout;
+      for (final id in removedIds) {
+        layout = layout.withoutAssignment(id);
+      }
+      await _saveLayout(layout);
+      if (mounted) {
+        setState(() {
+          for (final id in removedIds) {
+            _checks.remove(id);
+          }
+        });
+      }
+    }
+    if (!mounted) return;
+    final lines = [
+      if (removed.isNotEmpty) '已卸载：${removed.join('、')}',
+      if (failures.isNotEmpty) '未卸载：${failures.join('；')}',
+    ];
+    _show(lines.isEmpty ? '没有可卸载的站源' : lines.join('\n'));
+  }
+
   String get _summary {
     final sources = _sources(_store);
     final layout = _store.sourceLayout;
-    final groups = layout.groups(sources).length;
+    final groups = layout.groups(sources, includeEmpty: true).length;
     final checked = _checkedAt == null
         ? ''
         : ' · 上次校验 ${_formatTime(_checkedAt!)}';
@@ -316,14 +524,16 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
     builder: (context, _) {
       final sources = _sources(_store);
       final layout = _store.sourceLayout;
-      final groups = layout.groups(sources);
+      final groups = layout.groups(sources, includeEmpty: true);
       final invalid = [
         for (final site in sources)
-          if (_checks[site.id]?.ok == false) site,
+          if (_checks[site.id]?.ok == false &&
+              layout.keyOf(site) != SourceClass.expired)
+            site,
       ];
       return Scaffold(
         appBar: AppBar(
-          title: const Text('站源管理'),
+          title: const Text('分组优化'),
           actions: [
             BarButton(
               icon: Icons.fact_check_outlined,
@@ -333,9 +543,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             BarButton(
               icon: Icons.account_tree_outlined,
               tooltip: '分组管理',
-              onPressed: _editable && groups.isNotEmpty
-                  ? () => _manageGroups(groups)
-                  : null,
+              onPressed: _editable ? () => _manageGroups(groups) : null,
             ),
             const SizedBox(width: 8),
           ],
@@ -363,7 +571,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
     children: [
       _Note(_summary),
       if (_checking)
-        _Note('正在校验：$_checkedCount / $_checkTotal，失败的站源会单独归到「无效站源」。'),
+        _Note('正在校验：$_checkedCount / $_checkTotal，失败的站源会先列在「无效站源」，可一键移入「已失效」。'),
       if (_store.locked)
         _Note('本地用户配置读取失败，暂时不能调整站源。')
       else if (!_editable)
@@ -380,17 +588,61 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               setState(() => _invalidCollapsed = !_invalidCollapsed),
         ),
         if (!_invalidCollapsed)
-          SettingsCard(
-            children: [for (final site in invalid) _sourceTile(site)],
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_editable)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _moveInvalidToExpired(invalid),
+                      icon: const Icon(Icons.move_to_inbox_outlined),
+                      label: const Text('一键移动到失效源'),
+                    ),
+                  ),
+                ),
+              SettingsCard(
+                children: [for (final site in invalid) _sourceTile(site)],
+              ),
+            ],
           ),
         const SizedBox(height: 14),
       ],
       for (final group in groups) ...[
         _groupHeader(group, layout),
-        if (!layout.isCollapsed(group.key))
+        if (!layout.isCollapsed(group.key)) ...[
+          if (_editable &&
+              (group.key == SourceClass.expired ||
+                  group.name == SourceClass.labelOf(SourceClass.expired)))
+            Padding(
+              padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+              child: Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '勾选后可以批量卸载这里的失效源',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: group.sources.isEmpty
+                        ? null
+                        : () => _batchUninstall(group),
+                    icon: const Icon(Icons.delete_sweep_outlined),
+                    label: const Text('批量卸载'),
+                  ),
+                ],
+              ),
+            ),
           SettingsCard(
             children: [for (final site in group.sources) _sourceTile(site)],
           ),
+        ],
         const SizedBox(height: 14),
       ],
     ],
@@ -695,6 +947,120 @@ class _SourceDebugDialogState extends State<_SourceDebugDialog> {
   }
 }
 
+/// 「已失效」分组里的批量卸载选择框：先勾选要卸载的站源，再进确认步骤。
+class _UninstallSourcePickerDialog extends StatefulWidget {
+  const _UninstallSourcePickerDialog({required this.sources});
+  final List<SourceSite> sources;
+
+  @override
+  State<_UninstallSourcePickerDialog> createState() =>
+      _UninstallSourcePickerDialogState();
+}
+
+class _UninstallSourcePickerDialogState
+    extends State<_UninstallSourcePickerDialog> {
+  final Set<String> _selected = {};
+
+  bool get _allSelected =>
+      widget.sources.isNotEmpty &&
+      widget.sources.every((site) => _selected.contains(site.id));
+
+  bool get _someSelected => _selected.isNotEmpty && !_allSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('批量卸载已失效源'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '勾选要卸载的站源；内置站源不支持卸载，订阅源需要全选后清空整条订阅。',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 380),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    CheckboxListTile(
+                      value: _allSelected
+                          ? true
+                          : _someSelected
+                          ? null
+                          : false,
+                      tristate: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text('全选（${widget.sources.length}）'),
+                      onChanged: (_) => setState(() {
+                        if (_allSelected) {
+                          _selected.clear();
+                        } else {
+                          _selected.addAll(
+                            widget.sources.map((site) => site.id),
+                          );
+                        }
+                      }),
+                    ),
+                    for (final site in widget.sources)
+                      CheckboxListTile(
+                        value: _selected.contains(site.id),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(
+                          site.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          _kindLabel(site),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        onChanged: (value) => setState(() {
+                          if (value == true) {
+                            _selected.add(site.id);
+                          } else {
+                            _selected.remove(site.id);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            onPressed: _selected.isEmpty
+                ? null
+                : () => Navigator.pop(context, Set<String>.of(_selected)),
+            child: const Text('卸载所选'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 目标分组选择结果：[create] 为新建，[key] 为 null 且不是新建表示恢复默认。
 class _GroupChoice {
   const _GroupChoice.fallback() : key = null, create = false;
@@ -986,6 +1352,28 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
     });
   }
 
+  Future<void> _create() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _GroupNameDialog(
+        title: '新建分组',
+        initial: '',
+        allowReset: false,
+        label: '分组名称',
+      ),
+    );
+    if (!mounted || name == null) return;
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    final key = 'group:${DateTime.now().microsecondsSinceEpoch}';
+    setState(() {
+      _layout = _layout.withName(key, clean);
+      _keys.add(key);
+      _visible[key] = true;
+      _layout = _layout.withGroupOrder(_keys);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -998,7 +1386,7 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '调整分组顺序、改名或删除自定义分组；也可以在这里整组显示 / 隐藏。',
+              '新建分组、调整顺序、改名或删除自定义分组；也可以在这里整组显示 / 隐藏。',
               style: TextStyle(fontSize: 12),
             ),
             const SizedBox(height: 10),
@@ -1108,6 +1496,14 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
         ),
       ),
       actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton.icon(
+            onPressed: _create,
+            icon: const Icon(Icons.create_new_folder_outlined),
+            label: const Text('新建分组'),
+          ),
+        ),
         FocusRing(
           radius: 20,
           child: TextButton(

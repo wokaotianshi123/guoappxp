@@ -5,23 +5,31 @@ import 'package:flutter/material.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../../cast/cast_controller.dart';
 import '../../cast/cast_sheet.dart';
 import 'danmaku_settings.dart';
 import 'playback_speed_slider.dart';
 import 'skip_settings_panel.dart';
 
-(Color, ThemeData)? _darkPlayerTheme;
+(Color, bool, ThemeData)? _darkPlayerTheme;
 
 ThemeData playerTheme(BuildContext context) {
   final theme = Theme.of(context);
   if (theme.brightness == Brightness.dark) return theme;
   final seed = theme.colorScheme.primary;
-  if (_darkPlayerTheme case (final cached, final dark) when cached == seed) {
+  final quiet = Motion.quiet(context);
+  if (_darkPlayerTheme case (final cached, final cachedQuiet, final dark)
+      when cached == seed && cachedQuiet == quiet) {
     return dark;
   }
-  final dark = AppTheme.build(seed, Brightness.dark, television: false);
-  _darkPlayerTheme = (seed, dark);
+  final dark = AppTheme.build(
+    seed,
+    Brightness.dark,
+    television: false,
+    quietMotion: quiet,
+  );
+  _darkPlayerTheme = (seed, quiet, dark);
   return dark;
 }
 

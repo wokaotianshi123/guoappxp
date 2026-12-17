@@ -318,7 +318,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _staleAudio = false;
   bool _audioDetected = false;
   bool _stalled = false;
-  String _loadingMessage = '正在准备播放';
+  String _loadingMessage = '';
 
   /// 线路切换 / 刷新的临时提示，几秒后自动消失。
   ///
@@ -1330,7 +1330,7 @@ class PlaybackSession extends ChangeNotifier {
       PlaybackRecoveryAction.alternative when _routeRequest != null => '正在切换线路',
       PlaybackRecoveryAction.alternative => '正在切换备用线路',
       PlaybackRecoveryAction.refresh => '正在重新获取播放地址',
-      _ => '正在准备播放',
+      _ => '',
     };
     _notify();
     PlaybackPlan? prepared;

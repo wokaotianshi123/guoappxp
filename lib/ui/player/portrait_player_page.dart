@@ -592,7 +592,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       ? PlaybackLoading(session: session)
                       : session.ready && session.stalled
                       ? const IgnorePointer(
-                          child: Center(child: CircularProgressIndicator()),
+                          child: Center(child: PlaybackBufferingIndicator()),
                         )
                       : null
                 : player == null
@@ -609,7 +609,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const CircularProgressIndicator(),
+                        const PlaybackBufferingIndicator(),
                       ],
                     ),
                   )

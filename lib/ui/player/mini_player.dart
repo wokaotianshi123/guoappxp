@@ -26,10 +26,7 @@ Widget _video(PlaybackHandle handle) => PlayerVideo(
 
 const _spinner = IgnorePointer(
   child: Center(
-    child: SizedBox.square(
-      dimension: 28,
-      child: CircularProgressIndicator(strokeWidth: 3),
-    ),
+    child: PlaybackBufferingIndicator(),
   ),
 );
 

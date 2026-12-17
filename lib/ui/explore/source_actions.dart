@@ -9,7 +9,7 @@ import '../widgets/choice_panel.dart';
 
 Future<void> pickSource(BuildContext anchor, LocalStore store) async {
   final sources = store.sources;
-  // 站源菜单跟随「站源管理」里的分组：用户改过归属 / 名称就按自定义分组显示，
+  // 站源菜单跟随「分组优化」里的分组：用户改过归属 / 名称就按自定义分组显示，
   // 没改过的源按来源类型分段（小果模块 / XBPQ / JS / PY / 订阅源）。
   // 只有一个分组时不画分段标题，保持原来的扁平外观。
   final sections = [

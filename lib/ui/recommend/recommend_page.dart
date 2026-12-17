@@ -12,6 +12,7 @@ import '../detail/detail_page.dart';
 import '../player/feed_player_page.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../player/player_surface.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_backdrop.dart';
@@ -619,22 +620,9 @@ class _CoverPlaceholder extends StatelessWidget {
                   ],
                 )
               else if (loading)
-                Row(
-                  spacing: 8,
-                  children: [
-                    const SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    Text(
-                      '正在准备播放',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.7),
-                      ),
-                    ),
-                  ],
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: PlaybackBufferingIndicator(color: Colors.white),
                 ),
             ],
           ),

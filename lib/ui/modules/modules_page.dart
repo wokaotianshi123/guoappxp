@@ -556,7 +556,7 @@ class _ModulesPageState extends State<ModulesPage>
         const _Note('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。'),
       ]);
     }
-    // 分组以「站源管理」里的配置为准：用户可以把模块挪进自定义分组、改名、
+    // 分组以「分组优化」里的配置为准：用户可以把模块挪进自定义分组、改名、
     // 折叠整组。没改过的模块按清单类目自动分组，和站源菜单同一口径。
     final layout = _store.sourceLayout;
     final groups = <String, List<SourceModule>>{};
@@ -599,8 +599,8 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
-  /// 模块在「站源管理」里的分组键：优先用户指定的分组，其余按来源类型。
-  /// 模块恒归小果模块组，与站源菜单、站源管理页同一口径。
+  /// 模块在「分组优化」里的分组键：优先用户指定的分组，其余按来源类型。
+  /// 模块恒归小果模块组，与站源菜单、分组优化页同一口径。
   String _moduleGroupKey(SourceModule module, SourceLayout layout) {
     final assigned = layout.assignments[module.id];
     if (assigned != null) return assigned;
@@ -751,7 +751,7 @@ class _ModulesPageState extends State<ModulesPage>
           if (_tabs.index == 0)
             BarButton(
               icon: Icons.account_tree_outlined,
-              tooltip: '站源管理',
+              tooltip: '分组优化',
               onPressed: _openSourceManager,
             ),
           if (_tabs.index == 1)

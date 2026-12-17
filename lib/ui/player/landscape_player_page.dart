@@ -519,7 +519,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               ? PlaybackLoading(session: session)
               : session.ready && session.stalled
               ? const IgnorePointer(
-                  child: Center(child: CircularProgressIndicator()),
+                  child: Center(child: PlaybackBufferingIndicator()),
                 )
               : null,
         ),
