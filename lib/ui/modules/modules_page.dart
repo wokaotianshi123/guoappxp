@@ -15,6 +15,7 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import '../settings/source_manager_page.dart';
+import '../settings/source_group_choice.dart';
 import '../shell/app_shell.dart';
 import '../widgets/source_group_header.dart';
 import 'module_install.dart';
@@ -204,7 +205,16 @@ class _ModulesPageState extends State<ModulesPage>
       ),
     );
     if (accepted != true) return;
+    final already = SourceSite.isAvailable(module.id);
     _show(await _applyInstall(module) ?? '${module.name} 已安装');
+    if (!already) {
+      await chooseImportGroup(
+        context,
+        _store,
+        [module.id],
+        title: '安装后设置分组',
+      );
+    }
   }
 
   Future<String?> _applyInstall(SourceModule module) =>
@@ -220,10 +230,22 @@ class _ModulesPageState extends State<ModulesPage>
       ),
     );
     if (accepted != true) return;
-    await _run(
-      () async =>
-          _show(await installIndexedModules(_repository, _store, entries)),
-    );
+    final before = {for (final site in SourceSite.allValues) site.id};
+    await _run(() async {
+      _show(await installIndexedModules(_repository, _store, entries));
+      final added = [
+        for (final site in SourceSite.allValues)
+          if (!before.contains(site.id)) site.id,
+      ];
+      if (added.isNotEmpty) {
+        await chooseImportGroup(
+          context,
+          _store,
+          added,
+          title: '安装后设置分组',
+        );
+      }
+    });
   }
 
   Future<void> _installFile() => _run(() async {
@@ -314,6 +336,7 @@ class _ModulesPageState extends State<ModulesPage>
       builder: (_) => _BatchInstallPreview(items: ready, failures: failed),
     );
     if (chosen == null || chosen.isEmpty || !mounted) return;
+    final before = {for (final site in SourceSite.allValues) site.id};
     var installed = 0;
     final notices = <String>[];
     final errors = <String>[];
@@ -337,6 +360,18 @@ class _ModulesPageState extends State<ModulesPage>
         ...notices,
       ].join('，'),
     );
+    final added = [
+      for (final site in SourceSite.allValues)
+        if (!before.contains(site.id)) site.id,
+    ];
+    if (added.isNotEmpty) {
+      await chooseImportGroup(
+        context,
+        _store,
+        added,
+        title: '安装后设置分组',
+      );
+    }
   }
 
   Future<void> _uninstall(SourceModule module) async {

@@ -11,6 +11,7 @@ import '../../py_source/py_source_service.dart';
 import '../../subscription_models.dart';
 import 'py_source_import_dialog.dart';
 import 'subscription_picker_dialog.dart';
+import 'source_group_choice.dart';
 
 /// 我的 › PY 沙箱。
 ///
@@ -129,6 +130,9 @@ class _PySandboxPageState extends State<PySandboxPage> {
   /// 导入入口收进一个弹层：移动端正文放三个等宽按钮会把「导入文件」
   /// 挤成两行，脚本名也只剩两三个字一行。这里与 JS 沙箱保持一致。
   Future<void> _import() async {
+    final before = {
+      for (final source in _service.sources) source.sourceId,
+    };
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -166,6 +170,22 @@ class _PySandboxPageState extends State<PySandboxPage> {
       case 'paste':
         await _importPaste();
     }
+    await _chooseGroupForNew(before);
+  }
+
+  Future<void> _chooseGroupForNew(Set<String> before) async {
+    if (!mounted) return;
+    final added = [
+      for (final source in _service.sources)
+        if (!before.contains(source.sourceId)) source.sourceId,
+    ];
+    if (added.isEmpty) return;
+    await chooseImportGroup(
+      context,
+      widget.store,
+      added,
+      title: '导入后设置分组',
+    );
   }
 
   Future<void> _importFile() => _run(() async {
@@ -353,6 +373,14 @@ class _PySandboxPageState extends State<PySandboxPage> {
     );
   });
 
+  Future<void> _importZipWithGroup() async {
+    final before = {
+      for (final source in _service.sources) source.sourceId,
+    };
+    await _importZip();
+    await _chooseGroupForNew(before);
+  }
+
   Future<void> _exportAll() => _run(() async {
     if (_service.sources.isEmpty) {
       _toast('还没有可导出的 py 源');
@@ -430,7 +458,7 @@ class _PySandboxPageState extends State<PySandboxPage> {
               tooltip: '导出订阅包',
             ),
             IconButton(
-              onPressed: _importZip,
+              onPressed: _importZipWithGroup,
               icon: const Icon(Icons.unarchive_outlined),
               tooltip: '导入 zip 订阅包',
             ),

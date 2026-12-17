@@ -155,12 +155,12 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.danmaku => '字号、颜色、显示区域与屏蔽词',
       SettingsGroup.download =>
         Platform.isAndroid ? '默认画质、同时下载数量、自动导出' : '默认画质、VIP 集、同时下载数量',
-      SettingsGroup.storage => '下载目录、清理缓存、删除全部数据',
+      SettingsGroup.storage => 'WebDAV、备份、下载目录与清理',
       SettingsGroup.proxy => '连接方式、代理地址',
       SettingsGroup.users => '当前：${store.profile.name}',
       SettingsGroup.about =>
         scope.version.isEmpty ? '版本未知' : '版本 ${scope.version}',
-      SettingsGroup.diagnostics => '播放调试日记、备份与恢复',
+      SettingsGroup.diagnostics => '播放调试日记',
     };
   }
 

@@ -442,7 +442,9 @@ void main() {
       await store.saveSourceLayout(
         SourceLayout.empty
             .withName('group:1', '常用')
-            .withAssignment('hongguo', 'group:1'),
+            .withName('group:2', '备用')
+            .withAssignment('hongguo', 'group:1')
+            .withCollapsed('group:1', true),
       );
       final backup = jsonDecode(await store.exportBackup()) as Map;
       expect(backup['sourceSwitches'], {'hongguo': false});
@@ -455,10 +457,32 @@ void main() {
       final restarted = await restartStore(store);
       expect(restarted.sourceEnabled('hongguo'), isFalse);
       expect(restarted.sourceLayout.nameOf('group:1'), '常用');
+      expect(restarted.sourceLayout.nameOf('group:2'), '备用');
+      expect(restarted.sourceLayout.isCollapsed('group:1'), isTrue);
       expect(
         restarted.sourceLayout.keyOf(SourceSite.byId('hongguo')),
         'group:1',
       );
+    });
+
+    test('带沙箱前缀的站源开关可以正常导出与恢复', () async {
+      final store = await _open();
+      await store.setSourceEnabled('py:cctv', false);
+      await store.setSourceEnabled('js:demo', false);
+      await store.setSourceEnabled('custom:0123456789abcdef', false);
+
+      final backup = jsonDecode(await store.exportBackup()) as Map;
+      expect(backup['sourceSwitches'], {
+        'py:cctv': false,
+        'js:demo': false,
+        'custom:0123456789abcdef': false,
+      });
+
+      await store.setSourceEnabled('py:cctv', true);
+      await store.importBackup(jsonEncode(backup));
+      expect(store.sourceEnabled('py:cctv'), isFalse);
+      expect(store.sourceEnabled('js:demo'), isFalse);
+      expect(store.sourceEnabled('custom:0123456789abcdef'), isFalse);
     });
 
     test('网盘分享默认隐藏，但校验入口不受显示开关影响', () async {

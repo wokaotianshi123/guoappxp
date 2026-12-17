@@ -17,6 +17,7 @@ import '../widgets/group_card.dart';
 import 'js_source_import_dialog.dart';
 import 'subscription_picker_dialog.dart';
 import '../../subscription_models.dart';
+import 'source_group_choice.dart';
 
 /// 我的 › JS 沙箱。
 ///
@@ -192,6 +193,9 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
   /// 本地文件既可以是单个 .js 脚本，也可以是导出的订阅包（zip，含配置
   /// 与脚本）或订阅 JSON；网址既可以是脚本直链，也可以是订阅 JSON。
   Future<void> _import() async {
+    final before = {
+      for (final source in _service.sources) source.sourceId,
+    };
     final action = await showDialog<String>(
       context: context,
       builder: (context) => const _ImportDialog(),
@@ -203,6 +207,22 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
       case 'url':
         await _urlImport();
     }
+    await _chooseGroupForNew(before);
+  }
+
+  Future<void> _chooseGroupForNew(Set<String> before) async {
+    if (!mounted) return;
+    final added = [
+      for (final source in _service.sources)
+        if (!before.contains(source.sourceId)) source.sourceId,
+    ];
+    if (added.isEmpty) return;
+    await chooseImportGroup(
+      context,
+      widget.store,
+      added,
+      title: '导入后设置分组',
+    );
   }
 
   /// 导出：先勾选要打包的脚本源，再存成一个订阅包
@@ -334,6 +354,9 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
   ].join('，');
 
   Future<void> _pasteImport() async {
+    final before = {
+      for (final source in _service.sources) source.sourceId,
+    };
     final preset = _service.sources.isEmpty
         ? 'custom_source.js'
         : '${_service.sources.first.id}_copy.js';
@@ -397,6 +420,7 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
     );
     if (result == true) {
       await _importSource(_script.text, _name.text.trim());
+      await _chooseGroupForNew(before);
     }
   }
 

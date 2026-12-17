@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../background_playback.dart';
 import '../core_bridge.dart';
+import '../webdav_sync.dart';
 
 enum FormFactor { phone, pad, window, television }
 
@@ -32,6 +33,7 @@ class AppScope extends InheritedWidget {
     this.systemColorAvailable = false,
     this.version = '',
     this.backgroundPlayback,
+    this.webDavSync,
     this.glassDock = true,
     required super.child,
   });
@@ -45,6 +47,9 @@ class AppScope extends InheritedWidget {
 
   /// 「退出播放页后继续播放」的会话托管者。没装（比如电视端）时为 null。
   final BackgroundPlaybackController? backgroundPlayback;
+
+  /// WebDAV 云同步控制器。没配置时为 null。
+  final WebDavSyncController? webDavSync;
 
   bool get television => formFactor == FormFactor.television;
 
@@ -67,5 +72,6 @@ class AppScope extends InheritedWidget {
       systemColorAvailable != oldWidget.systemColorAvailable ||
       version != oldWidget.version ||
       glassDock != oldWidget.glassDock ||
+      webDavSync != oldWidget.webDavSync ||
       backgroundPlayback != oldWidget.backgroundPlayback;
 }

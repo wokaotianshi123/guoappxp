@@ -9,6 +9,23 @@ const defaultHiddenSourceIds = {'netdisk'};
 
 bool validSourceId(String id) => RegExp(r'^[a-z0-9_-]{1,64}$').hasMatch(id);
 
+/// 备份里记录的站源标识除了内核 / 模块源，还包括本机的自定义 XBPQ、
+/// JS / PY 沙箱源（带 `custom:`、`js:`、`py:` 前缀）。备份校验不能只认
+/// 内核格式，否则只要关过某个脚本源，导出就会被判成「备份站源设置无效」。
+bool validStoredSourceId(String id) {
+  if (validSourceId(id)) return true;
+  if (id.startsWith('custom:')) {
+    return RegExp(r'^custom:[0-9a-f]{16}$').hasMatch(id);
+  }
+  if (id.startsWith('js:')) {
+    return RegExp(r'^js:[A-Za-z0-9_.-]{1,64}$').hasMatch(id);
+  }
+  if (id.startsWith('py:')) {
+    return RegExp(r'^py:[a-z0-9_-]{1,64}$').hasMatch(id);
+  }
+  return false;
+}
+
 /// 站源分组：站源管理页的默认分组、站源菜单的默认分段、模块页的分组都按
 /// 「来源类型」归类——小果模块 / XBPQ / JS 沙箱 / PY 沙箱 / 订阅源。不再按
 /// 短剧 / 视频 / 黄果 / 成人这些内容类目分；用户在站源管理里改过分组后以

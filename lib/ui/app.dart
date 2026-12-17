@@ -21,6 +21,7 @@ import 'theme/motion.dart';
 import 'theme/system_color.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
+import '../webdav_sync.dart';
 
 class DuanjuApp extends StatefulWidget {
   const DuanjuApp({
@@ -53,6 +54,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
+  WebDavSyncController? _webDavSync;
 
   @override
   void initState() {
@@ -62,7 +64,21 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..addEarlyKeyEventHandler(_blockKeyboardFocus)
       ..addEarlyKeyEventHandler(_leaveTextField)
       ..addEarlyKeyEventHandler(_scrollPage);
+    if (widget.store case final store?) {
+      _webDavSync = WebDavSyncController(store);
+    }
     _loadSystemColor();
+  }
+
+  @override
+  void didUpdateWidget(DuanjuApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      _webDavSync?.dispose();
+      _webDavSync = widget.store == null
+          ? null
+          : WebDavSyncController(widget.store!);
+    }
   }
 
   @override
@@ -73,12 +89,20 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..removeEarlyKeyEventHandler(_scrollPage);
     WidgetsBinding.instance.removeObserver(this);
     _backgroundPlayback.dispose();
+    _webDavSync?.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _loadSystemColor();
+    if (state == AppLifecycleState.resumed) {
+      _loadSystemColor();
+      _webDavSync?.onResumed();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      final controller = _webDavSync;
+      if (controller != null) unawaited(controller.onPaused());
+    }
     _backgroundPlayback.syncAppLifecycle(state);
   }
 
@@ -327,6 +351,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               systemColorAvailable: _systemColor != null,
               version: widget.version,
               backgroundPlayback: _backgroundPlayback,
+              webDavSync: _webDavSync,
               glassDock: glassDock,
               child: CoverBlurScope(
                 mode: coverBlur,

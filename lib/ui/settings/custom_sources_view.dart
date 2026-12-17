@@ -12,6 +12,7 @@ import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
 import 'settings_rows.dart';
+import 'source_group_choice.dart';
 
 /// 网络地址导入栏的预设配置地址。
 ///
@@ -108,6 +109,7 @@ class _CustomSourcesPageState extends State<CustomSourcesPage> {
   }
 
   Future<void> _openEditor({CustomSourceSite? existing}) async {
+    final before = {for (final source in widget.store.customSources) source.id};
     final changed = await showDialog<bool>(
       context: context,
       builder: (_) => _CustomSourceEditor(
@@ -116,7 +118,21 @@ class _CustomSourcesPageState extends State<CustomSourcesPage> {
         existing: existing,
       ),
     );
-    if (changed == true && mounted) unawaited(_load());
+    if (changed == true && mounted) {
+      final added = [
+        for (final source in widget.store.customSources)
+          if (!before.contains(source.id)) source.id,
+      ];
+      if (added.isNotEmpty) {
+        await chooseImportGroup(
+          context,
+          widget.store,
+          added,
+          title: '设置分组',
+        );
+      }
+      if (mounted) unawaited(_load());
+    }
   }
 
   Future<void> _export() async {
@@ -158,6 +174,19 @@ class _CustomSourcesPageState extends State<CustomSourcesPage> {
         await widget.repository.customSources(),
       );
       if (!mounted) return;
+      final added = [
+        for (final row in result['added'] as List? ?? const [])
+          if (row is Map && row['id'] is String) row['id'] as String,
+      ];
+      if (added.isNotEmpty) {
+        await chooseImportGroup(
+          context,
+          widget.store,
+          added,
+          title: '导入后设置分组',
+        );
+        if (!mounted) return;
+      }
       _showImportResult(result);
     } catch (error) {
       if (mounted) _showMessage('$error');

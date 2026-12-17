@@ -13,6 +13,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
 import '../widgets/page_header.dart';
+import '../settings/source_group_choice.dart';
 
 /// 网盘与订阅：夸克 / UC 网盘扫码或 Cookie 登录、分享直解，以及饭太硬 /
 /// TVBox 接口订阅。
@@ -224,6 +225,7 @@ class _NetdiskPageState extends State<NetdiskPage> {
       _loading = true;
       _tvboxSummary = '正在同步订阅…';
     });
+    final before = {for (final site in widget.store.permittedSources) site.id};
     try {
       await _repository.tvboxSubscribe(url);
       await _refreshStatus();
@@ -235,6 +237,18 @@ class _NetdiskPageState extends State<NetdiskPage> {
             ? '订阅成功：已注册 $_tvboxSupported 个站源，回到「发现」切换站源即可使用'
             : '订阅成功，但里面没有当前可用的站源（纯 .js / 解析型站点暂不支持）';
       });
+      final added = [
+        for (final site in widget.store.permittedSources)
+          if (!before.contains(site.id)) site.id,
+      ];
+      if (added.isNotEmpty) {
+        await chooseImportGroup(
+          context,
+          widget.store,
+          added,
+          title: '订阅后设置分组',
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
