@@ -31,6 +31,84 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
     super.dispose();
   }
 
+  Future<void> _chooseSource() async {
+    final session = MusicPlayerSession.instance;
+    final store = session.activeStore;
+    final sources = store?.lxSources ?? const [];
+    if (sources.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('还没有可用音源，请先在音源页导入')));
+      return;
+    }
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final mode = store!.sourceSwitchMode;
+        final colors = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          title: const Text('选择播放音源'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '当前模式：${mode.label} · '
+                    '${mode == MusicSourceSwitchMode.rotate ? '选中后优先尝试，失败仍会轮动' : '只使用选中的音源'}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final source in sources)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        source.id == session.currentSourceId
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: source.id == session.currentSourceId
+                            ? colors.primary
+                            : null,
+                      ),
+                      title: Text(
+                        source.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        source.platformsLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      onTap: () => Navigator.pop(dialogContext, source.id),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || selected == null) return;
+    await session.selectSource(selected);
+    if (!mounted) return;
+    if (session.error case final error?) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('音源解析失败：$error')));
+    }
+  }
+
   Future<void> _chooseQuality() async {
     final session = MusicPlayerSession.instance;
     final selected = await showMusicQualityPicker(
@@ -391,14 +469,19 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                             '音质 ${musicQualityLabel(session.quality)}',
                           ),
                         ),
-                        if (session.currentSourceName.isNotEmpty)
-                          Text(
-                            '音源：${session.currentSourceName}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: colors.onSurfaceVariant,
-                            ),
+                        TextButton.icon(
+                          onPressed: () => unawaited(_chooseSource()),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
+                          icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                          label: Text(
+                            '音源：${session.currentSourceName.isEmpty ? '选择' : session.currentSourceName}',
+                          ),
+                        ),
                       ],
                     ),
                   ),

@@ -45,6 +45,14 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
         ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _setSwitchMode(MusicSourceSwitchMode mode) async {
+    if (!_admin) {
+      _toast('仅管理员可修改音源切换设置');
+      return;
+    }
+    await _music.setSourceSwitchMode(mode);
+  }
+
   Future<void> _importScript(String script, {String? fileName}) async {
     if (!_admin) {
       _toast('仅管理员可导入音源');
@@ -220,13 +228,115 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
                       ),
                       Text(
                         _admin
-                            ? '搜索歌曲、歌手由内置平台接口完成；播放地址、歌词和封面由这里导入的音源脚本解析。'
+                            ? '搜索歌曲、歌手、歌词由内置平台接口完成；播放地址和补充封面由这里导入的音源脚本解析。'
                             : '仅管理员可导入音源；普通用户可以使用已导入的音源播放。',
                         style: TextStyle(
                           fontSize: 12,
                           color: colors.onSurfaceVariant,
                         ),
                       ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [
+                      const Text(
+                        '音频源切换',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('轮动切源'),
+                            selected:
+                                _music.sourceSwitchMode ==
+                                MusicSourceSwitchMode.rotate,
+                            onSelected: _admin
+                                ? (_) => _setSwitchMode(
+                                    MusicSourceSwitchMode.rotate,
+                                  )
+                                : null,
+                          ),
+                          ChoiceChip(
+                            label: const Text('手动切源'),
+                            selected:
+                                _music.sourceSwitchMode ==
+                                MusicSourceSwitchMode.manual,
+                            onSelected: _admin
+                                ? (_) => _setSwitchMode(
+                                    MusicSourceSwitchMode.manual,
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
+                      Text(
+                        _music.sourceSwitchMode == MusicSourceSwitchMode.rotate
+                            ? '当前源加载失败会先重试一次，仍失败则依次切换其它音源；优先尝试曾经成功加载过的源。'
+                            : '只使用选中的音源，不自动切换；即使源失效也会保持这个选择。',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      if (_music.sourceSwitchMode ==
+                              MusicSourceSwitchMode.manual &&
+                          sources.isNotEmpty)
+                        DropdownButtonFormField<String>(
+                          key: ValueKey(
+                            sources.any(
+                                  (source) =>
+                                      source.id == _music.manualSourceId,
+                                )
+                                ? _music.manualSourceId
+                                : sources.first.id,
+                          ),
+                          initialValue:
+                              sources.any(
+                                (source) => source.id == _music.manualSourceId,
+                              )
+                              ? _music.manualSourceId
+                              : sources.first.id,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: '手动音源',
+                            isDense: true,
+                          ),
+                          items: [
+                            for (final source in sources)
+                              DropdownMenuItem(
+                                value: source.id,
+                                child: Text(
+                                  source.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _admin
+                              ? (value) async {
+                                  if (value == null || value.isEmpty) return;
+                                  await _music.setManualSourceId(value);
+                                }
+                              : null,
+                        ),
+                      if (!_admin)
+                        Text(
+                          '仅管理员可修改音源切换设置',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
                     ],
                   ),
                 ),
