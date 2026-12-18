@@ -39,6 +39,21 @@ List<String> musicQualityFallbacks(String quality) {
   return musicQualityOrder.sublist(index);
 }
 
+/// 播放取流失败时是否自动轮动音源。
+enum MusicSourceSwitchMode { rotate, manual }
+
+extension MusicSourceSwitchModeLabel on MusicSourceSwitchMode {
+  String get label => switch (this) {
+    MusicSourceSwitchMode.rotate => '轮动切源',
+    MusicSourceSwitchMode.manual => '手动切源',
+  };
+}
+
+MusicSourceSwitchMode parseMusicSourceSwitchMode(String? value) =>
+    value == MusicSourceSwitchMode.manual.name
+    ? MusicSourceSwitchMode.manual
+    : MusicSourceSwitchMode.rotate;
+
 String formatMusicDuration(int milliseconds) {
   final total = milliseconds <= 0 ? 0 : milliseconds ~/ 1000;
   final minutes = total ~/ 60;

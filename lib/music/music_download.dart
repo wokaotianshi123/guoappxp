@@ -138,7 +138,7 @@ class MusicDownloadManager extends ChangeNotifier {
     IOSink? sink;
     try {
       final resolution = await lx.resolveStream(
-        sources: task.store.lxSources,
+        sources: task.store.sourcesForPlayback(task.song.platform),
         song: task.song,
         quality: task.quality,
       );

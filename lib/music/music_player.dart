@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../core_bridge.dart';
 import 'lx_music.dart';
+import 'music_lyric.dart';
 import 'music_models.dart';
 import 'music_store.dart';
 
@@ -76,6 +77,7 @@ class MusicPlayerSession extends ChangeNotifier {
   AppRepository? _repository;
   MusicStore? _store;
   LxMusicService? _lx;
+  String _sourceOverrideId = '';
   int _generation = 0;
   bool _handledEnd = false;
 
@@ -89,6 +91,7 @@ class MusicPlayerSession extends ChangeNotifier {
 
   /// 实际解析出播放地址的音源名称，以及脚本补充的封面（平台搜索没给封面时）。
   String currentSourceName = '';
+  String currentSourceId = '';
   String coverOverride = '';
   List<MusicLyricLine> lyrics = const [];
   Duration position = Duration.zero;
@@ -212,6 +215,7 @@ class MusicPlayerSession extends ChangeNotifier {
     duration = Duration(milliseconds: song.durationMs);
     lyrics = const [];
     currentSourceName = '';
+    currentSourceId = '';
     coverOverride = song.cover;
     notifyListeners();
     final existing = _player;
@@ -222,8 +226,15 @@ class MusicPlayerSession extends ChangeNotifier {
       if (lx == null || store == null) {
         throw MusicFailure('听歌播放器尚未准备好');
       }
+      final preferredSourceId = _sourceOverrideId;
+      _sourceOverrideId = '';
       final resolution = await lx.resolveStream(
-        sources: store.lxSources,
+        sources: store.sourcesForPlayback(
+          song.platform,
+          preferredSourceId: preferredSourceId.isEmpty
+              ? null
+              : preferredSourceId,
+        ),
         song: song,
         quality: _quality,
       );
@@ -245,7 +256,9 @@ class MusicPlayerSession extends ChangeNotifier {
       ready = true;
       _handledEnd = false;
       currentSourceName = resolution.source.name;
+      currentSourceId = resolution.source.id;
       notifyListeners();
+      await store.rememberSourceSuccess(song.platform, resolution.source.id);
       unawaited(store.remember(song));
       unawaited(_loadExtras(song, resolution.source, generation));
     } catch (failure) {
@@ -279,6 +292,26 @@ class MusicPlayerSession extends ChangeNotifier {
         // 封面取不到时保留默认封面，不影响播放。
       }
     }
+    // 平台歌词接口是首选；落雪音源脚本的 lyric 动作只在平台取不到时兜底，
+    // 因为多数音源脚本只实现了 musicUrl，不实现 lyric。
+    try {
+      final lyricService = MusicLyricService();
+      String text;
+      try {
+        text = await lyricService.fetch(song);
+      } finally {
+        lyricService.dispose();
+      }
+      if (generation != _generation) return;
+      final parsed = parseLrc(text);
+      if (parsed.isNotEmpty) {
+        lyrics = parsed;
+        notifyListeners();
+        return;
+      }
+    } catch (_) {
+      // 继续尝试音源脚本的 lyric 动作。
+    }
     try {
       final text = await lx.lyric(
         source: source,
@@ -302,6 +335,24 @@ class MusicPlayerSession extends ChangeNotifier {
     await _store?.setMusicQuality(value);
     notifyListeners();
     if (song == null) return;
+    await _open(song, startAt: at, play: wasPlaying);
+  }
+
+  /// 播放页快捷选源：明确选择后重新解析当前歌曲；手动模式下只使用它，
+  /// 轮动模式下它作为本次播放优先源，失败后仍会按轮动规则继续尝试。
+  Future<void> selectSource(String sourceId) async {
+    final store = _store;
+    final id = sourceId.trim();
+    if (store == null || id.isEmpty) return;
+    await store.setManualSourceId(id);
+    _sourceOverrideId = id;
+    final song = current;
+    if (song == null) {
+      notifyListeners();
+      return;
+    }
+    final wasPlaying = _player?.state.playing ?? false;
+    final at = position;
     await _open(song, startAt: at, play: wasPlaying);
   }
 
@@ -382,6 +433,7 @@ class MusicPlayerSession extends ChangeNotifier {
     ready = false;
     error = null;
     currentSourceName = '';
+    currentSourceId = '';
     coverOverride = '';
     lyrics = const [];
     position = Duration.zero;

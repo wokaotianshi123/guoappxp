@@ -57,7 +57,7 @@ class LxMusicService {
       throw MusicFailure('没有可用的${song.platform.label}音源，请先在「音源」里导入落雪音源脚本');
     }
     String? lastError;
-    // 首选音质拿不到时先向下降级；若所选音质恰好完全没被任何音源声明，
+    // 首选音质拿不到时先向下降到可用音质；若所选音质恰好完全没被任何音源声明，
     // 再把剩下的更高音质也试一遍，避免只能播某一档音质的音源直接失败。
     final downward = musicQualityFallbacks(quality);
     final qualities = [
@@ -68,21 +68,28 @@ class LxMusicService {
     for (final candidateQuality in qualities) {
       for (final source in candidates) {
         if (!source.supportsQuality(song.platform, candidateQuality)) continue;
-        try {
-          final result = await repository.lxRequest(
-            sourceId: source.id,
-            script: source.script,
-            platform: song.platform.id,
-            action: 'musicUrl',
-            info: {'type': candidateQuality, 'musicInfo': song.musicInfo},
-          );
-          final stream = _stream(result);
-          if (stream != null) {
-            return LxMusicResolution(source, stream, quality: candidateQuality);
+        // 当前源解析失败时先原地重试一次，仍然失败才切到下一个源。
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            final result = await repository.lxRequest(
+              sourceId: source.id,
+              script: source.script,
+              platform: song.platform.id,
+              action: 'musicUrl',
+              info: {'type': candidateQuality, 'musicInfo': song.musicInfo},
+            );
+            final stream = _stream(result);
+            if (stream != null) {
+              return LxMusicResolution(
+                source,
+                stream,
+                quality: candidateQuality,
+              );
+            }
+            lastError = '音源「${source.name}」未返回播放地址';
+          } catch (error) {
+            lastError = '音源「${source.name}」解析失败：$error';
           }
-          lastError = '音源「${source.name}」未返回播放地址';
-        } catch (error) {
-          lastError = '音源「${source.name}」解析失败：$error';
         }
       }
     }
