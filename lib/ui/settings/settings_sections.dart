@@ -232,9 +232,8 @@ class SettingsSection extends StatelessWidget {
               subtitle: 'mpv 为默认，兼容性优先；ExoPlayer 支持队列无感连播与加密视频实时解密',
               options: _androidEngines,
               value: preferences.androidEngine,
-              onChanged: (engine) => savePreferences(
-                preferences.copyWith(androidEngine: engine),
-              ),
+              onChanged: (engine) =>
+                  savePreferences(preferences.copyWith(androidEngine: engine)),
             ),
           ValueTile<TelevisionDecoder>(
             title: '解码方式',
@@ -266,8 +265,9 @@ class SettingsSection extends StatelessWidget {
             title: '60帧补帧',
             subtitle: '把低帧率视频插值平滑到60帧，动作更流畅；mpv内核生效，耗电增加，下次打开视频时生效',
             value: preferences.frameInterpolation,
-            onChanged: (value) =>
-                savePreferences(preferences.copyWith(frameInterpolation: value)),
+            onChanged: (value) => savePreferences(
+              preferences.copyWith(frameInterpolation: value),
+            ),
           ),
           if (Platform.isAndroid) const _RenderingTile(),
           SwitchTile(
@@ -711,9 +711,8 @@ class SettingsSection extends StatelessWidget {
     if (opened) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法打开浏览器，链接已复制')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('无法打开浏览器，链接已复制')));
     }
   }
 
@@ -752,9 +751,8 @@ class _BackupCardState extends State<_BackupCard> {
       if (mounted) setState(() => _busy = false);
     }
     if (message != null && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -766,7 +764,7 @@ class _BackupCardState extends State<_BackupCard> {
         SettingsTile(
           title: '导出备份',
           subtitle: admin
-              ? '包含本地用户、追剧、观看记录、设置、站源分组、模块、JS / PY 脚本源与自定义XBPQ，不含视频文件'
+              ? '包含本地用户、追剧、观看记录、设置、站源分组、模块、JS / PY 脚本源、自定义XBPQ，以及听歌音源、歌单和最近播放；不含视频文件'
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => exportBackupFile(context, widget.store)),
@@ -774,7 +772,7 @@ class _BackupCardState extends State<_BackupCard> {
         SettingsTile(
           title: '恢复备份',
           subtitle: admin
-              ? '替换本机的用户、追剧、观看记录、设置、站源分组、脚本源与自定义XBPQ，并重新安装备份里的模块；已下载视频保留'
+              ? '替换本机的用户、追剧、观看记录、设置、站源分组、脚本源、自定义XBPQ 与听歌数据，并重新安装备份里的模块；已下载视频保留'
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
@@ -829,9 +827,8 @@ class _RenderingTileState extends State<_RenderingTile> {
     );
     if (accepted != true || !mounted) return;
     if (!await AppDevice.setCompatibleRendering(enabled) && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('兼容渲染模式未能保存，请重试')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('兼容渲染模式未能保存，请重试')));
     }
   }
 
@@ -853,9 +850,8 @@ class _Note extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 16),
     child: Text(
       text,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     ),
   );
 }

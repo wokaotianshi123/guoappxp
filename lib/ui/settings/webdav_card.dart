@@ -14,9 +14,9 @@ import 'settings_sections.dart';
 
 /// 设置 › 存储 里的 WebDAV 云同步入口。
 ///
-/// 只同步当前用户的追剧、追剧更新状态、观看记录和搜索历史；模块、脚本源、
-/// 站源分组等本机配置仍走「导出 / 恢复备份」。配置文件存本机偏好，密码不
-/// 进入普通备份。
+/// 同步当前用户的追剧、更新状态、观看记录、搜索历史，以及听歌歌单和最近
+/// 播放；音源、音质与切源设置随同步文件一起走。模块、脚本源、站源分组等
+/// 本机配置仍走「导出 / 恢复备份」。配置文件存本机偏好，密码不进入普通备份。
 class WebDavCard extends StatelessWidget {
   const WebDavCard({super.key, required this.store});
 
@@ -110,8 +110,8 @@ class WebDavCard extends StatelessWidget {
         title: Text(push ? '用本机覆盖云端？' : '用云端覆盖本机？'),
         content: Text(
           push
-              ? '将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。'
-              : '将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。',
+              ? '将使用当前用户本机的追剧、更新状态、观看记录、搜索历史，以及听歌歌单、最近播放、音源与切源设置直接替换云端文件，其他设备未合并的改动会被覆盖。'
+              : '将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录、搜索历史，以及听歌歌单、最近播放、音源与切源设置，本机未同步的改动会丢失。',
         ),
         actions: [
           FocusRing(
@@ -213,13 +213,13 @@ class WebDavCard extends StatelessWidget {
             if (configured) ...[
               SwitchTile(
                 title: '自动同步',
-                subtitle: admin
-                    ? '连续播放时每 5 分钟同步进度，切到后台时同步未上传的记录'
-                    : adminOnly,
+                subtitle: admin ? '连续播放时每 5 分钟同步进度，切到后台时同步未上传的记录' : adminOnly,
                 value: controller.config.autoSync,
                 onChanged: admin
-                    ? (value) =>
-                          saveSetting(context, () => controller.setAutoSync(value))
+                    ? (value) => saveSetting(
+                        context,
+                        () => controller.setAutoSync(value),
+                      )
                     : null,
               ),
               SettingsTile(
@@ -242,10 +242,7 @@ class WebDavCard extends StatelessWidget {
                   final choice = await showOptionDialog<String>(
                     context,
                     title: '选择覆盖方向',
-                    options: const {
-                      'push': '用本机覆盖云端',
-                      'pull': '用云端覆盖本机',
-                    },
+                    options: const {'push': '用本机覆盖云端', 'pull': '用云端覆盖本机'},
                     selected: null,
                   );
                   if (choice == null || !context.mounted) return;
@@ -411,11 +408,11 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
                 ),
               ),
               Text(
-                'WebDAV 仅同步当前用户的追剧、历史、更新状态和搜索，密码仅存本机。'
-                '站源分组、模块与脚本源等本机配置仍通过「导出 / 恢复备份」迁移。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+                'WebDAV 同步当前用户的追剧、历史、更新状态、搜索以及听歌歌单/最近播放，'
+                '并同步音源、音质与切源设置；密码仅存本机。站源分组、模块与脚本源等'
+                '本机配置仍通过「导出 / 恢复备份」迁移。',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
               ),
               if (_status case final message?)
                 Text(
