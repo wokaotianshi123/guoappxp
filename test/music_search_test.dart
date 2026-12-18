@@ -375,7 +375,8 @@ lx.on('request', () => null);
     );
     expect(resolution.quality, '320k');
     expect(resolution.stream.url, 'https://music.example/320k');
-    expect(repository.requests, ['flac', '320k']);
+    // 同一个源失败后先重试一次，再切到能成功解析的音质。
+    expect(repository.requests, ['flac', 'flac', '320k']);
   });
   test('全部平台搜索按平台交错返回歌曲和歌单', () async {
     final service = _FakeAllPlatformSearchService();

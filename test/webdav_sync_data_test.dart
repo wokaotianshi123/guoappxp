@@ -1,5 +1,6 @@
 import 'package:duanju_app/follow_state.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/music/music_models.dart';
 import 'package:duanju_app/webdav_sync_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,13 +17,10 @@ void main() {
       );
       config.validate();
       expect(config.baseUri().toString(), 'https://dav.example.com/dav/');
-      expect(
-        config.directoryUris().map((u) => u.toString()).toList(),
-        [
-          'https://dav.example.com/dav/guoapp/',
-          'https://dav.example.com/dav/guoapp/sync/',
-        ],
-      );
+      expect(config.directoryUris().map((u) => u.toString()).toList(), [
+        'https://dav.example.com/dav/guoapp/',
+        'https://dav.example.com/dav/guoapp/sync/',
+      ]);
       expect(
         config.fileUri('sync-default.json').toString(),
         'https://dav.example.com/dav/guoapp/sync/sync-default.json',
@@ -105,10 +103,11 @@ void main() {
       final result = mergeSyncSnapshots(local, remote, now: now);
       expect(result.localChanged, isTrue);
       expect(result.remoteChanged, isTrue);
-      expect(
-        result.merged.history.map((e) => e.drama.id).toList(),
-        [drama('3').id, drama('1').id, drama('2').id],
-      );
+      expect(result.merged.history.map((e) => e.drama.id).toList(), [
+        drama('3').id,
+        drama('1').id,
+        drama('2').id,
+      ]);
       final mergedFirst = result.merged.history[1];
       expect(mergedFirst.episode, 3);
       expect(mergedFirst.position, 40);
@@ -194,9 +193,7 @@ void main() {
             b.id: t1.millisecondsSinceEpoch,
             c.id: t3.millisecondsSinceEpoch,
           },
-          favoriteDeletedAt: {
-            a.id: t2.millisecondsSinceEpoch,
-          },
+          favoriteDeletedAt: {a.id: t2.millisecondsSinceEpoch},
         ),
       );
 
@@ -231,70 +228,71 @@ void main() {
         merged.merged,
         now: now,
       );
-      expect(
-        afterReFollow.merged.favorites.map((d) => d.id).toList(),
-        [b.id, a.id, c.id],
-      );
+      expect(afterReFollow.merged.favorites.map((d) => d.id).toList(), [
+        b.id,
+        a.id,
+        c.id,
+      ]);
       expect(afterReFollow.merged.meta.favoriteDeletedAt, isEmpty);
     });
 
-    test('merges FollowState read progress and season notices monotonically', () {
-      final anchor = drama('s1', episodes: 50);
-      final season2 = drama('s2', title: '第二季');
-      final season3 = drama('s3', title: '第三季');
-      final local = SyncSnapshot(
-        history: [
-          WatchEntry(
-            drama: season2,
-            episode: 1,
-            position: 10,
-            duration: 100,
-            updatedAt: t2,
-          ),
-        ],
-        favorites: [anchor, season3],
-        followStates: {
-          anchor.id: FollowState(
-            knownEpisodes: 60,
-            readEpisodes: 55,
-            seriesSeasons: {
-              season2.id: SeriesSeasonNotice(
-                id: season2.id,
-                title: '第二季',
-                season: 2,
-                unit: '季',
-                read: false,
-              ),
-              season3.id: SeriesSeasonNotice(
-                id: season3.id,
-                title: '第三季',
-                season: 3,
-                unit: '季',
-                read: false,
-              ),
-            },
-          ),
-          season3.id: FollowState.initial(season3),
-        },
-      );
-      final remote = SyncSnapshot(
-        history: const [],
-        favorites: [anchor],
-        followStates: {
-          anchor.id: const FollowState(
-            knownEpisodes: 70,
-            readEpisodes: 65,
-          ),
-        },
-      );
+    test(
+      'merges FollowState read progress and season notices monotonically',
+      () {
+        final anchor = drama('s1', episodes: 50);
+        final season2 = drama('s2', title: '第二季');
+        final season3 = drama('s3', title: '第三季');
+        final local = SyncSnapshot(
+          history: [
+            WatchEntry(
+              drama: season2,
+              episode: 1,
+              position: 10,
+              duration: 100,
+              updatedAt: t2,
+            ),
+          ],
+          favorites: [anchor, season3],
+          followStates: {
+            anchor.id: FollowState(
+              knownEpisodes: 60,
+              readEpisodes: 55,
+              seriesSeasons: {
+                season2.id: SeriesSeasonNotice(
+                  id: season2.id,
+                  title: '第二季',
+                  season: 2,
+                  unit: '季',
+                  read: false,
+                ),
+                season3.id: SeriesSeasonNotice(
+                  id: season3.id,
+                  title: '第三季',
+                  season: 3,
+                  unit: '季',
+                  read: false,
+                ),
+              },
+            ),
+            season3.id: FollowState.initial(season3),
+          },
+        );
+        final remote = SyncSnapshot(
+          history: const [],
+          favorites: [anchor],
+          followStates: {
+            anchor.id: const FollowState(knownEpisodes: 70, readEpisodes: 65),
+          },
+        );
 
-      final result = mergeSyncSnapshots(local, remote, now: now);
-      final state = result.merged.followStates[anchor.id]!;
-      expect(state.knownEpisodes, 70);
-      expect(state.readEpisodes, 65);
-      expect(state.seriesSeasons.containsKey(season3.id), isFalse);
-      expect(state.seriesSeasons[season2.id]?.read, isTrue);
-    });
+        final result = mergeSyncSnapshots(local, remote, now: now);
+        final state = result.merged.followStates[anchor.id]!;
+        expect(state.knownEpisodes, 70);
+        expect(state.readEpisodes, 65);
+        expect(state.seriesSeasons.containsKey(season3.id), isFalse);
+        expect(state.seriesSeasons[season2.id]?.read, isTrue);
+      },
+    );
 
     test('SyncSnapshot round-trips through encode and decode', () {
       final item = drama('1', episodes: 30);
@@ -321,7 +319,10 @@ void main() {
       expect(decoded.favorites.single.id, item.id);
       expect(decoded.followStates[item.id]?.newEpisodes, 10);
       expect(decoded.recentSearches, ['甜宠', '古装']);
-      expect(decoded.meta.favoriteUpdatedAt[item.id], t1.millisecondsSinceEpoch);
+      expect(
+        decoded.meta.favoriteUpdatedAt[item.id],
+        t1.millisecondsSinceEpoch,
+      );
       expect(decoded.meta.historyClearedAt, 100);
       expect(
         decoded.meta.searchUpdatedAt[recentSearchKey('甜宠')],
@@ -330,94 +331,189 @@ void main() {
       expect(decoded.meta.searchClearedAt, 50);
     });
 
-    test('merges recent searches with tombstones, clears, and 100-item cap', () {
-      final local = SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        recentSearches: const ['重生', '甜宠', '战神'],
-        meta: SyncMeta(
-          searchUpdatedAt: {
-            recentSearchKey('重生'): t3.millisecondsSinceEpoch,
-            recentSearchKey('甜宠'): t1.millisecondsSinceEpoch,
-            recentSearchKey('战神'): t2.millisecondsSinceEpoch,
-          },
-          searchDeletedAt: {
-            recentSearchKey('古装'): t2.millisecondsSinceEpoch,
-          },
-        ),
-      );
-      final remote = SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        recentSearches: const ['悬疑', '古装', '甜宠'],
-        meta: SyncMeta(
-          searchUpdatedAt: {
-            recentSearchKey('悬疑'): t2.millisecondsSinceEpoch + 1000,
-            recentSearchKey('古装'): t1.millisecondsSinceEpoch,
-            recentSearchKey('甜宠'): t1.millisecondsSinceEpoch,
-          },
-          searchDeletedAt: {
-            recentSearchKey('甜宠'): t2.millisecondsSinceEpoch,
-          },
-        ),
-      );
+    test(
+      'merges recent searches with tombstones, clears, and 100-item cap',
+      () {
+        final local = SyncSnapshot(
+          history: const [],
+          favorites: const [],
+          followStates: const {},
+          recentSearches: const ['重生', '甜宠', '战神'],
+          meta: SyncMeta(
+            searchUpdatedAt: {
+              recentSearchKey('重生'): t3.millisecondsSinceEpoch,
+              recentSearchKey('甜宠'): t1.millisecondsSinceEpoch,
+              recentSearchKey('战神'): t2.millisecondsSinceEpoch,
+            },
+            searchDeletedAt: {recentSearchKey('古装'): t2.millisecondsSinceEpoch},
+          ),
+        );
+        final remote = SyncSnapshot(
+          history: const [],
+          favorites: const [],
+          followStates: const {},
+          recentSearches: const ['悬疑', '古装', '甜宠'],
+          meta: SyncMeta(
+            searchUpdatedAt: {
+              recentSearchKey('悬疑'): t2.millisecondsSinceEpoch + 1000,
+              recentSearchKey('古装'): t1.millisecondsSinceEpoch,
+              recentSearchKey('甜宠'): t1.millisecondsSinceEpoch,
+            },
+            searchDeletedAt: {recentSearchKey('甜宠'): t2.millisecondsSinceEpoch},
+          ),
+        );
 
-      final result = mergeSyncSnapshots(local, remote, now: now);
-      expect(result.localChanged, isTrue);
-      expect(result.remoteChanged, isTrue);
-      expect(result.merged.recentSearches, ['重生', '悬疑', '战神']);
+        final result = mergeSyncSnapshots(local, remote, now: now);
+        expect(result.localChanged, isTrue);
+        expect(result.remoteChanged, isTrue);
+        expect(result.merged.recentSearches, ['重生', '悬疑', '战神']);
 
-      final cleared = SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        recentSearches: const ['新词'],
-        meta: SyncMeta(
-          searchUpdatedAt: {
-            recentSearchKey('新词'): t3.millisecondsSinceEpoch + 2000,
-          },
-          searchClearedAt: t3.millisecondsSinceEpoch + 1000,
-        ),
-      );
-      final afterClear = mergeSyncSnapshots(result.merged, cleared, now: now);
-      expect(afterClear.merged.recentSearches, ['新词']);
+        final cleared = SyncSnapshot(
+          history: const [],
+          favorites: const [],
+          followStates: const {},
+          recentSearches: const ['新词'],
+          meta: SyncMeta(
+            searchUpdatedAt: {
+              recentSearchKey('新词'): t3.millisecondsSinceEpoch + 2000,
+            },
+            searchClearedAt: t3.millisecondsSinceEpoch + 1000,
+          ),
+        );
+        final afterClear = mergeSyncSnapshots(result.merged, cleared, now: now);
+        expect(afterClear.merged.recentSearches, ['新词']);
 
-      final manyLocal = SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        recentSearches: [for (var i = 1; i <= 60; i++) '甲$i'],
-        meta: SyncMeta(
-          searchUpdatedAt: {
-            for (var i = 1; i <= 60; i++)
-              recentSearchKey('甲$i'): t1.millisecondsSinceEpoch + i * 2,
-          },
-        ),
-      );
-      final manyRemote = SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        recentSearches: [for (var i = 1; i <= 60; i++) '乙$i'],
-        meta: SyncMeta(
-          searchUpdatedAt: {
-            for (var i = 1; i <= 60; i++)
-              recentSearchKey('乙$i'): t1.millisecondsSinceEpoch + i * 2 + 1,
-          },
-        ),
-      );
-      final capped = mergeSyncSnapshots(manyLocal, manyRemote, now: now);
-      expect(capped.merged.recentSearches.length, webDavMaxRecentSearches);
-      expect(capped.merged.recentSearches.first, '乙60');
-      expect(
-        capped.merged.meta.searchUpdatedAt.length,
-        webDavMaxRecentSearches,
-      );
-      final second = mergeSyncSnapshots(capped.merged, capped.merged, now: now);
-      expect(second.localChanged, isFalse);
-      expect(second.remoteChanged, isFalse);
-    });
+        final manyLocal = SyncSnapshot(
+          history: const [],
+          favorites: const [],
+          followStates: const {},
+          recentSearches: [for (var i = 1; i <= 60; i++) '甲$i'],
+          meta: SyncMeta(
+            searchUpdatedAt: {
+              for (var i = 1; i <= 60; i++)
+                recentSearchKey('甲$i'): t1.millisecondsSinceEpoch + i * 2,
+            },
+          ),
+        );
+        final manyRemote = SyncSnapshot(
+          history: const [],
+          favorites: const [],
+          followStates: const {},
+          recentSearches: [for (var i = 1; i <= 60; i++) '乙$i'],
+          meta: SyncMeta(
+            searchUpdatedAt: {
+              for (var i = 1; i <= 60; i++)
+                recentSearchKey('乙$i'): t1.millisecondsSinceEpoch + i * 2 + 1,
+            },
+          ),
+        );
+        final capped = mergeSyncSnapshots(manyLocal, manyRemote, now: now);
+        expect(capped.merged.recentSearches.length, webDavMaxRecentSearches);
+        expect(capped.merged.recentSearches.first, '乙60');
+        expect(
+          capped.merged.meta.searchUpdatedAt.length,
+          webDavMaxRecentSearches,
+        );
+        final second = mergeSyncSnapshots(
+          capped.merged,
+          capped.merged,
+          now: now,
+        );
+        expect(second.localChanged, isFalse);
+        expect(second.remoteChanged, isFalse);
+      },
+    );
+  });
+  test('听歌数据随快照编码并可双向合并', () {
+    final now = DateTime.utc(2026, 11, 30, 12, 0);
+    const sourceA = LxMusicSource(
+      id: 'a',
+      name: '源A',
+      description: '',
+      version: '1',
+      author: '',
+      script: 'a',
+      supported: ['kw'],
+      importedAt: 1,
+    );
+    const sourceB = LxMusicSource(
+      id: 'b',
+      name: '源B',
+      description: '',
+      version: '1',
+      author: '',
+      script: 'b',
+      supported: ['kw'],
+      importedAt: 2,
+    );
+    final songA = MusicSong(
+      platform: MusicPlatform.kw,
+      songId: 'a',
+      name: '晴天',
+      artists: '周杰伦',
+    );
+    final songB = MusicSong(
+      platform: MusicPlatform.kw,
+      songId: 'b',
+      name: '七里香',
+      artists: '周杰伦',
+    );
+    final local = SyncSnapshot(
+      history: const [],
+      favorites: const [],
+      followStates: const {},
+      music: MusicSyncData(
+        sources: const [sourceA],
+        quality: '320k',
+        playlists: [
+          MusicPlaylist(id: 'p1', name: '本机歌单', songs: [songA]),
+        ],
+        recent: [songA],
+        sourceSuccess: const {
+          'kw': ['a'],
+        },
+        settingsUpdatedAt: 100,
+      ),
+    );
+    final remote = SyncSnapshot(
+      history: const [],
+      favorites: const [],
+      followStates: const {},
+      music: MusicSyncData(
+        sources: const [sourceB],
+        quality: 'flac',
+        sourceMode: MusicSourceSwitchMode.manual,
+        manualSourceId: 'b',
+        playlists: [
+          MusicPlaylist(id: 'p1', name: '云端歌单', songs: [songB]),
+        ],
+        recent: [songB],
+        sourceSuccess: const {
+          'kw': ['b'],
+        },
+        settingsUpdatedAt: 200,
+      ),
+    );
+    final merged = mergeSyncSnapshots(local, remote, now: now);
+    expect(merged.merged.music.sources.map((source) => source.id), ['a', 'b']);
+    expect(merged.merged.music.quality, 'flac');
+    expect(merged.merged.music.sourceMode, MusicSourceSwitchMode.manual);
+    expect(merged.merged.music.manualSourceId, 'b');
+    expect(merged.merged.music.sourceSuccess['kw'], ['a', 'b']);
+    expect(merged.merged.music.playlists.single.songs.map((song) => song.id), [
+      songA.id,
+      songB.id,
+    ]);
+    expect(merged.merged.music.recent.map((song) => song.id), [
+      songA.id,
+      songB.id,
+    ]);
+    final decoded = SyncSnapshot.decode(merged.merged.encode());
+    expect(decoded.music.sources.length, 2);
+    expect(decoded.music.playlists.single.songs.length, 2);
+    expect(decoded.music.quality, 'flac');
+    final second = mergeSyncSnapshots(decoded, decoded, now: now);
+    expect(second.localChanged, isFalse);
+    expect(second.remoteChanged, isFalse);
   });
 }
