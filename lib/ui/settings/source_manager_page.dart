@@ -455,7 +455,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
           if (clearSubscriptions) {
             subscriptionToClear = true;
           } else {
-            failures.add('${site.name}：订阅源需到「网盘与订阅」清除整条订阅');
+            failures.add('${site.name}：订阅源需全部勾选后统一卸载');
           }
         } else {
           failures.add('${site.name}：内置站源不支持卸载');
@@ -1263,6 +1263,166 @@ class _GroupManageResult {
   final Map<String, bool> visible;
 }
 
+class _BatchGroupResult {
+  const _BatchGroupResult(this.sourceIds, this.targetKey);
+  final Set<String> sourceIds;
+  final String? targetKey;
+}
+
+class _BatchGroupDialog extends StatefulWidget {
+  const _BatchGroupDialog({
+    required this.layout,
+    required this.sources,
+    required this.targetKeys,
+  });
+
+  final SourceLayout layout;
+  final List<SourceSite> sources;
+  final List<String> targetKeys;
+
+  @override
+  State<_BatchGroupDialog> createState() => _BatchGroupDialogState();
+}
+
+class _BatchGroupDialogState extends State<_BatchGroupDialog> {
+  final Set<String> _selected = {};
+  String _target = '';
+
+  void _toggleAll() {
+    setState(() {
+      if (_selected.length == widget.sources.length) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(widget.sources.map((site) => site.id));
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('调整分组'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '勾选要调整的站源，再选择目标分组。选择「按站源类型自动分组」会清除自定义归属。',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _target,
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('按站源类型自动分组（默认）'),
+                    ),
+                    for (final key in widget.targetKeys)
+                      DropdownMenuItem(
+                        value: key,
+                        child: Text(widget.layout.nameOf(key)),
+                      ),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _target = value ?? ''),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '已选 ${_selected.length}/${widget.sources.length} 个站源',
+                    style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _toggleAll,
+                  child: Text(
+                    _selected.length == widget.sources.length ? '全不选' : '全选',
+                  ),
+                ),
+              ],
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final site in widget.sources)
+                      CheckboxListTile(
+                        value: _selected.contains(site.id),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(
+                          site.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '当前：${widget.layout.nameOf(widget.layout.keyOf(site))} · ${site.id}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onChanged: (checked) => setState(() {
+                          if (checked == true) {
+                            _selected.add(site.id);
+                          } else {
+                            _selected.remove(site.id);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            onPressed: _selected.isEmpty
+                ? null
+                : () => Navigator.pop(
+                    context,
+                    _BatchGroupResult(
+                      Set<String>.of(_selected),
+                      _target.isEmpty ? null : _target,
+                    ),
+                  ),
+            child: const Text('应用'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ManageGroupsDialog extends StatefulWidget {
   const _ManageGroupsDialog({
     required this.layout,
@@ -1282,6 +1442,10 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
   late final Map<String, bool> _visible = {...widget.visible};
   late final List<String> _keys = _initialKeys();
 
+  List<SourceSite> get _allSources => [
+    for (final group in widget.groups) ...group.sources,
+  ];
+
   List<String> _initialKeys() {
     final keys = <String>{
       for (final group in widget.groups) group.key,
@@ -1291,10 +1455,7 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
   }
 
   int _count(String key) {
-    for (final group in widget.groups) {
-      if (group.key == key) return group.sources.length;
-    }
-    return 0;
+    return _allSources.where((site) => _layout.keyOf(site) == key).length;
   }
 
   void _move(int index, int delta) {
@@ -1371,6 +1532,41 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
       _keys.add(key);
       _visible[key] = true;
       _layout = _layout.withGroupOrder(_keys);
+    });
+  }
+
+  Future<void> _adjust() async {
+    final sources = _allSources;
+    if (sources.isEmpty) return;
+    final keys = <String>{
+      for (final group in widget.groups) group.key,
+      ..._layout.names.keys,
+    };
+    final targets = _layout.arrangeKeys(keys);
+    final result = await showDialog<_BatchGroupResult>(
+      context: context,
+      builder: (_) => _BatchGroupDialog(
+        layout: _layout,
+        sources: sources,
+        targetKeys: targets,
+      ),
+    );
+    if (!mounted || result == null || result.sourceIds.isEmpty) return;
+    final target = result.targetKey;
+    setState(() {
+      var layout = _layout;
+      if (target == null) {
+        for (final id in result.sourceIds) {
+          layout = layout.withoutAssignment(id);
+        }
+      } else {
+        if (!_keys.contains(target)) _keys.add(target);
+        _visible[target] ??= true;
+        for (final id in result.sourceIds) {
+          layout = layout.withAssignment(id, target);
+        }
+      }
+      _layout = layout;
     });
   }
 
@@ -1496,6 +1692,14 @@ class _ManageGroupsDialogState extends State<_ManageGroupsDialog> {
         ),
       ),
       actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton.icon(
+            onPressed: _allSources.isEmpty ? null : _adjust,
+            icon: const Icon(Icons.tune_rounded),
+            label: const Text('调整分组'),
+          ),
+        ),
         FocusRing(
           radius: 20,
           child: TextButton.icon(

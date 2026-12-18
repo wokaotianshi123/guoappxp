@@ -21,7 +21,6 @@ import '../widgets/choice_panel.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
-import '../widgets/form_text_field.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
@@ -31,6 +30,7 @@ import '../widgets/status_view.dart';
 import '../widgets/swipe_switch.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
+import '../music/music_page.dart';
 
 class ExplorePage extends StatefulWidget {
   const ExplorePage({super.key, required this.store});
@@ -117,35 +117,6 @@ class ExplorePageState extends State<ExplorePage> {
     context,
     (_) => DetailPage(store: widget.store, drama: drama, autoplay: autoplay),
   );
-
-  /// 粘贴网盘分享链接：解析后直接进统一详情页选集播放。
-  ///
-  /// 加载中给出明确反馈（解析要转存/取流，可能几秒），失败时把原因显示出来，
-  /// 不要只闪一下 SnackBar。
-  Future<void> _pasteNetdisk() async {
-    final url = await showDialog<String>(
-      context: context,
-      builder: (_) => const _NetdiskLinkDialog(),
-    );
-    if (url == null || url.isEmpty || !mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(
-      const SnackBar(
-        content: Text('正在解析网盘分享…'),
-        duration: Duration(seconds: 8),
-      ),
-    );
-    try {
-      final drama = await AppScope.of(context).repository.netdiskOpenShare(url);
-      if (!mounted) return;
-      messenger?.hideCurrentSnackBar();
-      _open(drama);
-    } catch (error) {
-      if (!mounted) return;
-      messenger?.hideCurrentSnackBar();
-      messenger?.showSnackBar(SnackBar(content: Text('$error')));
-    }
-  }
 
   Future<void> _pickCategory(BuildContext anchor) async {
     final explore = _explore!;
@@ -282,9 +253,14 @@ class ExplorePageState extends State<ExplorePage> {
                             unawaited(openLive(context, store: widget.store)),
                       ),
                       BarButton(
-                        icon: Icons.cloud_outlined,
-                        tooltip: '粘贴网盘链接',
-                        onPressed: () => unawaited(_pasteNetdisk()),
+                        icon: Icons.music_note_rounded,
+                        tooltip: '听歌',
+                        onPressed: () => unawaited(
+                          openPage<void>(
+                            context,
+                            (_) => MusicPage(store: widget.store),
+                          ),
+                        ),
                       ),
                       if (desktop)
                         BarButton(
@@ -636,74 +612,6 @@ class ExplorePageState extends State<ExplorePage> {
       );
     }
     return null;
-  }
-}
-
-/// 粘贴网盘分享链接的输入框。
-class _NetdiskLinkDialog extends StatefulWidget {
-  const _NetdiskLinkDialog();
-
-  @override
-  State<_NetdiskLinkDialog> createState() => _NetdiskLinkDialogState();
-}
-
-class _NetdiskLinkDialogState extends State<_NetdiskLinkDialog> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final value = _controller.text.trim();
-    if (value.isEmpty) return;
-    Navigator.pop(context, value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final television = AppScope.of(context).television;
-    return AlertDialog(
-      title: const Text('粘贴网盘分享链接'),
-      content: SizedBox(
-        width: 460,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FormTextField(
-              controller: _controller,
-              url: true,
-              autofocus: !television,
-              decoration: const InputDecoration(
-                labelText: '夸克分享链接',
-                hintText: 'https://pan.quark.cn/s/xxxx',
-                helperText: '解析后进入详情页选集播放；播放需要先在「网盘与订阅」里登录夸克',
-                helperMaxLines: 2,
-                border: OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => _submit(),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: television,
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(onPressed: _submit, child: const Text('打开')),
-        ),
-      ],
-    );
   }
 }
 

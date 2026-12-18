@@ -15,7 +15,7 @@ SourceSite site(String id, {String category = '', String group = ''}) =>
 void main() {
   group('SourceSite.classKey', () {
     test('按来源类型分组，清单类目不再决定分组', () {
-      // 模块源与随包内置源（含网盘分享）都归小果模块。
+      // 模块源与随包内置源都归小果模块。
       expect(site('hongguo').classKey, SourceClass.module);
       expect(
         site('huangdou', category: 'shortDrama').classKey,
@@ -23,7 +23,7 @@ void main() {
       );
       expect(site('sorani', category: 'video').classKey, SourceClass.module);
       expect(site('missav', category: 'adult').classKey, SourceClass.module);
-      expect(site('netdisk').classKey, SourceClass.module);
+      expect(site('a123').classKey, SourceClass.module);
       expect(site('some-new-module').classKey, SourceClass.module);
     });
 
@@ -38,7 +38,7 @@ void main() {
   group('SourceGroup.byClass', () {
     test('按来源类型顺序分段，空分组不出现', () {
       final groups = SourceGroup.byClass([
-        site('netdisk'),
+        site('a123'),
         site('custom:1'),
         site('js:hongguo'),
         site('tvbox_demo_1a2b3c4d'),
@@ -54,7 +54,7 @@ void main() {
       ]);
       expect(groups.first.name, '小果模块');
       expect(groups.first.sources.map((source) => source.id), [
-        'netdisk',
+        'a123',
         'hongguo',
       ]);
       expect(groups.last.name, '订阅源');

@@ -145,6 +145,7 @@ class PlaybackPreferences {
     this.keepPlayingOnExit = false,
     this.videoFit = VideoFit.auto,
     this.adBlock = true,
+    this.frameInterpolation = false,
   });
 
   final double speed;
@@ -189,6 +190,8 @@ class PlaybackPreferences {
   final bool keepPlayingOnExit;
   final VideoFit videoFit;
   final bool adBlock;
+  /// 60 帧补帧：mpv 的帧插值 / 显示同步，只在 mpv 内核生效。
+  final bool frameInterpolation;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -227,6 +230,7 @@ class PlaybackPreferences {
     bool? keepPlayingOnExit,
     VideoFit? videoFit,
     bool? adBlock,
+    bool? frameInterpolation,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
@@ -262,6 +266,7 @@ class PlaybackPreferences {
     keepPlayingOnExit: keepPlayingOnExit ?? this.keepPlayingOnExit,
     videoFit: videoFit ?? this.videoFit,
     adBlock: adBlock ?? this.adBlock,
+    frameInterpolation: frameInterpolation ?? this.frameInterpolation,
   );
 
   Map<String, dynamic> toJson() => {
@@ -299,6 +304,7 @@ class PlaybackPreferences {
     'keepPlayingOnExit': keepPlayingOnExit,
     'videoFit': videoFit.name,
     'adBlock': adBlock,
+    'frameInterpolation': frameInterpolation,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -374,6 +380,7 @@ class PlaybackPreferences {
       keepPlayingOnExit: value['keepPlayingOnExit'] as bool? ?? false,
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       adBlock: value['adBlock'] as bool? ?? true,
+      frameInterpolation: value['frameInterpolation'] as bool? ?? false,
     );
   }
 }

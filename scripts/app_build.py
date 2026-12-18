@@ -9,6 +9,8 @@ BUNDLED_DIRECTORY = ROOT / 'native' / 'core' / 'bundled'
 # 限制级模块（清单 adult=true）同样内置，但应用端默认关闭显示。
 MODULE_SOURCE_DIRECTORY = ROOT / 'modules'
 MODULE_FILES = ('manifest.json', 'main.js')
+# 曾经随包内置、后来下线的模块。即使 modules/ 里还留着旧目录，构建也不再内置。
+RETIRED_MODULES = frozenset({'guipian'})
 ENVIRONMENT_DEFINES = [
     'PROJECT_URL',
     'TELEGRAM_GROUP_URL',
@@ -74,7 +76,9 @@ def repository_modules():
         return []
     return sorted(
         child for child in MODULE_SOURCE_DIRECTORY.iterdir()
-        if child.is_dir() and (child / 'manifest.json').is_file()
+        if child.is_dir()
+        and child.name not in RETIRED_MODULES
+        and (child / 'manifest.json').is_file()
     )
 
 
@@ -102,6 +106,9 @@ def prepare_bundled_modules(extra=()):
             raise SystemExit(f'内置模块 {source} 缺少 {"、".join(missing)}')
         manifest = json.loads((source / 'manifest.json').read_text(encoding='utf-8'))
         identifier = manifest['id']
+        if identifier in RETIRED_MODULES:
+            print(f'内置模块 {identifier} 已下线，跳过 {source}', flush=True)
+            continue
         # 同一标识只内置一份：仓库里的副本优先于 CI 检出的外部副本，
         # 避免两个来源的版本互相覆盖。
         if identifier in installed:

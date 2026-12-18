@@ -85,7 +85,7 @@ void main() {
       (tester) async {
         await pump(tester, size, form: FormFactor.television);
         expect(tester.takeException(), isNull, reason: '电视模式下出现布局异常');
-        for (final label in ['直播', '听书', '自定义模块', '网盘与订阅', '设置']) {
+        for (final label in ['直播', '听书', '自定义模块', '听歌', '设置']) {
           final finder = find.text(label);
           expect(finder, findsWidgets, reason: '电视模式缺少入口 $label');
           final box = finder.evaluate().first.renderObject as RenderBox;

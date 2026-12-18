@@ -122,6 +122,12 @@ type nativeInput struct {
 	// Files / URLs 供批量安装模块使用：一次可提交多个本地安装包或下载地址。
 	Files []string `json:"files"`
 	URLs  []string `json:"urls"`
+	// 听歌：落雪音源脚本与一次请求的动作信息。
+	LxScript   string          `json:"lxScript"`
+	LxScriptID string          `json:"lxScriptId"`
+	LxPlatform string          `json:"lxPlatform"`
+	LxAction   string          `json:"lxAction"`
+	LxInfo     json.RawMessage `json:"lxInfo"`
 	// IDs 供批量导出、批量卸载、恢复默认使用。
 	IDs []string `json:"ids"`
 	// Repositories / ActiveRepository 供在线仓库的增删改切换使用。
@@ -219,6 +225,9 @@ type nativeEngine struct {
 	resolves  map[string]*nativeResolveEntry
 	// incognitoSources 记录无痕期间访问过的站源，退出无痕时据此清内存缓存。
 	incognitoSources map[string]bool
+	// 听歌：落雪音源 goja 实例缓存，按脚本 id 复用，省得每次取流都重新初始化。
+	lxMu sync.Mutex
+	lx   *lxMusicEngine
 }
 
 var nativeState struct {
@@ -624,6 +633,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 			"duration":      int(media.Duration.Seconds()),
 			"headers":       map[string]string{"Referer": media.Referer, "User-Agent": "com.dragon.read"},
 		}), nil
+	case "lxInit":
+		return engine.nativeLxInit(ctx, input)
+	case "lxRequest":
+		return engine.nativeLxRequest(ctx, input)
 	case "downloadDirectory":
 		engine.downloads.mu.Lock()
 		root := engine.downloads.root

@@ -127,6 +127,18 @@ void main() {
     );
   });
 
+  test('60帧补帧默认关闭并能往返序列化', () {
+    expect(
+      PlaybackPreferences.fromJson(const {'speed': 1}).frameInterpolation,
+      isFalse,
+    );
+    const preferences = PlaybackPreferences(frameInterpolation: true);
+    expect(
+      PlaybackPreferences.fromJson(preferences.toJson()).frameInterpolation,
+      isTrue,
+    );
+  });
+
   test('video fit sizes a 16:9 video inside a 400x400 box', () {
     const box = Size(400, 400);
     const video = Size(1920, 1080);

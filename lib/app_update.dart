@@ -35,6 +35,42 @@ class UpdateFailure implements Exception {
   String toString() => message;
 }
 
+class UpdateCancelled implements Exception {
+  const UpdateCancelled();
+  @override
+  String toString() => '已取消更新';
+}
+
+/// 在线更新下载的取消令牌：关闭正在进行的 HttpClient 连接，下载循环会
+/// 立即退出，不再尝试备用地址。
+class UpdateDownloadCancellation {
+  bool _cancelled = false;
+  final Set<HttpClient> _clients = {};
+
+  bool get cancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final client in List<HttpClient>.of(_clients)) {
+      client.close(force: true);
+    }
+    _clients.clear();
+  }
+
+  void _attach(HttpClient client) {
+    if (_cancelled) {
+      client.close(force: true);
+      return;
+    }
+    _clients.add(client);
+  }
+
+  void _release(HttpClient client) {
+    _clients.remove(client);
+  }
+}
+
 /// 形如 `2.1.43` / `2.1.43+171` / `app-v2.1.43-171` 的版本号。
 ///
 /// 端上拿到的通常是 `2.1.43`（没有构建号），发布 tag 是
@@ -420,7 +456,9 @@ class UpdateService {
   Future<File> download(
     UpdateAsset asset, {
     void Function(int received, int total)? onProgress,
+    UpdateDownloadCancellation? cancel,
   }) async {
+    if (cancel?.cancelled ?? false) throw const UpdateCancelled();
     final directory = Directory(
       p.join((await getTemporaryDirectory()).path, 'update'),
     );
@@ -433,6 +471,7 @@ class UpdateService {
           ? await _sha256Of(target) == asset.sha256
           : asset.size > 0 && await target.length() == asset.size;
       if (usable) {
+        if (cancel?.cancelled ?? false) throw const UpdateCancelled();
         onProgress?.call(asset.size, asset.size);
         return target;
       }
@@ -445,8 +484,20 @@ class UpdateService {
     ];
     Object? failure;
     for (final url in urls) {
+      if (cancel?.cancelled ?? false) {
+        try {
+          if (await target.exists()) await target.delete();
+        } catch (_) {}
+        throw const UpdateCancelled();
+      }
       try {
-        await _downloadTo(Uri.parse(url), target, onProgress, asset.size);
+        await _downloadTo(
+          Uri.parse(url),
+          target,
+          onProgress,
+          asset.size,
+          cancel,
+        );
         final digest = await _sha256Of(target);
         if (asset.sha256.isNotEmpty && digest != asset.sha256) {
           await target.delete();
@@ -454,12 +505,19 @@ class UpdateService {
         }
         return target;
       } catch (error) {
+        if (cancel?.cancelled ?? false) {
+          try {
+            if (await target.exists()) await target.delete();
+          } catch (_) {}
+          throw const UpdateCancelled();
+        }
         failure = error;
         try {
           if (await target.exists()) await target.delete();
         } catch (_) {}
       }
     }
+    if (cancel?.cancelled ?? false) throw const UpdateCancelled();
     throw UpdateFailure('升级包下载失败：${failure ?? '未知错误'}');
   }
 
@@ -481,10 +539,14 @@ class UpdateService {
     File target,
     void Function(int received, int total)? onProgress,
     int expected,
+    UpdateDownloadCancellation? cancel,
   ) async {
+    if (cancel?.cancelled ?? false) throw const UpdateCancelled();
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
+    cancel?._attach(client);
     try {
+      if (cancel?.cancelled ?? false) throw const UpdateCancelled();
       final request = await client.getUrl(uri);
       request.headers.set('User-Agent', 'Mozilla/5.0 (guoapp updater)');
       final response = await request.close();
@@ -499,6 +561,7 @@ class UpdateService {
       var received = 0;
       try {
         await for (final chunk in response) {
+          if (cancel?.cancelled ?? false) throw const UpdateCancelled();
           received += chunk.length;
           sink.add(chunk);
           onProgress?.call(received, total);
@@ -509,7 +572,9 @@ class UpdateService {
       if (total > 0 && received != total) {
         throw UpdateFailure('升级包不完整（$received / $total 字节）');
       }
+      if (cancel?.cancelled ?? false) throw const UpdateCancelled();
     } finally {
+      cancel?._release(client);
       client.close(force: true);
     }
   }

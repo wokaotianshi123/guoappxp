@@ -485,12 +485,12 @@ void main() {
       expect(store.sourceEnabled('custom:0123456789abcdef'), isFalse);
     });
 
-    test('网盘分享默认隐藏，但校验入口不受显示开关影响', () async {
+    test('站源开关控制显示，但校验入口不受显示开关影响', () async {
       installSourceFixture();
       final store = await _open();
-      expect(store.sourceEnabled('netdisk'), isFalse);
 
       await store.setSourceEnabled('hongguo', false);
+      expect(store.sourceEnabled('hongguo'), isFalse);
       expect(store.allowsSource('hongguo'), isFalse);
       expect(store.allowsSource('hongguo', ignoreSwitch: true), isTrue);
     });

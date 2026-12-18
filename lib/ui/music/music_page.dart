@@ -1,0 +1,659 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core_bridge.dart';
+import '../../local_store.dart';
+import '../../music/music_models.dart';
+import '../../music/music_player.dart';
+import '../../music/music_search.dart';
+import '../../music/music_store.dart';
+import '../app_scope.dart';
+import '../widgets/status_view.dart';
+import 'music_actions.dart';
+import 'music_player_page.dart';
+import 'music_sources_page.dart';
+import 'music_widgets.dart';
+
+/// 我的 › 听歌。搜索、歌单与最近播放入口；播放本身由全局
+/// [MusicPlayerSession] 托管，离开此页不会停歌。
+class MusicPage extends StatelessWidget {
+  const MusicPage({super.key, required this.store});
+  final LocalStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final repository = AppScope.of(context).repository;
+    final musicStore = musicStoreFor(store);
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('听歌'),
+          actions: [
+            IconButton(
+              tooltip: '音源',
+              icon: const Icon(Icons.library_music_outlined),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => MusicSourcesPage(store: store),
+                ),
+              ),
+            ),
+          ],
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: '搜索'),
+              Tab(text: '歌单'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _MusicSearchTab(repository: repository, store: musicStore),
+            _MusicPlaylistsTab(repository: repository, store: musicStore),
+          ],
+        ),
+        bottomNavigationBar: const _MusicMiniBar(),
+      ),
+    );
+  }
+}
+
+class _MusicSearchTab extends StatefulWidget {
+  const _MusicSearchTab({required this.repository, required this.store});
+  final AppRepository repository;
+  final MusicStore store;
+
+  @override
+  State<_MusicSearchTab> createState() => _MusicSearchTabState();
+}
+
+class _MusicSearchTabState extends State<_MusicSearchTab>
+    with AutomaticKeepAliveClientMixin {
+  final _controller = TextEditingController();
+  final _service = MusicSearchService();
+  MusicPlatform _platform = MusicPlatform.tx;
+  List<MusicSong> _results = const [];
+  bool _loading = false;
+  bool _searched = false;
+  String? _error;
+  String? _playingId;
+  int _serial = 0;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _service.dispose();
+    super.dispose();
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _search() async {
+    final query = _controller.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _results = const [];
+        _searched = false;
+        _error = null;
+        _loading = false;
+      });
+      return;
+    }
+    final serial = ++_serial;
+    setState(() {
+      _searched = true;
+      _loading = true;
+      _error = null;
+      _results = const [];
+    });
+    try {
+      final songs = await _service.search(_platform, query);
+      if (!mounted || serial != _serial) return;
+      setState(() {
+        _results = songs;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || serial != _serial) return;
+      setState(() {
+        _error = '$error';
+        _loading = false;
+      });
+    }
+  }
+
+  void _selectPlatform(MusicPlatform platform) {
+    if (platform == _platform) return;
+    setState(() => _platform = platform);
+    if (_controller.text.trim().isNotEmpty) unawaited(_search());
+  }
+
+  Future<void> _play(MusicSong song) async {
+    if (_playingId != null) return;
+    setState(() => _playingId = song.id);
+    final session = MusicPlayerSession.instance;
+    try {
+      await session.start(
+        repository: widget.repository,
+        store: widget.store,
+        song: song,
+        queue: _results,
+      );
+      if (!mounted) return;
+      if (session.error != null) {
+        _toast('播放失败：${session.error}');
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()),
+      );
+    } catch (error) {
+      if (mounted) _toast('播放失败：$error');
+    } finally {
+      if (mounted) setState(() => _playingId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: '搜索歌曲、歌手',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    isDense: true,
+                  ),
+                  onSubmitted: (_) => unawaited(_search()),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _loading ? null : () => unawaited(_search()),
+                child: const Text('搜索'),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 48,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            itemCount: MusicPlatform.values.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final platform = MusicPlatform.values[index];
+              return ChoiceChip(
+                label: Text(platform.label),
+                selected: platform == _platform,
+                onSelected: (_) => _selectPlatform(platform),
+              );
+            },
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? StatusView(
+                  title: '搜索失败',
+                  message: _error,
+                  icon: Icons.search_off_rounded,
+                  action: '重试',
+                  onAction: () => unawaited(_search()),
+                )
+              : !_searched
+              ? const StatusView(
+                  title: '搜索歌曲、歌手',
+                  message: '输入关键词搜索歌曲，按回车开始。',
+                  icon: Icons.music_note_rounded,
+                )
+              : _results.isEmpty
+              ? const StatusView(
+                  title: '没有找到相关歌曲',
+                  message: '换个关键词，或切换其它平台试试。',
+                  icon: Icons.search_rounded,
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: _results.length,
+                  itemBuilder: (context, index) {
+                    final song = _results[index];
+                    return MusicSongListTile(
+                      song: song,
+                      busy: _playingId == song.id,
+                      onTap: () => unawaited(_play(song)),
+                      onAdd: () => unawaited(
+                        showAddToMusicPlaylist(context, widget.store, song),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (!_searched && !_loading)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              '当前搜索平台：${_platform.label}',
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _MusicPlaylistsTab extends StatelessWidget {
+  const _MusicPlaylistsTab({required this.repository, required this.store});
+  final AppRepository repository;
+  final MusicStore store;
+
+  Future<void> _create(BuildContext context) async {
+    final name = await _promptPlaylistName(context, title: '新建歌单');
+    if (name == null || !context.mounted) return;
+    await store.createPlaylist(name);
+  }
+
+  Future<void> _rename(BuildContext context, MusicPlaylist playlist) async {
+    final name = await _promptPlaylistName(
+      context,
+      title: '重命名歌单',
+      initial: playlist.name,
+    );
+    if (name == null) return;
+    await store.renamePlaylist(playlist.id, name);
+  }
+
+  Future<void> _delete(BuildContext context, MusicPlaylist playlist) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('删除歌单「${playlist.name}」？'),
+        content: const Text('歌单里的歌曲记录会一起删除，最近播放不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) await store.removePlaylist(playlist.id);
+  }
+
+  Future<void> _play(
+    BuildContext context,
+    MusicSong song,
+    List<MusicSong> queue,
+  ) async {
+    final session = MusicPlayerSession.instance;
+    await session.start(
+      repository: repository,
+      store: store,
+      song: song,
+      queue: queue,
+    );
+    if (!context.mounted) return;
+    if (session.error != null) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final playlists = store.playlists;
+        final recent = store.recent;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '我的歌单',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: () => unawaited(_create(context)),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('新建歌单'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (playlists.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Text(
+                  '还没有歌单。搜索歌曲后点右侧按钮，可保存到我的歌单。',
+                  style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+                ),
+              )
+            else
+              for (final playlist in playlists)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: const Icon(Icons.queue_music_rounded),
+                    title: Text(
+                      playlist.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text('${playlist.songs.length} 首'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => MusicPlaylistPage(
+                          repository: repository,
+                          store: store,
+                          playlistId: playlist.id,
+                        ),
+                      ),
+                    ),
+                    trailing: PopupMenuButton<String>(
+                      tooltip: '歌单操作',
+                      onSelected: (value) {
+                        if (value == 'rename') {
+                          unawaited(_rename(context, playlist));
+                        } else if (value == 'delete') {
+                          unawaited(_delete(context, playlist));
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'rename', child: Text('重命名')),
+                        PopupMenuItem(value: 'delete', child: Text('删除')),
+                      ],
+                    ),
+                  ),
+                ),
+            if (recent.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '最近播放',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(store.clearRecent()),
+                    child: const Text('清空'),
+                  ),
+                ],
+              ),
+              for (final song in recent.take(20))
+                MusicSongListTile(
+                  song: song,
+                  onTap: () => unawaited(_play(context, song, recent)),
+                  onAdd: () => unawaited(
+                    showAddToMusicPlaylist(context, store, song),
+                  ),
+                ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+Future<String?> _promptPlaylistName(
+  BuildContext context, {
+  required String title,
+  String initial = '',
+}) async {
+  final controller = TextEditingController(text: initial);
+  final name = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: 420,
+        child: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(
+            labelText: '歌单名称',
+            hintText: '未命名歌单',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (_) => Navigator.pop(dialogContext, controller.text),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, controller.text),
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  if (name == null) return null;
+  final clean = name.trim();
+  return clean.isEmpty ? null : clean;
+}
+
+class MusicPlaylistPage extends StatelessWidget {
+  const MusicPlaylistPage({
+    super.key,
+    required this.repository,
+    required this.store,
+    required this.playlistId,
+  });
+
+  final AppRepository repository;
+  final MusicStore store;
+  final String playlistId;
+
+  MusicPlaylist? _playlist() {
+    for (final playlist in store.playlists) {
+      if (playlist.id == playlistId) return playlist;
+    }
+    return null;
+  }
+
+  Future<void> _play(
+    BuildContext context,
+    MusicSong song,
+    List<MusicSong> queue,
+  ) async {
+    final session = MusicPlayerSession.instance;
+    await session.start(
+      repository: repository,
+      store: store,
+      song: song,
+      queue: queue,
+    );
+    if (!context.mounted) return;
+    if (session.error != null) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final playlist = _playlist();
+        if (playlist == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('歌单')),
+            body: const StatusView(
+              title: '歌单不存在',
+              message: '可能已经被删除。',
+              icon: Icons.queue_music_rounded,
+            ),
+          );
+        }
+        final songs = List<MusicSong>.of(playlist.songs);
+        return Scaffold(
+          appBar: AppBar(title: Text(playlist.name)),
+          body: songs.isEmpty
+              ? const StatusView(
+                  title: '歌单是空的',
+                  message: '在搜索结果或最近播放里点右侧按钮，保存到我的歌单。',
+                  icon: Icons.queue_music_rounded,
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: songs.length,
+                  itemBuilder: (context, index) {
+                    final song = songs[index];
+                    return MusicSongListTile(
+                      song: song,
+                      onTap: () => unawaited(_play(context, song, songs)),
+                      onAdd: () => unawaited(
+                        showAddToMusicPlaylist(context, store, song),
+                      ),
+                    );
+                  },
+                ),
+        );
+      },
+    );
+  }
+}
+
+class _MusicMiniBar extends StatelessWidget {
+  const _MusicMiniBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: MusicPlayerSession.instance,
+      builder: (context, _) {
+        final session = MusicPlayerSession.instance;
+        final song = session.current;
+        if (song == null) return const SizedBox.shrink();
+        final total = session.duration.inMilliseconds;
+        final value = total > 0
+            ? (session.position.inMilliseconds / total).clamp(0.0, 1.0).toDouble()
+            : null;
+        return Material(
+          color: colors.surfaceContainer,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: value),
+                InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MusicPlayerPage(),
+                    ),
+                  ),
+                  child: SizedBox(
+                    height: 62,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 12),
+                        MusicArtwork(url: session.cover, size: 44, radius: 10),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                song.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                song.artists.isEmpty
+                                    ? song.album
+                                    : song.artists,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: session.playing ? '暂停' : '播放',
+                          onPressed: () => unawaited(session.toggle()),
+                          icon: Icon(
+                            session.playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '停止听歌',
+                          onPressed: () => unawaited(session.stop()),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

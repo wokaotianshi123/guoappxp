@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_device.dart';
 import '../../app_update.dart';
@@ -147,33 +149,88 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
 
   Future<void> _downloadAndInstall(UpdateCheck check, UpdateAsset asset) async {
     final progress = ValueNotifier<(int, int)>((0, asset.size));
+    final cancellation = UpdateDownloadCancellation();
+    var confirming = false;
+    Completer<void>? confirmDone;
+
+    Future<void> requestCancel() async {
+      if (confirming || cancellation.cancelled) return;
+      confirming = true;
+      final done = Completer<void>();
+      confirmDone = done;
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('取消更新？'),
+          content: const Text('升级包还在下载，取消后本次不会继续更新。'),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('继续下载'),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('取消更新'),
+              ),
+            ),
+          ],
+        ),
+      );
+      confirming = false;
+      if (accepted == true) cancellation.cancel();
+      if (!done.isCompleted) done.complete();
+      if (identical(confirmDone, done)) confirmDone = null;
+    }
+
     final dialog = showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          title: Text('正在下载 ${asset.name}'),
-          content: ValueListenableBuilder<(int, int)>(
-            valueListenable: progress,
-            builder: (context, value, _) {
-              final (received, total) = value;
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 12,
-                children: [
-                  LinearProgressIndicator(
-                    value: total > 0 ? received / total : null,
-                  ),
-                  Text(formatUpdateProgress(received, total)),
-                  Text(
-                    '先走 ghproxy.net 加速，失败会自动改用 GitHub 原链接。',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              );
+      builder: (_) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              unawaited(requestCancel()),
+        },
+        child: Focus(
+          autofocus: true,
+          child: PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) unawaited(requestCancel());
             },
+            child: AlertDialog(
+              title: Text('正在下载 ${asset.name}'),
+              content: ValueListenableBuilder<(int, int)>(
+                valueListenable: progress,
+                builder: (context, value, _) {
+                  final (received, total) = value;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 12,
+                    children: [
+                      LinearProgressIndicator(
+                        value: total > 0 ? received / total : null,
+                      ),
+                      Text(formatUpdateProgress(received, total)),
+                      Text(
+                        '先走 ghproxy.net 加速，失败会自动改用 GitHub 原链接。',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        '按返回键或 Esc 可取消更新。',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -181,19 +238,38 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
 
     File? file;
     Object? failure;
+    var cancelled = false;
     try {
       file = await _service.download(
         asset,
         onProgress: (received, total) => progress.value = (received, total),
+        cancel: cancellation,
       );
-      await _service.rememberDownloaded(check);
+      if (cancellation.cancelled) {
+        cancelled = true;
+      } else {
+        await _service.rememberDownloaded(check);
+      }
     } catch (error) {
-      failure = error;
+      if (cancellation.cancelled) {
+        cancelled = true;
+      } else {
+        failure = error;
+      }
     }
+    // 下载恰好结束时用户可能正停在取消确认框上。先等确认框关闭，避免
+    // pop 把确认框当成下载进度框关掉，留下一个关不掉的进度弹窗。
+    final pendingConfirm = confirmDone;
+    if (pendingConfirm != null) await pendingConfirm.future;
+    if (cancellation.cancelled) cancelled = true;
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
     await dialog;
     progress.dispose();
     if (!mounted) return;
+    if (cancelled) {
+      _notify('已取消更新');
+      return;
+    }
     if (failure != null) {
       _notify('下载失败：$failure');
       return;

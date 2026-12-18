@@ -12,7 +12,7 @@ import '../../live/live_page.dart';
 import '../audiobook/audiobook_page.dart';
 import '../downloads/downloads_page.dart';
 import '../modules/modules_page.dart';
-import '../netdisk/netdisk_page.dart';
+import '../music/music_page.dart';
 import '../settings/js_sandbox_page.dart';
 import '../settings/py_sandbox_page.dart';
 import '../settings/source_manager_page.dart';
@@ -99,9 +99,9 @@ class MinePage extends StatelessWidget {
     ),
   );
 
-  /// 网盘与订阅：夸克扫码登录、分享直解，以及饭太硬 / TVBox 订阅。
-  void _openNetdisk(BuildContext context) =>
-      openPage<void>(context, (_) => NetdiskPage(store: store));
+  /// 听歌：平台搜索、落雪音源、我的歌单与最近播放。
+  void _openMusic(BuildContext context) =>
+      openPage<void>(context, (_) => MusicPage(store: store));
 
   void _openSettings(BuildContext context) =>
       openPage<void>(context, (_) => SettingsPage(store: store));
@@ -153,9 +153,9 @@ class MinePage extends StatelessWidget {
       onTap: () => _openPySandbox(context),
     ),
     _Entry(
-      icon: Icons.cloud_outlined,
-      title: '网盘与订阅',
-      onTap: () => _openNetdisk(context),
+      icon: Icons.music_note_rounded,
+      title: '听歌',
+      onTap: () => _openMusic(context),
     ),
     if (store.canDownload)
       _Entry(
@@ -296,10 +296,10 @@ class MinePage extends StatelessWidget {
         onTap: () => _openPySandbox(context),
       ),
       _TelevisionEntry(
-        icon: Icons.cloud_outlined,
-        title: '网盘与订阅',
-        subtitle: '夸克登录、分享直解与 TVBox 订阅',
-        onTap: () => _openNetdisk(context),
+        icon: Icons.music_note_rounded,
+        title: '听歌',
+        subtitle: '搜索歌曲、落雪音源与我的歌单',
+        onTap: () => _openMusic(context),
       ),
       if (store.canDownload)
         _TelevisionEntry(

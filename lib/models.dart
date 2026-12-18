@@ -2,11 +2,6 @@ import 'dart:convert';
 
 const hongguoSourceId = 'hongguo';
 
-/// 没有手动开关记录时默认不出现在站源菜单 / 搜索里的内置站源。
-/// 网盘分享是粘贴分享链接才能用的工具源，默认收起来，需要时可在
-/// 「分组优化」里打开。
-const defaultHiddenSourceIds = {'netdisk'};
-
 bool validSourceId(String id) => RegExp(r'^[a-z0-9_-]{1,64}$').hasMatch(id);
 
 /// 备份里记录的站源标识除了内核 / 模块源，还包括本机的自定义 XBPQ、
@@ -31,7 +26,7 @@ bool validStoredSourceId(String id) {
 /// 短剧 / 视频 / 黄果 / 成人这些内容类目分；用户在站源管理里改过分组后以
 /// 自定义分组为准。
 abstract final class SourceClass {
-  /// 通过「自定义模块」安装的模块源，以及随包内置的源（含网盘分享）。
+  /// 通过「自定义模块」安装的模块源，以及随包内置的源。
   static const module = 'module';
 
   /// 用户在「自定义XBPQ」里自己添加的源（MacCMS 站点 / XBPQ 规则）。
@@ -92,8 +87,8 @@ bool isSubscriptionId(String id) => id.startsWith('tvbox_');
 
 /// 站源 / 模块属于哪个分组。站源菜单、站源管理页、模块的「已安装」分段都用
 /// 这一份判定，按来源类型归类：脚本源按 `js:` / `py:` 前缀，自定义规则源按
-/// `custom:`，订阅源按 `tvbox_`，其余（模块源与随包内置源，含网盘分享）统一
-/// 归到小果模块。清单里的 category 只作展示，不再决定分组。
+/// `custom:`，订阅源按 `tvbox_`，其余（模块源与随包内置源）统一归到
+/// 小果模块。清单里的 category 只作展示，不再决定分组。
 String sourceClassOf(String id, {String category = ''}) {
   if (SourceSite.isJsId(id)) return SourceClass.jsSandbox;
   if (SourceSite.isPyId(id)) return SourceClass.pySandbox;

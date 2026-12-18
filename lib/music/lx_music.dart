@@ -1,0 +1,169 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../core_bridge.dart';
+import 'music_models.dart';
+
+class MusicFailure implements Exception {
+  MusicFailure(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class LxMusicStream {
+  const LxMusicStream(this.url, {this.headers = const {}});
+  final String url;
+  final Map<String, String> headers;
+}
+
+class LxMusicResolution {
+  const LxMusicResolution(this.source, this.stream);
+  final LxMusicSource source;
+  final LxMusicStream stream;
+}
+
+/// 落雪音源的 Dart 侧封装：脚本执行由 Go 核心的 goja 承担，这里只负责
+/// 选音源、组织 musicInfo，以及解析脚本返回的 URL / 歌词 / 封面。
+class LxMusicService {
+  LxMusicService(this.repository, [http.Client? client])
+    : _client = client ?? http.Client();
+
+  final AppRepository repository;
+  final http.Client _client;
+
+  Future<Map<String, dynamic>> init(LxMusicSource source) =>
+      repository.lxInit(sourceId: source.id, script: source.script);
+
+  Future<LxMusicResolution> resolveStream({
+    required List<LxMusicSource> sources,
+    required MusicSong song,
+    String quality = '128k',
+  }) async {
+    final candidates = [
+      for (final source in sources)
+        if (source.supports(song.platform)) source,
+    ];
+    if (candidates.isEmpty) {
+      throw MusicFailure(
+        '没有可用的${song.platform.label}音源，请先在「音源」里导入落雪音源脚本',
+      );
+    }
+    String? lastError;
+    for (final source in candidates) {
+      try {
+        final result = await repository.lxRequest(
+          sourceId: source.id,
+          script: source.script,
+          platform: song.platform.id,
+          action: 'musicUrl',
+          info: {
+            'type': quality,
+            'musicInfo': song.musicInfo,
+          },
+        );
+        final stream = _stream(result);
+        if (stream != null) return LxMusicResolution(source, stream);
+        lastError = '音源「${source.name}」未返回播放地址';
+      } catch (error) {
+        lastError = '音源「${source.name}」解析失败：$error';
+      }
+    }
+    throw MusicFailure(lastError ?? '音源未返回播放地址');
+  }
+
+  Future<String> lyric({
+    required LxMusicSource source,
+    required MusicSong song,
+    String quality = '128k',
+  }) async {
+    final result = await repository.lxRequest(
+      sourceId: source.id,
+      script: source.script,
+      platform: song.platform.id,
+      action: 'lyric',
+      info: {
+        'type': quality,
+        'musicInfo': song.musicInfo,
+      },
+    );
+    return _lyricText(result);
+  }
+
+  Future<String> picture({
+    required LxMusicSource source,
+    required MusicSong song,
+    String quality = '128k',
+  }) async {
+    final result = await repository.lxRequest(
+      sourceId: source.id,
+      script: source.script,
+      platform: song.platform.id,
+      action: 'pic',
+      info: {
+        'type': quality,
+        'musicInfo': song.musicInfo,
+      },
+    );
+    return _url(result);
+  }
+
+  static List<String> supportedFromInit(Map<String, dynamic> result) {
+    final inited = result['inited'];
+    if (inited is! Map) return const [];
+    final sources = inited['sources'];
+    if (sources is! List) return const [];
+    return [
+      for (final item in sources)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+  }
+
+  LxMusicStream? _stream(Object? value) {
+    final url = _url(value);
+    if (url.isEmpty) return null;
+    var headers = const <String, String>{};
+    if (value is Map) {
+      final raw = value['headers'] ?? value['header'];
+      if (raw is Map) {
+        headers = {
+          for (final entry in raw.entries)
+            if (entry.value != null)
+              '${entry.key}': '${entry.value}',
+        };
+      }
+    }
+    return LxMusicStream(url, headers: headers);
+  }
+
+  String _url(Object? value) {
+    if (value is String) return value.trim();
+    if (value is Map) {
+      for (final key in const ['url', 'playUrl', 'src', 'pic', 'img']) {
+        final item = value[key];
+        if (item is String && item.trim().isNotEmpty) return item.trim();
+      }
+    }
+    return '';
+  }
+
+  Future<String> _lyricText(Object? value) async {
+    if (value is String) return value;
+    if (value is! Map) return '';
+    for (final key in const ['lyric', 'lrc', 'text']) {
+      final item = value[key];
+      if (item is String && item.trim().isNotEmpty) return item;
+    }
+    final address = _url(value);
+    if (address.isEmpty) return '';
+    final uri = Uri.tryParse(address);
+    if (uri == null) return '';
+    final response = await _client
+        .get(uri)
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode < 200 || response.statusCode >= 300) return '';
+    return utf8.decode(response.bodyBytes, allowMalformed: true);
+  }
+}

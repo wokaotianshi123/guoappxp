@@ -50,6 +50,11 @@ class _LivePageState extends State<LivePage> {
   int _page = 1;
   bool _hasMore = false;
   bool _loadingMore = false;
+  String _searchQuery = '';
+  List<LiveChannel> _searchResults = const [];
+  bool _searching = false;
+  String? _searchError;
+  int _searchGeneration = 0;
 
   List<LiveSource> get _sources => LiveSource.visible(widget.greenMode);
 
@@ -195,12 +200,14 @@ class _LivePageState extends State<LivePage> {
       _page = 1;
       _hasMore = false;
       _loadingMore = false;
+      _clearSearchState();
     });
     unawaited(_loadPlatforms());
   }
 
   void _selectPlatform(String id) {
     if (id == _platform) return;
+    if (_searchQuery.isNotEmpty) _clearSearch();
     if (id == _favouritesId) {
       ++_generation;
       setState(() {
@@ -220,8 +227,14 @@ class _LivePageState extends State<LivePage> {
   }
 
   Future<void> _open(int index) async {
+    await _openChannel(_channels[index], _channels);
+  }
+
+  Future<void> _openChannel(
+    LiveChannel channel,
+    List<LiveChannel> channels,
+  ) async {
     final source = _source;
-    final channel = _channels[index];
     if (source == null) return;
     await widget.store.remember(channel);
     if (!mounted) return;
@@ -231,11 +244,65 @@ class _LivePageState extends State<LivePage> {
           repository: widget.repository,
           store: widget.store,
           source: source,
-          channels: _channels,
-          index: index,
+          channels: channels,
+          index: channels.indexOf(channel),
         ),
       ),
     );
+  }
+
+  void _clearSearchState() {
+    _searchGeneration++;
+    _searchQuery = '';
+    _searchResults = const [];
+    _searching = false;
+    _searchError = null;
+  }
+
+  void _clearSearch() {
+    if (_searchQuery.isEmpty && !_searching) return;
+    setState(_clearSearchState);
+  }
+
+  Future<void> _openSearch() async {
+    if (_source == null) return;
+    final query = await showDialog<String>(
+      context: context,
+      builder: (_) => _LiveSearchDialog(initial: _searchQuery),
+    );
+    if (!mounted || query == null) return;
+    final text = query.trim();
+    if (text.isEmpty) {
+      _clearSearch();
+      return;
+    }
+    await _runSearch(text);
+  }
+
+  Future<void> _runSearch(String query) async {
+    final source = _source;
+    if (source == null) return;
+    final token = ++_searchGeneration;
+    setState(() {
+      _searchQuery = query;
+      _searchResults = const [];
+      _searching = true;
+      _searchError = null;
+    });
+    try {
+      final results = await widget.repository.search(source, query);
+      if (!mounted || token != _searchGeneration) return;
+      setState(() {
+        _searchResults = results;
+        _searching = false;
+      });
+    } catch (error) {
+      if (!mounted || token != _searchGeneration) return;
+      setState(() {
+        _searching = false;
+        _searchError = '$error';
+      });
+    }
   }
 
   @override
@@ -243,6 +310,11 @@ class _LivePageState extends State<LivePage> {
     appBar: AppBar(
       title: const Text('直播'),
       actions: [
+        IconButton(
+          tooltip: '搜索直播',
+          onPressed: _source == null ? null : () => unawaited(_openSearch()),
+          icon: const Icon(Icons.search_rounded),
+        ),
         IconButton(
           tooltip: '刷新',
           onPressed: _loading
@@ -278,6 +350,7 @@ class _LivePageState extends State<LivePage> {
       children: [
         if (sources.length > 1) _sourceBar(sources),
         _platformBar(),
+        if (_searchQuery.isNotEmpty) _searchBanner(),
         const Divider(height: 1),
         Expanded(child: _channelBody(context)),
       ],
@@ -336,7 +409,34 @@ class _LivePageState extends State<LivePage> {
     ),
   );
 
+  Widget _searchBanner() {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 14, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _searching
+                  ? '正在搜索「$_searchQuery」…'
+                  : '搜索「$_searchQuery」：${_searchResults.length} 个结果',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _clearSearch,
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _channelBody(BuildContext context) {
+    if (_searchQuery.isNotEmpty) return _searchBody(context);
     if (_loading && _channels.isEmpty) {
       return const StatusView.loading(title: '正在加载频道');
     }
@@ -348,6 +448,35 @@ class _LivePageState extends State<LivePage> {
         icon: favourite ? Icons.star_border_rounded : Icons.tv_off_rounded,
       );
     }
+    return _channelGrid(_channels);
+  }
+
+  Widget _searchBody(BuildContext context) {
+    if (_searching) {
+      return const StatusView.loading(title: '正在搜索直播房间');
+    }
+    if (_searchError case final error?) {
+      return StatusView(
+        title: '搜索失败',
+        message: error,
+        icon: Icons.search_off_rounded,
+        action: '重试',
+        onAction: () => unawaited(_runSearch(_searchQuery)),
+      );
+    }
+    if (_searchResults.isEmpty) {
+      return StatusView(
+        title: '没有找到相关直播',
+        message: '换个房间标题、主播名或房间号试试。',
+        icon: Icons.search_rounded,
+      );
+    }
+    return _channelGrid(_searchResults);
+  }
+
+  Widget _channelGrid(List<LiveChannel> channels) {
+    final isSearch = _searchQuery.isNotEmpty;
+    final more = !isSearch && _hasMore;
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -356,9 +485,9 @@ class _LivePageState extends State<LivePage> {
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
       ),
-      itemCount: _channels.length + (_hasMore ? 1 : 0),
+      itemCount: channels.length + (more ? 1 : 0),
       itemBuilder: (context, index) {
-        if (index >= _channels.length) {
+        if (index >= channels.length) {
           final platform = _platforms
               .where((item) => item.id == _platform)
               .firstOrNull;
@@ -369,10 +498,14 @@ class _LivePageState extends State<LivePage> {
                 : () => unawaited(_loadChannels(platform, append: true)),
           );
         }
-        final channel = _channels[index];
+        final channel = channels[index];
         return _ChannelTile(
           channel: channel,
-          onTap: () => unawaited(_open(index)),
+          onTap: () => unawaited(
+            isSearch
+                ? _openChannel(channel, channels)
+                : _open(index),
+          ),
         );
       },
     );
@@ -541,6 +674,68 @@ class _ChannelTile extends StatelessWidget {
       ),
     );
   }
+}
+
+class _LiveSearchDialog extends StatefulWidget {
+  const _LiveSearchDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_LiveSearchDialog> createState() => _LiveSearchDialogState();
+}
+
+class _LiveSearchDialogState extends State<_LiveSearchDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.pop(context, _controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('搜索直播'),
+    content: SizedBox(
+      width: 440,
+      child: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        decoration: const InputDecoration(
+          labelText: '房间标题、主播名或房间号',
+          hintText: '例如：英雄联盟、某主播、123456',
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+    ),
+    actions: [
+      if (widget.initial.isNotEmpty)
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('清除'),
+          ),
+        ),
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+      ),
+      FocusRing(
+        radius: 20,
+        child: FilledButton(onPressed: _submit, child: const Text('搜索')),
+      ),
+    ],
+  );
 }
 
 /// 全局共享的直播仓库：复用同一个 HttpClient 与频道缓存，避免每次进入直播页

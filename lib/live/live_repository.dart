@@ -85,6 +85,92 @@ class LiveRepository {
     return result;
   }
 
+  /// 搜索当前直播源里的房间：覆盖已加载过的缓存、各分类第一页，以及
+  /// 房间型源直接输入房间号时的直达结果。直播面板通常没有统一的搜索接口，
+  /// 这里把「房间标题 / 主播名 / 房间号」当成同一份频道文本做匹配。
+  Future<List<LiveChannel>> search(LiveSource source, String query) async {
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty) return const [];
+    final token = _generation;
+    final found = <String, LiveChannel>{};
+
+    bool matches(LiveChannel channel) {
+      final text = [
+        channel.name,
+        channel.subtitle,
+        channel.number,
+        channel.token,
+        channel.group,
+        channel.tvgId,
+      ].join('\n').toLowerCase();
+      return text.contains(needle);
+    }
+
+    void collect(Iterable<LiveChannel> rows) {
+      for (final channel in rows) {
+        if (matches(channel)) found.putIfAbsent(channel.key, () => channel);
+      }
+    }
+
+    final prefix = '${source.id}\u0000';
+    for (final entry in _channels.entries) {
+      if (entry.key.startsWith(prefix)) collect(entry.value);
+    }
+
+    List<LiveChannel> sorted() {
+      final result = found.values.toList();
+      result.sort((a, b) {
+        final aExact =
+            a.token.toLowerCase() == needle || a.number.toLowerCase() == needle;
+        final bExact =
+            b.token.toLowerCase() == needle || b.number.toLowerCase() == needle;
+        if (aExact != bExact) return aExact ? -1 : 1;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+      return result;
+    }
+
+    // 房间型源允许直接输入房间号：已缓存的命中优先，否则生成直达结果，
+    // 不再逐个分类远程扫描，按号进入可以立即完成。
+    if (source.protocol == LiveProtocol.room &&
+        RegExp(r'^\d{1,20}$').hasMatch(needle)) {
+      if (!found.values.any((channel) => channel.token == needle)) {
+        final channel = LiveChannel(
+          key: LiveChannel.makeKey(source.id, '搜索', needle),
+          name: '房间 $needle',
+          urls: const [],
+          number: needle,
+          group: '搜索',
+          source: source.id,
+          token: needle,
+          subtitle: '房间号 $needle',
+        );
+        found[channel.key] = channel;
+      }
+      return sorted();
+    }
+
+    List<LivePlatform> platforms;
+    try {
+      platforms = await this.platforms(source);
+    } catch (_) {
+      return sorted();
+    }
+    // 房间型源分类很多（虎牙尤其多），没有统一搜索接口时逐个拉第一页可能
+    // 很慢。给远端补全一个时间预算，先返回已经命中的结果。
+    final budget = Stopwatch()..start();
+    for (final platform in platforms) {
+      if (token != _generation) break;
+      if (budget.elapsed > const Duration(seconds: 5)) break;
+      try {
+        collect(await channels(source, platform));
+      } catch (_) {
+        // 某个分类不可用不影响其它分类的搜索结果。
+      }
+    }
+    return sorted();
+  }
+
   Future<LivePlayback> playback(LiveSource source, LiveChannel channel) async {
     // 收藏 / 最近观看里的频道可能来自另一个源，取流要按频道自己记录的源路由。
     final resolved = LiveSource.byId(channel.source) ?? source;

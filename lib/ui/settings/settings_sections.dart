@@ -262,6 +262,13 @@ class SettingsSection extends StatelessWidget {
             onChanged: (value) =>
                 savePreferences(preferences.copyWith(adBlock: value)),
           ),
+          SwitchTile(
+            title: '60帧补帧',
+            subtitle: '把低帧率视频插值平滑到60帧，动作更流畅；mpv内核生效，耗电增加，下次打开视频时生效',
+            value: preferences.frameInterpolation,
+            onChanged: (value) =>
+                savePreferences(preferences.copyWith(frameInterpolation: value)),
+          ),
           if (Platform.isAndroid) const _RenderingTile(),
           SwitchTile(
             title: '预开下一集',

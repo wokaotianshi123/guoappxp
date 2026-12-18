@@ -30,22 +30,6 @@ var (
 	netdiskRT *netdiskRuntime
 )
 
-func init() {
-	Register(SourceDescriptor{
-		ID:                 "netdisk",
-		Name:               "网盘分享",
-		Description:        "粘贴夸克网盘分享链接解析选集并直链播放",
-		Group:              "netdisk",
-		GroupName:          "网盘直达",
-		SkipVIPPrompt:      true,
-		AllowEmptyCatalog:  true,
-		KeepDetailEpisodes: true,
-		NoHostRotation:     true,
-	}, func(Host) Provider {
-		return &netdiskProvider{}
-	})
-}
-
 func (engine *nativeEngine) netdiskInit() (*netdiskRuntime, error) {
 	netdiskMu.Lock()
 	dir := engine.directory

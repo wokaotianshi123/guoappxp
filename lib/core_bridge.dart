@@ -378,6 +378,20 @@ abstract class AppRepository {
     Map<String, String> headers = const {},
   }) async => throw AppFailure('当前环境不支持听书源');
 
+  // ---- 听歌：落雪音乐（LX Music）自定义音源 ----
+  Future<Map<String, dynamic>> lxInit({
+    required String sourceId,
+    required String script,
+  }) async => throw AppFailure('当前环境不支持落雪音源');
+
+  Future<Object?> lxRequest({
+    required String sourceId,
+    required String script,
+    required String platform,
+    required String action,
+    required Map<String, dynamic> info,
+  }) async => throw AppFailure('当前环境不支持落雪音源');
+
   // ---- 网盘分享（夸克 / UC）：扫码登录、Cookie 登录、分享解析、直链取流 ----
   Future<Map<String, dynamic>> netdiskStatus() async => const {};
 
@@ -2160,5 +2174,34 @@ class NativeRepository extends AppRepository {
       throw AppFailure('听书源没有返回内容');
     }
     return body;
+  }
+
+  @override
+  Future<Map<String, dynamic>> lxInit({
+    required String sourceId,
+    required String script,
+  }) => _call({
+    'action': 'lxInit',
+    'lxScriptId': sourceId,
+    'lxScript': script,
+  });
+
+  @override
+  Future<Object?> lxRequest({
+    required String sourceId,
+    required String script,
+    required String platform,
+    required String action,
+    required Map<String, dynamic> info,
+  }) async {
+    final result = await _call({
+      'action': 'lxRequest',
+      'lxScriptId': sourceId,
+      'lxScript': script,
+      'lxPlatform': platform,
+      'lxAction': action,
+      'lxInfo': info,
+    });
+    return result['value'];
   }
 }
