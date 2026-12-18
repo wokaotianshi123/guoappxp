@@ -14,6 +14,7 @@ import 'local_files.dart';
 import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'models.dart';
+import 'music/music_models.dart';
 import 'playback_preferences.dart';
 import 'source_management.dart';
 import 'theme_color.dart';
@@ -36,6 +37,7 @@ const _movedFlags = {
 /// 本地记录变化对云同步的紧急程度。播放进度用 [progress] 合并到定时同步，
 /// 增删追剧 / 搜索这类用户明确动作立即触发同步。
 enum SyncChange { deferred, progress, edit }
+
 const _movedTexts = {'themeColor'};
 
 /// 没选过站源时的默认源：JS 沙箱里的官方免费短剧（`js:hongguo`）。
@@ -311,9 +313,7 @@ class LocalStore extends ChangeNotifier {
       } catch (_) {}
     }
     try {
-      _syncMeta = SyncMeta.fromJson(
-        await _readFile(_userFile(id, 'syncMeta')),
-      );
+      _syncMeta = SyncMeta.fromJson(await _readFile(_userFile(id, 'syncMeta')));
     } catch (_) {
       _syncMeta = const SyncMeta();
     }
@@ -372,6 +372,10 @@ class LocalStore extends ChangeNotifier {
   void addSyncListener(void Function(SyncChange change) listener) {
     _syncListeners.add(listener);
   }
+
+  /// 听歌数据由 [MusicStore] 写在 SharedPreferences 里，不走本类文件；
+  /// 这里补上同步通知，让 WebDAV 能感知音源、歌单和最近播放的变化。
+  void markMusicChanged(SyncChange change) => _notifySync(change);
 
   void removeSyncListener(void Function(SyncChange change) listener) {
     _syncListeners.remove(listener);
@@ -835,8 +839,7 @@ class LocalStore extends ChangeNotifier {
     return cleaned;
   }
 
-  Map<String, int> _cleanSkipRange(Object? raw) =>
-      raw is Map
+  Map<String, int> _cleanSkipRange(Object? raw) => raw is Map
       ? DramaSkipRange.fromJson(Map<String, dynamic>.from(raw)).toJson()
       : DramaSkipRange.none.toJson();
 
@@ -1331,9 +1334,7 @@ class LocalStore extends ChangeNotifier {
       await _saveHistory(
         _history.values.where((entry) => !removed.contains(entry.drama.id)),
       );
-      await _saveSyncMeta(
-        _syncMeta.copyWith(historyDeletedAt: historyDeleted),
-      );
+      await _saveSyncMeta(_syncMeta.copyWith(historyDeletedAt: historyDeleted));
       _notify();
       _notifySync();
     });
@@ -1417,6 +1418,113 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> waitForPendingWrites() => _writes.catchError((Object _) {});
 
+  MusicSyncData _exportMusicSyncData() {
+    List<LxMusicSource> sources() {
+      final raw = preferences.getString('music.lx.sources');
+      if (raw == null || raw.isEmpty) return const [];
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! List) return const [];
+        return [
+          for (final row in decoded)
+            if (LxMusicSource.fromJson(row) case final source?) source,
+        ];
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    List<MusicPlaylist> playlists(String key) {
+      final raw = preferences.getString(key);
+      if (raw == null || raw.isEmpty) return const [];
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! List) return const [];
+        return [
+          for (final row in decoded)
+            if (MusicPlaylist.fromJson(row) case final playlist?) playlist,
+        ];
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    List<MusicSong> recent(String key) {
+      final raw = preferences.getString(key);
+      if (raw == null || raw.isEmpty) return const [];
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! List) return const [];
+        return [
+          for (final row in decoded)
+            if (MusicSong.fromJson(row) case final song?) song,
+        ];
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    final success = <String, List<String>>{};
+    final rawSuccess = preferences.getString('music.source.success');
+    if (rawSuccess != null && rawSuccess.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawSuccess);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final value = entry.value;
+            if (value is! List) continue;
+            final list = [
+              for (final item in value)
+                if (item is String && item.trim().isNotEmpty) item.trim(),
+            ];
+            if (list.isNotEmpty) success['${entry.key}'] = list;
+          }
+        }
+      } catch (_) {}
+    }
+    final prefix = profile.id == 'default' ? '' : 'profile.${profile.id}.';
+    final quality = preferences.getString('music.quality') ?? '128k';
+    return MusicSyncData(
+      sources: sources(),
+      quality: musicQualityOrder.contains(quality) ? quality : '128k',
+      sourceMode: parseMusicSourceSwitchMode(
+        preferences.getString('music.source.mode'),
+      ),
+      manualSourceId: preferences.getString('music.source.manual') ?? '',
+      sourceSuccess: success,
+      playlists: playlists('${prefix}music.playlists'),
+      recent: recent('${prefix}music.recent'),
+      settingsUpdatedAt: preferences.getInt('music.sync.settingsAt') ?? 0,
+    );
+  }
+
+  Future<void> _installMusicSyncData(MusicSyncData music) async {
+    final prefix = profile.id == 'default' ? '' : 'profile.${profile.id}.';
+    await preferences.setString(
+      'music.lx.sources',
+      jsonEncode([for (final source in music.sources) source.toJson()]),
+    );
+    await preferences.setString('music.quality', music.quality);
+    await preferences.setString('music.source.mode', music.sourceMode.name);
+    await preferences.setString('music.source.manual', music.manualSourceId);
+    await preferences.setString(
+      'music.source.success',
+      jsonEncode({
+        for (final entry in music.sourceSuccess.entries)
+          entry.key: List<String>.of(entry.value),
+      }),
+    );
+    await preferences.setInt('music.sync.settingsAt', music.settingsUpdatedAt);
+    await preferences.setString(
+      '${prefix}music.playlists',
+      jsonEncode([for (final playlist in music.playlists) playlist.toJson()]),
+    );
+    await preferences.setString(
+      '${prefix}music.recent',
+      jsonEncode([for (final song in music.recent) song.toJson()]),
+    );
+  }
+
   Future<SyncSnapshot> exportSyncSnapshot() async {
     await waitForPendingWrites();
     if (locked) throw StateError('当前用户已锁定，无法同步');
@@ -1428,6 +1536,7 @@ class LocalStore extends ChangeNotifier {
       followStates: Map<String, FollowState>.of(_followStates),
       recentSearches: recentSearches,
       meta: _syncMeta,
+      music: _exportMusicSyncData(),
       updatedAt: DateTime.now(),
     );
   }
@@ -1488,6 +1597,7 @@ class LocalStore extends ChangeNotifier {
         );
       _userSettings = nextUserSettings;
       _syncMeta = prunedMeta;
+      await _installMusicSyncData(snapshot.music);
       applied = true;
       _notify();
     });
@@ -1683,6 +1793,7 @@ class LocalStore extends ChangeNotifier {
         for (final key in _backupPreferences)
           if (preferences.get(key) case final Object value) key: value,
       },
+      'music': _exportMusicBackup(),
       ...extras,
     });
     if (utf8.encode(content).length > backupSizeLimit) {
@@ -1690,6 +1801,63 @@ class LocalStore extends ChangeNotifier {
     }
     validateBackup(content);
     return content;
+  }
+
+  Map<String, Object?> _exportMusicBackup() {
+    String read(String key, String fallback) {
+      final value = preferences.getString(key);
+      return value ?? fallback;
+    }
+
+    final profiles = <String, Object?>{};
+    for (final profile in _profiles) {
+      final prefix = profile.id == 'default' ? '' : 'profile.${profile.id}.';
+      profiles[profile.id] = {
+        'playlists': read('${prefix}music.playlists', '[]'),
+        'recent': read('${prefix}music.recent', '[]'),
+      };
+    }
+    return {
+      'version': 1,
+      'sources': read('music.lx.sources', '[]'),
+      'quality': read('music.quality', '128k'),
+      'switchMode': read('music.source.mode', 'rotate'),
+      'manualSource': read('music.source.manual', ''),
+      'sourceSuccess': read('music.source.success', '{}'),
+      'settingsUpdatedAt': preferences.getInt('music.sync.settingsAt') ?? 0,
+      'profiles': profiles,
+    };
+  }
+
+  Future<void> _installMusicBackup(Map<dynamic, dynamic> music) async {
+    Future<void> put(String key, Object? value) async {
+      if (value is String) {
+        await preferences.setString(key, value);
+      }
+    }
+
+    await put('music.lx.sources', music['sources']);
+    await put('music.quality', music['quality']);
+    await put('music.source.mode', music['switchMode']);
+    await put('music.source.manual', music['manualSource']);
+    await put('music.source.success', music['sourceSuccess']);
+    final updatedAt = music['settingsUpdatedAt'];
+    if (updatedAt is num) {
+      await preferences.setInt('music.sync.settingsAt', updatedAt.toInt());
+    }
+    final profiles = music['profiles'];
+    if (profiles is! Map) return;
+    for (final profile in _profiles) {
+      final data = profiles[profile.id];
+      final prefix = profile.id == 'default' ? '' : 'profile.${profile.id}.';
+      if (data is! Map) {
+        await preferences.remove('${prefix}music.playlists');
+        await preferences.remove('${prefix}music.recent');
+        continue;
+      }
+      await put('${prefix}music.playlists', data['playlists']);
+      await put('${prefix}music.recent', data['recent']);
+    }
   }
 
   Map<String, dynamic> validateBackup(String content) {
@@ -1817,6 +1985,60 @@ class LocalStore extends ChangeNotifier {
           archive.length > backupSizeLimit ||
           !_base64Decodes(archive)) {
         throw const FormatException('备份模块包损坏');
+      }
+    }
+    if (data['music'] case final Object music) {
+      if (music is! Map) throw const FormatException('备份听歌数据无效');
+      bool jsonList(Object? value) {
+        if (value is! String || value.length > backupSizeLimit) return false;
+        try {
+          return jsonDecode(value) is List;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      bool jsonMap(Object? value) {
+        if (value is! String || value.length > backupSizeLimit) return false;
+        try {
+          return jsonDecode(value) is Map;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      if (!jsonList(music['sources']) || !jsonMap(music['sourceSuccess'])) {
+        throw const FormatException('备份听歌音源无效');
+      }
+      if (music['quality'] is! String ||
+          !const [
+            '128k',
+            '320k',
+            'flac',
+            'flac24bit',
+          ].contains(music['quality'])) {
+        throw const FormatException('备份听歌音质无效');
+      }
+      if (music['switchMode'] is! String ||
+          !const ['rotate', 'manual'].contains(music['switchMode'])) {
+        throw const FormatException('备份听歌切源设置无效');
+      }
+      if (music['manualSource'] is! String ||
+          music['settingsUpdatedAt'] is! int) {
+        throw const FormatException('备份听歌设置无效');
+      }
+      final musicProfiles = music['profiles'];
+      if (musicProfiles is! Map || musicProfiles.length > 100) {
+        throw const FormatException('备份听歌用户数据无效');
+      }
+      for (final entry in musicProfiles.entries) {
+        if (entry.key is! String || entry.value is! Map) {
+          throw const FormatException('备份听歌用户数据无效');
+        }
+        final library = entry.value as Map;
+        if (!jsonList(library['playlists']) || !jsonList(library['recent'])) {
+          throw const FormatException('备份听歌记录无效');
+        }
       }
     }
     final libraries = data['libraries'] as Map;
@@ -1951,6 +2173,9 @@ class LocalStore extends ChangeNotifier {
           await preferences.setString(key, value);
         }
       }
+    }
+    if (data['music'] case final Map music) {
+      await _installMusicBackup(music);
     }
     await _initialize();
     _restoredModules = [

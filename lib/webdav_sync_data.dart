@@ -7,6 +7,7 @@ import 'app_build.dart';
 import 'catalog_sort.dart';
 import 'follow_state.dart';
 import 'models.dart';
+import 'music/music_models.dart';
 
 const webDavMaxSyncBytes = 8 * 1024 * 1024;
 const webDavMaxHistory = 300;
@@ -226,8 +227,8 @@ class SyncMeta {
     Set<String>? activeFavoriteIds,
     Set<String>? activeSearchKeys,
   }) {
-    final cutoff = (now ?? DateTime.now()).millisecondsSinceEpoch -
-        _tombstoneMaxAgeMs;
+    final cutoff =
+        (now ?? DateTime.now()).millisecondsSinceEpoch - _tombstoneMaxAgeMs;
     final keptFavUpdated = activeFavoriteIds == null
         ? Map<String, int>.of(favoriteUpdatedAt)
         : {
@@ -325,6 +326,132 @@ int _parseTimestamp(Object? raw) {
   throw FormatException('同步清除时间无效');
 }
 
+/// WebDAV 快照里随当前用户同步的听歌数据。
+///
+/// 音源、音质、切源方式和切源成功记忆是全局共享的；歌单与最近播放是当前
+/// 用户的。旧版本快照没有 `music` 段时按空数据处理。
+class MusicSyncData {
+  const MusicSyncData({
+    this.sources = const [],
+    this.quality = '128k',
+    this.sourceMode = MusicSourceSwitchMode.rotate,
+    this.manualSourceId = '',
+    this.sourceSuccess = const {},
+    this.playlists = const [],
+    this.recent = const [],
+    this.settingsUpdatedAt = 0,
+  });
+
+  final List<LxMusicSource> sources;
+  final String quality;
+  final MusicSourceSwitchMode sourceMode;
+  final String manualSourceId;
+  final Map<String, List<String>> sourceSuccess;
+  final List<MusicPlaylist> playlists;
+  final List<MusicSong> recent;
+  final int settingsUpdatedAt;
+
+  static const empty = MusicSyncData();
+
+  bool get isEmpty =>
+      sources.isEmpty &&
+      playlists.isEmpty &&
+      recent.isEmpty &&
+      sourceSuccess.isEmpty &&
+      quality == '128k' &&
+      sourceMode == MusicSourceSwitchMode.rotate &&
+      manualSourceId.isEmpty &&
+      settingsUpdatedAt == 0;
+
+  Map<String, Object?> toJson() => {
+    'sources': [for (final source in sources) source.toJson()],
+    'quality': quality,
+    'sourceMode': sourceMode.name,
+    'manualSourceId': manualSourceId,
+    'sourceSuccess': {
+      for (final entry in sourceSuccess.entries)
+        entry.key: List<String>.of(entry.value),
+    },
+    'playlists': [for (final playlist in playlists) playlist.toJson()],
+    'recent': [for (final song in recent) song.toJson()],
+    'settingsUpdatedAt': settingsUpdatedAt,
+  };
+
+  static MusicSyncData fromJson(Object? raw) {
+    if (raw == null) return MusicSyncData.empty;
+    if (raw is! Map) throw const FormatException('云端听歌数据无效');
+    final data = Map<String, dynamic>.from(raw);
+    final rawSources = data['sources'];
+    final rawPlaylists = data['playlists'];
+    final rawRecent = data['recent'];
+    if (rawSources != null && rawSources is! List) {
+      throw const FormatException('云端听歌音源无效');
+    }
+    if (rawPlaylists != null && rawPlaylists is! List) {
+      throw const FormatException('云端听歌歌单无效');
+    }
+    if (rawRecent != null && rawRecent is! List) {
+      throw const FormatException('云端听歌历史无效');
+    }
+    final sources = <LxMusicSource>[
+      if (rawSources is List)
+        for (final row in rawSources.take(100))
+          if (row is Map)
+            if (LxMusicSource.fromJson(Map<String, dynamic>.from(row))
+                case final source?)
+              source,
+    ];
+    final success = <String, List<String>>{};
+    final rawSuccess = data['sourceSuccess'];
+    if (rawSuccess is Map) {
+      for (final entry in rawSuccess.entries) {
+        if (entry.key is! String || entry.value is! List) continue;
+        final list = [
+          for (final item in entry.value as List)
+            if (item is String && item.trim().isNotEmpty) item.trim(),
+        ];
+        if (list.isNotEmpty) success[entry.key as String] = list;
+      }
+    }
+    final quality = data['quality'] is String
+        ? data['quality'] as String
+        : '128k';
+    final switchMode = data['sourceMode'] is String
+        ? data['sourceMode'] as String
+        : 'rotate';
+    final manualSourceId = data['manualSourceId'] is String
+        ? (data['manualSourceId'] as String).trim()
+        : '';
+    final settingsUpdatedAt = data['settingsUpdatedAt'] is num
+        ? (data['settingsUpdatedAt'] as num).toInt()
+        : 0;
+    return MusicSyncData(
+      sources: sources,
+      quality: musicQualityOrder.contains(quality) ? quality : '128k',
+      sourceMode: parseMusicSourceSwitchMode(switchMode),
+      manualSourceId: manualSourceId,
+      sourceSuccess: success,
+      playlists: [
+        if (rawPlaylists is List)
+          for (final row in rawPlaylists.take(200))
+            if (row is Map)
+              if (MusicPlaylist.fromJson(Map<String, dynamic>.from(row))
+                  case final playlist?)
+                playlist,
+      ],
+      recent: [
+        if (rawRecent is List)
+          for (final row in rawRecent.take(60))
+            if (row is Map)
+              if (MusicSong.fromJson(Map<String, dynamic>.from(row))
+                  case final song?)
+                song,
+      ],
+      settingsUpdatedAt: settingsUpdatedAt < 0 ? 0 : settingsUpdatedAt,
+    );
+  }
+}
+
 class SyncSnapshot {
   const SyncSnapshot({
     required this.history,
@@ -332,6 +459,7 @@ class SyncSnapshot {
     required this.followStates,
     this.recentSearches = const [],
     this.meta = const SyncMeta(),
+    this.music = MusicSyncData.empty,
     this.updatedAt,
   });
 
@@ -340,13 +468,11 @@ class SyncSnapshot {
   final Map<String, FollowState> followStates;
   final List<String> recentSearches;
   final SyncMeta meta;
+  final MusicSyncData music;
   final DateTime? updatedAt;
 
-  static SyncSnapshot empty() => const SyncSnapshot(
-    history: [],
-    favorites: [],
-    followStates: {},
-  );
+  static SyncSnapshot empty() =>
+      const SyncSnapshot(history: [], favorites: [], followStates: {});
 
   String get fingerprint =>
       sha256.convert(utf8.encode(_canonicalPayload(this))).toString();
@@ -368,6 +494,7 @@ class SyncSnapshot {
       },
       'recentSearches': recentSearches,
       'meta': meta.toJson(),
+      'music': music.toJson(),
     });
     if (utf8.encode(content).length > webDavMaxSyncBytes) {
       throw StateError('同步数据超过 8 MiB 上限，请先整理记录');
@@ -433,6 +560,7 @@ class SyncSnapshot {
       }
     }
     final meta = SyncMeta.fromJson(data['meta']);
+    final music = MusicSyncData.fromJson(data['music']);
     final updatedAt = data['updatedAt'] is String
         ? DateTime.tryParse(data['updatedAt'] as String)
         : null;
@@ -442,6 +570,7 @@ class SyncSnapshot {
       followStates: followStates,
       recentSearches: recentSearches,
       meta: meta,
+      music: music,
       updatedAt: updatedAt,
     );
   }
@@ -663,26 +792,29 @@ SyncMergeResult mergeSyncSnapshots(
   ];
   final mergedSearchKeys = {for (final item in mergedSearchEntries) item.key};
 
-  final mergedMeta = SyncMeta(
-    favoriteUpdatedAt: mergedFavUpdated,
-    favoriteDeletedAt: mergedFavDeleted,
-    historyDeletedAt: historyDeletedAt,
-    historyClearedAt: clearedAt,
-    searchUpdatedAt: mergedSearchUpdated,
-    searchDeletedAt: searchDeletedAt,
-    searchClearedAt: searchClearedAt,
-  ).prune(
-    now: timestamp,
-    activeFavoriteIds: mergedFavoriteIds,
-    activeSearchKeys: mergedSearchKeys,
-  );
+  final mergedMeta =
+      SyncMeta(
+        favoriteUpdatedAt: mergedFavUpdated,
+        favoriteDeletedAt: mergedFavDeleted,
+        historyDeletedAt: historyDeletedAt,
+        historyClearedAt: clearedAt,
+        searchUpdatedAt: mergedSearchUpdated,
+        searchDeletedAt: searchDeletedAt,
+        searchClearedAt: searchClearedAt,
+      ).prune(
+        now: timestamp,
+        activeFavoriteIds: mergedFavoriteIds,
+        activeSearchKeys: mergedSearchKeys,
+      );
 
+  final mergedMusic = _mergeMusic(local.music, remote.music);
   final merged = SyncSnapshot(
     history: mergedHistoryList,
     favorites: mergedFavorites,
     followStates: mergedStates,
     recentSearches: mergedRecentSearches,
     meta: mergedMeta,
+    music: mergedMusic,
     updatedAt: timestamp,
   );
 
@@ -691,6 +823,96 @@ SyncMergeResult mergeSyncSnapshots(
     merged: merged,
     localChanged: _canonicalPayload(local) != mergedCanonical,
     remoteChanged: _canonicalPayload(remote) != mergedCanonical,
+  );
+}
+
+MusicSyncData _mergeMusic(MusicSyncData local, MusicSyncData remote) {
+  final newer = remote.settingsUpdatedAt > local.settingsUpdatedAt
+      ? remote
+      : local;
+  final sourceById = <String, LxMusicSource>{};
+  final sourceOrder = <String>[];
+  void addSource(LxMusicSource source) {
+    final current = sourceById[source.id];
+    if (current == null) {
+      sourceById[source.id] = source;
+      sourceOrder.add(source.id);
+    } else if (source.importedAt > current.importedAt) {
+      sourceById[source.id] = source;
+    }
+  }
+
+  for (final source in local.sources) {
+    addSource(source);
+  }
+  for (final source in remote.sources) {
+    addSource(source);
+  }
+  final success = <String, List<String>>{};
+  for (final entry in local.sourceSuccess.entries) {
+    success[entry.key] = List<String>.of(entry.value);
+  }
+  for (final entry in remote.sourceSuccess.entries) {
+    final list = success.putIfAbsent(entry.key, () => <String>[]);
+    for (final id in entry.value) {
+      if (!list.contains(id)) list.add(id);
+    }
+    if (list.length > 24) list.removeRange(24, list.length);
+  }
+
+  final playlistById = <String, MusicPlaylist>{};
+  final playlistOrder = <String>[];
+  void addPlaylist(MusicPlaylist playlist) {
+    final current = playlistById[playlist.id];
+    if (current == null) {
+      playlistById[playlist.id] = MusicPlaylist(
+        id: playlist.id,
+        name: playlist.name,
+        songs: playlist.songs,
+        createdAt: playlist.createdAt,
+      );
+      playlistOrder.add(playlist.id);
+      return;
+    }
+    final songIds = {for (final song in current.songs) song.id};
+    final merged = [...current.songs];
+    var changed = false;
+    for (final song in playlist.songs) {
+      if (songIds.add(song.id)) {
+        merged.add(song);
+        changed = true;
+      }
+    }
+    if (changed || current.name.isEmpty) {
+      current.name = current.name.isEmpty ? playlist.name : current.name;
+      current.songs
+        ..clear()
+        ..addAll(merged);
+    }
+  }
+
+  for (final playlist in local.playlists) {
+    addPlaylist(playlist);
+  }
+  for (final playlist in remote.playlists) {
+    addPlaylist(playlist);
+  }
+
+  final recentSongs = <MusicSong>[];
+  final recentIds = <String>{};
+  for (final song in [...local.recent, ...remote.recent]) {
+    if (recentIds.add(song.id)) recentSongs.add(song);
+    if (recentSongs.length >= 60) break;
+  }
+  return MusicSyncData(
+    sources: [for (final id in sourceOrder) sourceById[id]!],
+    quality: newer.quality,
+    sourceMode: newer.sourceMode,
+    manualSourceId: newer.manualSourceId,
+    sourceSuccess: success,
+    playlists: [for (final id in playlistOrder) playlistById[id]!],
+    recent: recentSongs,
+    settingsUpdatedAt: max(local.settingsUpdatedAt, remote.settingsUpdatedAt),
   );
 }
 
@@ -809,5 +1031,6 @@ String _canonicalPayload(SyncSnapshot snapshot) {
     },
     'recentSearches': snapshot.recentSearches,
     'meta': snapshot.meta.toJson(),
+    'music': snapshot.music.toJson(),
   });
 }

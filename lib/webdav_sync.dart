@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'diary_service.dart';
 import 'local_store.dart';
+import 'music/music_store.dart';
 import 'webdav_client.dart';
 import 'webdav_sync_data.dart';
 
@@ -228,11 +229,13 @@ class WebDavSyncController extends ChangeNotifier {
     final raw = store.preferences.getString(_cacheKey);
     if (raw == null) return null;
     try {
-      if (jsonDecode(raw) case {
-        'target': String target,
-        'etag': String etag,
-        'fingerprint': String fingerprint,
-      } when target == _target) {
+      if (jsonDecode(raw)
+          case {
+            'target': String target,
+            'etag': String etag,
+            'fingerprint': String fingerprint,
+          }
+          when target == _target) {
         return (etag: etag, fingerprint: fingerprint);
       }
     } on FormatException {
@@ -266,9 +269,8 @@ class WebDavSyncController extends ChangeNotifier {
     final startSeq = _localMutationSeq;
     final snapshot = await store.exportSyncSnapshot();
     if (!_current(config, epoch)) throw StateError('当前用户已变更，请重试');
-    final etag = await _clientFactory(
-      config,
-    ).upload(fileName, snapshot.encode());
+    final etag = await _clientFactory(config)
+        .upload(fileName, snapshot.encode());
     if (!_current(config, epoch)) throw StateError('当前用户已变更，请重试');
     await _recordSuccess(startSeq, etag, snapshot);
     DiaryService.add('[WebDAV] 已用本机记录覆盖云端（$fileName）');
@@ -294,6 +296,7 @@ class WebDavSyncController extends ChangeNotifier {
     if (!applied || !_current(config, epoch)) {
       throw StateError('当前用户已变更，请重试');
     }
+    refreshMusicStore();
     await _recordSuccess(startSeq, downloaded.etag, remote);
     DiaryService.add('[WebDAV] 已用云端记录覆盖本机（$fileName）');
   });
@@ -423,6 +426,7 @@ class WebDavSyncController extends ChangeNotifier {
               _current(config, epoch) && seq == _localMutationSeq,
         );
         if (!_current(config, epoch)) return skipped;
+        refreshMusicStore();
       }
       await _recordSuccess(seq, etag, uploaded ? merged.merged : remote);
       if (downloaded || uploaded) {
