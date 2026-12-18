@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../app_device.dart';
+import '../local_store.dart';
 import '../ui/player/player_gestures.dart' show GestureHud;
 import '../ui/widgets/focus_ring.dart';
 import 'live_gestures.dart';
@@ -26,12 +27,14 @@ class LivePlayerPage extends StatefulWidget {
     super.key,
     required this.repository,
     required this.store,
+    this.owner,
     required this.source,
     required this.channels,
     this.index = 0,
   });
   final LiveRepository repository;
   final LiveStore store;
+  final LocalStore? owner;
   final LiveSource source;
   final List<LiveChannel> channels;
   final int index;
@@ -53,8 +56,10 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
   @override
   void initState() {
     super.initState();
-    _playback = LivePlaybackController(repository: widget.repository)
-      ..addListener(_changed);
+    _playback = LivePlaybackController(
+      repository: widget.repository,
+      owner: widget.owner,
+    )..addListener(_changed);
     _gestures = LiveGestureController(playback: _playback);
     unawaited(
       _playback.load(widget.source, widget.channels, index: widget.index),
@@ -132,9 +137,8 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
     }
     unawaited(AppDevice.releaseOrientation());
     unawaited(
-      SystemChrome.setEnabledSystemUIMode(
-        SystemUiMode.edgeToEdge,
-      ).catchError((Object _) {}),
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
+          .catchError((Object _) {}),
     );
   }
 

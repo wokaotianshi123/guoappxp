@@ -4,10 +4,11 @@ import 'package:crypto/crypto.dart';
 
 /// 听歌模块支持的平台搜索。落雪音源脚本里的 source 使用这些 id。
 enum MusicPlatform {
-  tx('tx', 'QQ音乐'),
-  kg('kg', '酷狗'),
   kw('kw', '酷我'),
-  wy('wy', '网易云');
+  kg('kg', '酷狗'),
+  tx('tx', 'QQ音乐'),
+  wy('wy', '网易云'),
+  mg('mg', '咪咕');
 
   const MusicPlatform(this.id, this.label);
   final String id;
@@ -28,6 +29,74 @@ String formatMusicDuration(int milliseconds) {
   return '$minutes:${seconds.toString().padLeft(2, '0')}';
 }
 
+/// 内置在线歌单 / 排行榜的来源类型。两者在平台接口里走不同端点。
+enum MusicCollectionKind { playlist, board }
+
+/// 平台推荐歌单或排行榜的一个条目。
+///
+/// `id` 是平台原始 id（如网易云歌单 id、QQ 排行 topid），不是应用内的
+/// [MusicPlaylist.id]，避免和用户自己的歌单混淆。
+class MusicCollectionInfo {
+  const MusicCollectionInfo({
+    required this.source,
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.cover = '',
+    this.author = '',
+    this.description = '',
+    this.trackCount = 0,
+    this.playCount = '',
+    this.updateFrequency = '',
+  });
+
+  final MusicPlatform source;
+  final String id;
+  final String name;
+  final MusicCollectionKind kind;
+  final String cover;
+  final String author;
+  final String description;
+  final int trackCount;
+  final String playCount;
+  final String updateFrequency;
+
+  String get key => '${source.id}:${kind.name}:$id';
+}
+
+String formatMusicCount(Object? value) {
+  if (value is num) {
+    final count = value.toInt();
+    if (count >= 100000000) {
+      final text = (count / 100000000).toStringAsFixed(1);
+      return '${text.replaceFirst(RegExp(r'\.0$'), '')}亿';
+    }
+    if (count >= 10000) {
+      final text = (count / 10000).toStringAsFixed(1);
+      return '${text.replaceFirst(RegExp(r'\.0$'), '')}万';
+    }
+    return '$count';
+  }
+  return '${value ?? ''}'.trim();
+}
+
+Map<String, dynamic> _musicInfoWithMeta(Map<String, dynamic>? input) {
+  final info = <String, dynamic>{...?input};
+  final meta = <String, dynamic>{};
+  final existing = info['meta'];
+  if (existing is Map) {
+    for (final entry in existing.entries) {
+      meta['${entry.key}'] = entry.value;
+    }
+  }
+  for (final entry in info.entries) {
+    if (entry.key == 'meta' || entry.value == null) continue;
+    meta[entry.key] = entry.value;
+  }
+  info['meta'] = Map.unmodifiable(meta);
+  return info;
+}
+
 class MusicSong {
   MusicSong({
     required this.platform,
@@ -38,7 +107,7 @@ class MusicSong {
     this.cover = '',
     this.durationMs = 0,
     Map<String, dynamic>? musicInfo,
-  }) : musicInfo = Map.unmodifiable(musicInfo ?? const {});
+  }) : musicInfo = Map.unmodifiable(_musicInfoWithMeta(musicInfo));
 
   final MusicPlatform platform;
   final String songId;
@@ -166,10 +235,8 @@ class LxMusicSource {
 
   String get platformsLabel {
     if (supported.isEmpty) return '未声明平台';
-    return [
-      for (final id in supported)
-        MusicPlatform.byId(id)?.label ?? id,
-    ].join(' / ');
+    return [for (final id in supported) MusicPlatform.byId(id)?.label ?? id]
+        .join(' / ');
   }
 
   /// 解析脚本头部注释里的 `@name` / `@description` / `@version` / `@author`。
@@ -211,12 +278,8 @@ class LxMusicSource {
     final block = head ?? RegExp(r'/\*!?([\s\S]*?)\*/').firstMatch(script);
     if (block == null) return tags;
     for (final line in block.group(1)!.split(RegExp(r'\r?\n'))) {
-      final cleaned = line
-          .replaceFirst(RegExp(r'^\s*[*#]\s?'), '')
-          .trim();
-      final match = RegExp(
-        r'^@([A-Za-z0-9_-]+)\s+(.+)$',
-      ).firstMatch(cleaned);
+      final cleaned = line.replaceFirst(RegExp(r'^\s*[*#]\s?'), '').trim();
+      final match = RegExp(r'^@([A-Za-z0-9_-]+)\s+(.+)$').firstMatch(cleaned);
       if (match == null) continue;
       tags[match.group(1)!.toLowerCase()] = match.group(2)!.trim();
     }

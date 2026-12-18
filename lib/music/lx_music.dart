@@ -47,9 +47,7 @@ class LxMusicService {
         if (source.supports(song.platform)) source,
     ];
     if (candidates.isEmpty) {
-      throw MusicFailure(
-        '没有可用的${song.platform.label}音源，请先在「音源」里导入落雪音源脚本',
-      );
+      throw MusicFailure('没有可用的${song.platform.label}音源，请先在「音源」里导入落雪音源脚本');
     }
     String? lastError;
     for (final source in candidates) {
@@ -59,10 +57,7 @@ class LxMusicService {
           script: source.script,
           platform: song.platform.id,
           action: 'musicUrl',
-          info: {
-            'type': quality,
-            'musicInfo': song.musicInfo,
-          },
+          info: {'type': quality, 'musicInfo': song.musicInfo},
         );
         final stream = _stream(result);
         if (stream != null) return LxMusicResolution(source, stream);
@@ -84,10 +79,7 @@ class LxMusicService {
       script: source.script,
       platform: song.platform.id,
       action: 'lyric',
-      info: {
-        'type': quality,
-        'musicInfo': song.musicInfo,
-      },
+      info: {'type': quality, 'musicInfo': song.musicInfo},
     );
     return _lyricText(result);
   }
@@ -102,10 +94,7 @@ class LxMusicService {
       script: source.script,
       platform: song.platform.id,
       action: 'pic',
-      info: {
-        'type': quality,
-        'musicInfo': song.musicInfo,
-      },
+      info: {'type': quality, 'musicInfo': song.musicInfo},
     );
     return _url(result);
   }
@@ -114,10 +103,24 @@ class LxMusicService {
     final inited = result['inited'];
     if (inited is! Map) return const [];
     final sources = inited['sources'];
-    if (sources is! List) return const [];
+    if (sources is List) {
+      return [
+        for (final item in sources)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+    }
+    if (sources is! Map) return const [];
+    // 官方落雪 2.x 的 inited.sources 是 {source: {type, actions, qualitys}}
+    // 对象；部分旧脚本/移植脚本则上报字符串数组。两种格式都要接受，否则
+    // 音源会被误显示成「未声明平台」，后续也没法按平台过滤。
     return [
-      for (final item in sources)
-        if (item is String && item.trim().isNotEmpty) item.trim(),
+      for (final entry in sources.entries)
+        if (entry.key is String &&
+            '${entry.key}'.trim().isNotEmpty &&
+            (entry.value is! Map ||
+                entry.value['type'] == null ||
+                entry.value['type'] == 'music'))
+          '${entry.key}'.trim(),
     ];
   }
 
@@ -130,8 +133,7 @@ class LxMusicService {
       if (raw is Map) {
         headers = {
           for (final entry in raw.entries)
-            if (entry.value != null)
-              '${entry.key}': '${entry.value}',
+            if (entry.value != null) '${entry.key}': '${entry.value}',
         };
       }
     }
@@ -140,10 +142,22 @@ class LxMusicService {
 
   String _url(Object? value) {
     if (value is String) return value.trim();
+    if (value is List) {
+      for (final item in value) {
+        final url = _url(item);
+        if (url.isNotEmpty) return url;
+      }
+      return '';
+    }
     if (value is Map) {
       for (final key in const ['url', 'playUrl', 'src', 'pic', 'img']) {
         final item = value[key];
         if (item is String && item.trim().isNotEmpty) return item.trim();
+      }
+      final data = value['data'];
+      if (data != null) {
+        final nested = _url(data);
+        if (nested.isNotEmpty) return nested;
       }
     }
     return '';
@@ -155,6 +169,11 @@ class LxMusicService {
     for (final key in const ['lyric', 'lrc', 'text']) {
       final item = value[key];
       if (item is String && item.trim().isNotEmpty) return item;
+    }
+    final data = value['data'];
+    if (data != null) {
+      final nested = await _lyricText(data);
+      if (nested.isNotEmpty) return nested;
     }
     final address = _url(value);
     if (address.isEmpty) return '';

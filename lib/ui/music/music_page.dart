@@ -11,12 +11,13 @@ import '../../music/music_store.dart';
 import '../app_scope.dart';
 import '../widgets/status_view.dart';
 import 'music_actions.dart';
+import 'music_catalog_page.dart';
 import 'music_player_page.dart';
 import 'music_sources_page.dart';
 import 'music_widgets.dart';
 
-/// 我的 › 听歌。搜索、歌单与最近播放入口；播放本身由全局
-/// [MusicPlayerSession] 托管，离开此页不会停歌。
+/// 我的 › 听歌。搜索、平台歌单、排行榜、本地歌单与最近播放入口；播放本身由
+/// 全局 [MusicPlayerSession] 托管，离开此页不会停歌。
 class MusicPage extends StatelessWidget {
   const MusicPage({super.key, required this.store});
   final LocalStore store;
@@ -26,7 +27,7 @@ class MusicPage extends StatelessWidget {
     final repository = AppScope.of(context).repository;
     final musicStore = musicStoreFor(store);
     return DefaultTabController(
-      length: 2,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('听歌'),
@@ -45,12 +46,16 @@ class MusicPage extends StatelessWidget {
             tabs: [
               Tab(text: '搜索'),
               Tab(text: '歌单'),
+              Tab(text: '排行'),
+              Tab(text: '我的'),
             ],
           ),
         ),
         body: TabBarView(
           children: [
             _MusicSearchTab(repository: repository, store: musicStore),
+            MusicDiscoverTab(repository: repository, store: musicStore),
+            MusicRankTab(repository: repository, store: musicStore),
             _MusicPlaylistsTab(repository: repository, store: musicStore),
           ],
         ),
@@ -73,16 +78,24 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
     with AutomaticKeepAliveClientMixin {
   final _controller = TextEditingController();
   final _service = MusicSearchService();
-  MusicPlatform _platform = MusicPlatform.tx;
+  MusicPlatform _platform = MusicPlatform.kw;
   List<MusicSong> _results = const [];
+  List<String> _hotSearches = const [];
   bool _loading = false;
   bool _searched = false;
   String? _error;
   String? _playingId;
   int _serial = 0;
+  int _hotSerial = 0;
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadHotSearches());
+  }
 
   @override
   void dispose() {
@@ -93,9 +106,22 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _loadHotSearches() async {
+    final serial = ++_hotSerial;
+    final platform = _platform;
+    final words = await _service.hotSearches(platform);
+    if (!mounted || serial != _hotSerial || platform != _platform) return;
+    setState(() => _hotSearches = words);
+  }
+
+  void _useHotSearch(String word) {
+    _controller.text = word;
+    _controller.selection = TextSelection.collapsed(offset: word.length);
+    unawaited(_search());
   }
 
   Future<void> _search() async {
@@ -134,7 +160,11 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
 
   void _selectPlatform(MusicPlatform platform) {
     if (platform == _platform) return;
-    setState(() => _platform = platform);
+    setState(() {
+      _platform = platform;
+      _hotSearches = const [];
+    });
+    unawaited(_loadHotSearches());
     if (_controller.text.trim().isNotEmpty) unawaited(_search());
   }
 
@@ -154,9 +184,9 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
         _toast('播放失败：${session.error}');
         return;
       }
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()),
-      );
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
     } catch (error) {
       if (mounted) _toast('播放失败：$error');
     } finally {
@@ -227,10 +257,16 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
                   onAction: () => unawaited(_search()),
                 )
               : !_searched
-              ? const StatusView(
+              ? StatusView(
                   title: '搜索歌曲、歌手',
-                  message: '输入关键词搜索歌曲，按回车开始。',
+                  message: '输入关键词搜索歌曲，或点下面的热门搜索。',
                   icon: Icons.music_note_rounded,
+                  extra: _hotSearches.isEmpty
+                      ? null
+                      : _HotSearchChips(
+                          words: _hotSearches,
+                          onSelected: _useHotSearch,
+                        ),
                 )
               : _results.isEmpty
               ? const StatusView(
@@ -323,14 +359,12 @@ class _MusicPlaylistsTab extends StatelessWidget {
     );
     if (!context.mounted) return;
     if (session.error != null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
       return;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
   }
 
   @override
@@ -365,7 +399,10 @@ class _MusicPlaylistsTab extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 child: Text(
                   '还没有歌单。搜索歌曲后点右侧按钮，可保存到我的歌单。',
-                  style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               )
             else
@@ -416,6 +453,11 @@ class _MusicPlaylistsTab extends StatelessWidget {
                     ),
                   ),
                   TextButton(
+                    onPressed: () =>
+                        unawaited(_play(context, recent.first, recent)),
+                    child: const Text('播放全部'),
+                  ),
+                  TextButton(
                     onPressed: () => unawaited(store.clearRecent()),
                     child: const Text('清空'),
                   ),
@@ -425,9 +467,8 @@ class _MusicPlaylistsTab extends StatelessWidget {
                 MusicSongListTile(
                   song: song,
                   onTap: () => unawaited(_play(context, song, recent)),
-                  onAdd: () => unawaited(
-                    showAddToMusicPlaylist(context, store, song),
-                  ),
+                  onAdd: () =>
+                      unawaited(showAddToMusicPlaylist(context, store, song)),
                 ),
             ],
           ],
@@ -435,6 +476,37 @@ class _MusicPlaylistsTab extends StatelessWidget {
       },
     );
   }
+}
+
+class _HotSearchChips extends StatelessWidget {
+  const _HotSearchChips({required this.words, required this.onSelected});
+
+  final List<String> words;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        '热门搜索',
+        style: TextStyle(
+          fontSize: 12,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final word in words)
+            ActionChip(label: Text(word), onPressed: () => onSelected(word)),
+        ],
+      ),
+    ],
+  );
 }
 
 Future<String?> _promptPlaylistName(
@@ -512,14 +584,12 @@ class MusicPlaylistPage extends StatelessWidget {
     );
     if (!context.mounted) return;
     if (session.error != null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
       return;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
   }
 
   @override
@@ -549,9 +619,35 @@ class MusicPlaylistPage extends StatelessWidget {
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  itemCount: songs.length,
+                  itemCount: songs.length + 1,
                   itemBuilder: (context, index) {
-                    final song = songs[index];
+                    if (index == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${songs.length} 首',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            FilledButton.icon(
+                              onPressed: () =>
+                                  unawaited(_play(context, songs.first, songs)),
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              label: const Text('播放全部'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    final song = songs[index - 1];
                     return MusicSongListTile(
                       song: song,
                       onTap: () => unawaited(_play(context, song, songs)),
@@ -581,7 +677,9 @@ class _MusicMiniBar extends StatelessWidget {
         if (song == null) return const SizedBox.shrink();
         final total = session.duration.inMilliseconds;
         final value = total > 0
-            ? (session.position.inMilliseconds / total).clamp(0.0, 1.0).toDouble()
+            ? (session.position.inMilliseconds / total)
+                  .clamp(0.0, 1.0)
+                  .toDouble()
             : null;
         return Material(
           color: colors.surfaceContainer,

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -41,9 +42,11 @@ const (
 var lxMusicShimProgram = goja.MustCompile("lx-music-shim", lxMusicShim, true)
 
 const lxMusicShim = `// 落雪音乐（LX Music）自定义音源兼容层：在 goja 内提供 globalThis.lx。
-// 音源脚本只负责 musicUrl/lyric/pic 解析，搜索与歌单由应用侧平台接口完成，
-// 与落雪本体分工一致。网络走宿主 __lxFetch（公网标准端口策略），
-// 定时器走宿主泵，加密走宿主原语。脚本原文不做变换直接求值。
+// 以糖果 APK 提取的 shim 为基础，并对照 lx-music-mobile 的
+// user-api-preload.js 补齐官方 2.x 的事件 Promise / inited.sources 对象 /
+// binary 响应等行为。音源脚本只负责 musicUrl/lyric/pic 解析，搜索与歌单由
+// 应用侧平台接口完成，与落雪本体分工一致。网络走宿主 __lxFetch，定时器走
+// 宿主泵，加密走宿主原语。脚本原文不做变换直接求值。
 
 function __lxStr(value) {
   return value === undefined || value === null ? "" : String(value);
@@ -193,6 +196,7 @@ globalThis.clearInterval = function (id) { host.__lxClearTimer(id); };
 function __lxRequest(url, options, callback) {
   if (typeof options === "function") { callback = options; options = {}; }
   options = options || {};
+  const binary = options.binary === true;
   const headers = {};
   const rawHeaders = options.headers || {};
   for (const key of Object.keys(rawHeaders)) headers[key] = __lxStr(rawHeaders[key]);
@@ -215,6 +219,7 @@ function __lxRequest(url, options, callback) {
     url: __lxStr(url),
     headers: headers,
     body: body === undefined || body === null ? null : __lxBytes(body),
+    binary: binary,
     timeoutMs: Math.min(Math.max(Number(options.timeout) || 15000, 1000), 30000),
   }, function (result) {
     if (cancelled || typeof callback !== "function") return;
@@ -222,14 +227,16 @@ function __lxRequest(url, options, callback) {
     const text = host.utf8Decode(result.body);
     let parsed = text;
     try { parsed = JSON.parse(text); } catch (e) { /* 非 JSON 保持文本 */ }
+    const raw = new LxBuffer(result.body);
+    const value = binary ? raw : parsed;
     const resp = {
       statusCode: result.status,
       statusMessage: result.statusMessage || "",
       headers: result.headers || {},
-      body: parsed,
-      raw: new LxBuffer(result.body),
+      body: value,
+      raw: raw,
     };
-    callback(null, resp, parsed);
+    callback(null, resp, value);
   });
   return function () { cancelled = true; };
 }
@@ -263,15 +270,26 @@ globalThis.lx = {
   request: __lxRequest,
   send: function (eventName, data) {
     if (eventName === "inited") {
+      if (__lxState.inited) return Promise.reject(new Error("Script is inited"));
       __lxState.inited = data || {};
       const waiters = __lxState.initWaiters.splice(0);
       for (const resolve of waiters) resolve(__lxState.inited);
+      return Promise.resolve();
     } else if (eventName === "updateAlert") {
+      if (__lxState.updateAlert) {
+        return Promise.reject(new Error("The update alert can only be called once."));
+      }
       __lxState.updateAlert = data || null;
+      return Promise.resolve();
     }
+    return Promise.reject(new Error("The event is not supported: " + eventName));
   },
   on: function (eventName, handler) {
-    if (eventName === "request") __lxState.handler = handler;
+    if (eventName === "request") {
+      __lxState.handler = handler;
+      return Promise.resolve();
+    }
+    return Promise.reject(new Error("The event is not supported: " + eventName));
   },
   utils: {
     crypto: {
@@ -518,6 +536,7 @@ func (m *lxMusicEngine) buildInstance(sourceID, hash, script string) (*lxMusicIn
 		info[key] = value
 	}
 	info["id"] = sourceID
+	info["rawScript"] = script
 	host := vm.NewObject()
 	if err := lxInstallHost(vm, host, m, info); err != nil {
 		return nil, err
@@ -769,7 +788,10 @@ func (m *lxMusicEngine) fetch(vm *goja.Runtime, request, callback goja.Value) (g
 		req.Header.Set(key, value)
 	}
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", "Mozilla/5.0 (guoapp music)")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36")
+	}
+	if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/json")
 	}
 	client := http.DefaultClient
 	if m.owner != nil && m.owner.downloader != nil && m.owner.downloader.client != nil {
@@ -879,15 +901,20 @@ func lxAesEncrypt(data []byte, mode string, key, iv []byte) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("AES 密钥长度无效")
 	}
-	padded := modulePadPKCS7(data, block.BlockSize())
 	lower := strings.ToLower(mode)
 	if strings.Contains(lower, "ecb") {
-		out := append([]byte(nil), padded...)
+		// 官方落雪移动端用 AES/ECB/NoPadding，脚本自己补块；这里不能擅自补
+		// PKCS#7，否则密文与官方宿主、源站解密的预期不一致。
+		if len(data)%block.BlockSize() != 0 {
+			return nil, errors.New("AES ECB 数据长度必须是块大小的整数倍")
+		}
+		out := append([]byte(nil), data...)
 		for offset := 0; offset < len(out); offset += block.BlockSize() {
 			block.Encrypt(out[offset:offset+block.BlockSize()], out[offset:offset+block.BlockSize()])
 		}
 		return out, nil
 	}
+	padded := modulePadPKCS7(data, block.BlockSize())
 	if len(iv) != block.BlockSize() {
 		return nil, errors.New("AES 向量长度无效")
 	}
@@ -904,11 +931,11 @@ func lxRSAEncrypt(data []byte, keyText string) ([]byte, error) {
 	if block, _ := pem.Decode([]byte(trimmed)); block != nil {
 		if public, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
 			if rsaKey, ok := public.(*rsa.PublicKey); ok {
-				return rsa.EncryptPKCS1v15(rand.Reader, rsaKey, data)
+				return lxRSAEncryptRaw(rsaKey, data)
 			}
 		}
 		if rsaKey, err := x509.ParsePKCS1PublicKey(block.Bytes); err == nil {
-			return rsa.EncryptPKCS1v15(rand.Reader, rsaKey, data)
+			return lxRSAEncryptRaw(rsaKey, data)
 		}
 		return nil, errors.New("RSA 公钥格式无效")
 	}
@@ -918,11 +945,34 @@ func lxRSAEncrypt(data []byte, keyText string) ([]byte, error) {
 	}
 	if public, err := x509.ParsePKIXPublicKey(der); err == nil {
 		if rsaKey, ok := public.(*rsa.PublicKey); ok {
-			return rsa.EncryptPKCS1v15(rand.Reader, rsaKey, data)
+			return lxRSAEncryptRaw(rsaKey, data)
 		}
 	}
 	if rsaKey, err := x509.ParsePKCS1PublicKey(der); err == nil {
-		return rsa.EncryptPKCS1v15(rand.Reader, rsaKey, data)
+		return lxRSAEncryptRaw(rsaKey, data)
 	}
 	return nil, errors.New("RSA 公钥格式无效")
+}
+
+// 官方移动端 preload 使用的是 RSA/ECB/NoPadding：脚本传入的数据可能已经
+// 按模长补齐。这里按同样的裸 RSA 方式加密，短数据左侧补 0，避免 PKCS#1 v1.5
+// 填充导致与落雪宿主产生完全不同的密文。
+func lxRSAEncryptRaw(public *rsa.PublicKey, data []byte) ([]byte, error) {
+	if public == nil || public.N == nil {
+		return nil, errors.New("RSA 公钥格式无效")
+	}
+	size := (public.N.BitLen() + 7) / 8
+	if len(data) > size {
+		return nil, errors.New("RSA 明文过长")
+	}
+	block := make([]byte, size)
+	copy(block[size-len(data):], data)
+	encrypted := new(big.Int).Exp(
+		new(big.Int).SetBytes(block),
+		big.NewInt(int64(public.E)),
+		public.N,
+	).Bytes()
+	out := make([]byte, size)
+	copy(out[size-len(encrypted):], encrypted)
+	return out, nil
 }

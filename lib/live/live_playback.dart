@@ -6,6 +6,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core_bridge.dart';
+import '../local_store.dart';
+import '../media_engine.dart';
+import '../player_setup.dart';
 import '../playback_session.dart' show videoDisplaySize;
 import 'live_models.dart';
 import 'live_repository.dart';
@@ -13,7 +16,7 @@ import 'live_sources.dart';
 
 /// 直播播放状态：频道列表页的顶部预览与全屏播放页共用同一实例，换台不重建引擎。
 class LivePlaybackController extends ChangeNotifier {
-  LivePlaybackController({required this.repository});
+  LivePlaybackController({required this.repository, this.owner});
 
   static const maxRetries = 3;
   static const _reconnectDelay = Duration(seconds: 2);
@@ -23,6 +26,7 @@ class LivePlaybackController extends ChangeNotifier {
   static const _stallTimeout = Duration(seconds: 15);
 
   final LiveRepository repository;
+  final LocalStore? owner;
 
   final _subscriptions = <StreamSubscription<dynamic>>[];
   Timer? _reconnect;
@@ -70,7 +74,8 @@ class LivePlaybackController extends ChangeNotifier {
 
   void _ensurePlayer() {
     if (_player != null || _disposed) return;
-    final player = Player();
+    MediaEngine.ensureMediaEngineSync();
+    final player = createMpvPlayer();
     _player = player;
     // 直播流对 mpv 是非可寻址（non-seekable）源，demuxer 打开时会在 OSD/日志里
     // 打印 “not seekable”。设为 yes 后用缓存强行可寻址，也支持直播内拖动。
@@ -192,6 +197,11 @@ class LivePlaybackController extends ChangeNotifier {
       final plan = await _resolve(source, channel);
       if (_disposed || token != _generation) return;
       _frames = false;
+      final preferences = owner?.playbackPreferences;
+      if (preferences != null) {
+        await applyMpvPlaybackSettings(player, preferences);
+      }
+      if (_disposed || token != _generation) return;
       await _applyUserAgent(plan.headers);
       await player.open(
         Media(
@@ -314,9 +324,7 @@ class LivePlaybackController extends ChangeNotifier {
     if (!unplayable) return message;
     // 多线路时重连会换线，可以承诺「正在尝试其他线路」；单线路没有后备可换，
     // 多半是设备不支持这种流格式（如缺少 rtmp demuxer），要说清这一点。
-    return routeCount > 1
-        ? '当前线路无法播放，正在尝试其他线路'
-        : '这台设备无法播放该直播流，可换个频道或换台设备试试';
+    return routeCount > 1 ? '当前线路无法播放，正在尝试其他线路' : '这台设备无法播放该直播流，可换个频道或换台设备试试';
   }
 
   void _scheduleReconnect() {

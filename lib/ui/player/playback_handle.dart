@@ -3,34 +3,13 @@ import 'dart:io';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../../android_exo_player.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../media_engine.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-
-Player _mpvPlayer() => Player(
-  configuration: const PlayerConfiguration(
-    bufferSize: 32 * 1024 * 1024,
-    logLevel: MPVLogLevel.error,
-  ),
-);
-
-/// Android ExoPlayer 内核。单实例队列无感连播由 Kotlin 侧维护，
-/// Dart 只负责把播放列表喂进去。
-Player _exoPlayer({required bool software, required bool lowMemory}) {
-  final configuration = const PlayerConfiguration();
-  return Player(
-    configuration: configuration,
-    platformPlayer: AndroidExoPlayer(
-      configuration: configuration,
-      software: software,
-      lowMemory: lowMemory,
-    ),
-  );
-}
+import '../../player_setup.dart';
 
 class PlaybackHandle {
   PlaybackHandle({
@@ -56,17 +35,17 @@ class PlaybackHandle {
     final Player Function()? standbyFactory;
     if (useExoPlayer) {
       // ExoPlayer 自己维护接下来的两集队列，不需要另起待机播放器。
-      main = _exoPlayer(
+      main = _newExoPlayer(
         software: decoder == TelevisionDecoder.software,
         lowMemory: television,
       );
       standby = null;
       standbyFactory = null;
     } else {
-      main = _mpv(decoder);
-      standby = preopen ? _mpv(decoder) : null;
+      main = _newMpvPlayer();
+      standby = preopen ? _newMpvPlayer() : null;
       // 第二台待机播放器：当前集之后预开两集，切集时直接换机播放。
-      standbyFactory = preopen ? () => _mpv(decoder) : null;
+      standbyFactory = preopen ? _newMpvPlayer : null;
     }
     session = PlaybackSession(
       repository: repository,
@@ -76,7 +55,7 @@ class PlaybackHandle {
       standby: standby,
       standbyFactory: standbyFactory,
       // ExoPlayer 打不开时自动回退 mpv，用户无感（#144）。
-      nativeFallback: useExoPlayer ? () => _mpv(decoder) : null,
+      nativeFallback: useExoPlayer ? _newMpvPlayer : null,
       index: index,
       position: position,
       autoplay: autoplay,
@@ -90,17 +69,27 @@ class PlaybackHandle {
   late final PlaybackSession session;
   final _videos = <Player, VideoController>{};
 
-  VideoController video(Player player) =>
-      _videos[player] ??= VideoController(player);
+  VideoController _controllerFor(Player player) =>
+      _videos[player] ??= VideoController(
+        player,
+        configuration: const VideoControllerConfiguration(
+          enableHardwareAcceleration: true,
+        ),
+      );
 
-  Player _mpv(TelevisionDecoder decoder) {
-    final player = _mpvPlayer();
-    final configuration = VideoControllerConfiguration(
-      enableHardwareAcceleration: true,
-    );
-    _videos[player] = VideoController(player, configuration: configuration);
+  Player _newMpvPlayer() {
+    final player = createMpvPlayer();
+    _controllerFor(player);
     return player;
   }
+
+  Player _newExoPlayer({required bool software, required bool lowMemory}) {
+    final player = createExoPlayer(software: software, lowMemory: lowMemory);
+    _controllerFor(player);
+    return player;
+  }
+
+  VideoController video(Player player) => _controllerFor(player);
 
   void dispose() => session.dispose();
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:duanju_app/music/music_models.dart';
+import 'package:duanju_app/music/lx_music.dart';
 import 'package:duanju_app/music/music_search.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -42,6 +43,14 @@ lx.on('request', () => null);
 
   test('QQ 音乐搜索结果解析', () async {
     final client = MockClient((request) async {
+      if (request.url.host == 'u.y.qq.com') {
+        // 新签名接口异常时，服务应回退到旧搜索接口。
+        return http.Response(
+          jsonEncode({'code': 0}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
       expect(request.url.host, 'c.y.qq.com');
       return http.Response(
         jsonEncode({
@@ -91,5 +100,146 @@ lx.on('request', () => null);
       service.search(MusicPlatform.kg, '晴天'),
       throwsA(isA<MusicSearchFailure>()),
     );
+  });
+  test('落雪 inited.sources 对象与数组两种格式都能识别', () {
+    expect(
+      LxMusicService.supportedFromInit({
+        'inited': {
+          'sources': {
+            'kw': {
+              'type': 'music',
+              'actions': ['musicUrl'],
+              'qualitys': ['128k'],
+            },
+            'tx': {
+              'type': 'music',
+              'actions': ['musicUrl'],
+            },
+            'video': {'type': 'video', 'actions': []},
+          },
+        },
+      }),
+      ['kw', 'tx'],
+    );
+    expect(
+      LxMusicService.supportedFromInit({
+        'inited': {
+          'sources': ['kw', ' tx '],
+        },
+      }),
+      ['kw', 'tx'],
+    );
+  });
+
+  test('咪咕搜索解析并补齐时长', () async {
+    final client = MockClient((request) async {
+      expect(request.url.host, 'jadeite.migu.cn');
+      expect(request.headers['sign'], isNotEmpty);
+      return http.Response(
+        jsonEncode({
+          'code': '000000',
+          'songResultData': {
+            'resultList': [
+              [
+                {
+                  'songId': '1140505222',
+                  'copyrightId': '60054704965',
+                  'name': '圣诞星',
+                  'singerList': [
+                    {'name': '周杰伦'},
+                  ],
+                  'album': '圣诞星',
+                  'albumId': '1',
+                  'duration': 182,
+                  'img3': '/data/oss/cover.webp',
+                },
+              ],
+            ],
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final service = MusicSearchService(client);
+    final songs = await service.search(MusicPlatform.mg, '圣诞星', limit: 5);
+    expect(songs, hasLength(1));
+    expect(songs.single.name, '圣诞星');
+    expect(songs.single.durationMs, 182000);
+    expect(
+      songs.single.cover,
+      'https://d.musicapp.migu.cn/data/oss/cover.webp',
+    );
+    expect(songs.single.musicInfo['copyrightId'], '60054704965');
+  });
+
+  test('QQ 音乐搜索使用签名接口', () async {
+    final client = MockClient((request) async {
+      expect(request.url.host, 'u.y.qq.com');
+      expect(request.url.path, '/cgi-bin/musics.fcg');
+      expect(request.url.queryParameters['sign'], startsWith('zzc'));
+      return http.Response(
+        jsonEncode({
+          'code': 0,
+          'music.search.SearchCgiService': {
+            'code': 0,
+            'data': {
+              'body': {
+                'song': {
+                  'list': [
+                    {
+                      'mid': '002eDlpu4U223F',
+                      'id': 214920523,
+                      'title': '溯',
+                      'singer': [
+                        {'mid': '004569pS4AaBj8', 'name': 'CORSAK胡梦周'},
+                      ],
+                      'album': {
+                        'mid': '002yOiJ347ly2o',
+                        'id': 4217864,
+                        'name': '溯',
+                      },
+                      'interval': 192,
+                      'file': {'media_mid': '002eDlpu4U223F'},
+                    },
+                  ],
+                },
+              },
+              'meta': {'sum': 1},
+            },
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final service = MusicSearchService(client);
+    final songs = await service.search(MusicPlatform.tx, '溯', limit: 5);
+    expect(songs, hasLength(1));
+    expect(songs.single.name, '溯');
+    expect(songs.single.musicInfo['songmid'], '002eDlpu4U223F');
+    expect(songs.single.musicInfo['strMediaMid'], '002eDlpu4U223F');
+    expect(songs.single.durationMs, 192000);
+  });
+  test('网易云热门搜索词解析', () async {
+    final client = MockClient((request) async {
+      expect(request.url.host, 'music.163.com');
+      expect(request.url.path, '/api/search/chart/detail');
+      return http.Response(
+        jsonEncode({
+          'code': 200,
+          'data': {
+            'itemList': [
+              {'searchWord': '晴天'},
+              {'searchWord': '七里香'},
+            ],
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final service = MusicSearchService(client);
+    expect(await service.hotSearches(MusicPlatform.wy), ['晴天', '七里香']);
   });
 }

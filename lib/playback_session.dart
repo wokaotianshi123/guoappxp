@@ -17,6 +17,7 @@ import 'media_controls.dart';
 import 'models.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
+import 'player_setup.dart';
 import 'playback_preloader.dart';
 import 'playback_warm_cache.dart';
 import 'playback_recovery.dart';
@@ -1220,40 +1221,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _configure(Player target, PlaybackPlan plan) async {
     final platform = target.platform;
     if (platform is! NativePlayer) return;
-    final decoder = store.playbackPreferences.televisionDecoder;
-    final hwdec = switch (decoder) {
-      TelevisionDecoder.software => 'no',
-      TelevisionDecoder.hardware when Platform.isAndroid => 'mediacodec-copy',
-      TelevisionDecoder.hardware when Platform.isIOS || Platform.isMacOS =>
-        'videotoolbox-copy',
-      _ when Platform.isWindows => 'd3d11va',
-      _ when Platform.isAndroid => 'auto-safe',
-      _ when Platform.isMacOS => 'auto-safe',
-      _ => null,
-    };
-    if (hwdec != null) await platform.setProperty('hwdec', hwdec);
-    if (Platform.isAndroid) {
-      await platform.setProperty('hwdec-codecs', 'all');
-      await platform.setProperty('vd-lavc-skiploopfilter', 'nonkey');
-      await platform.setProperty('vd-lavc-threads', '4');
-      await platform.setProperty('vd-lavc-fast', 'yes');
-      await platform.setProperty('video-sync', 'audio');
-      await platform.setProperty('framedrop', 'vo');
-      // 「硬解（修正偏蓝）」已移除，不再挂色度交换着色器（#144、#240、#244）。
-      await platform.setProperty('glsl-shaders', '');
-    }
-    // 60 帧补帧来自糖果的开关：让 mpv 按 60fps 显示节奏做帧插值。
-    // 关掉时显式回到音频同步，避免上次用完留在 display-resample。
-    if (store.playbackPreferences.frameInterpolation) {
-      await platform.setProperty('video-sync', 'display-resample');
-      await platform.setProperty('interpolation', 'yes');
-      await platform.setProperty('tscale', 'oversample');
-      await platform.setProperty('display-fps-override', '60');
-    } else {
-      await platform.setProperty('video-sync', 'audio');
-      await platform.setProperty('interpolation', 'no');
-      await platform.setProperty('display-fps-override', '0');
-    }
+    await applyMpvPlaybackSettings(target, store.playbackPreferences);
     await platform.setProperty(
       'demuxer-lavf-o',
       [

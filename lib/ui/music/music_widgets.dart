@@ -115,3 +115,89 @@ class MusicSongListTile extends StatelessWidget {
     );
   }
 }
+
+/// 内置歌单 / 排行榜条目。封面较大、信息密度比普通列表低一点，方便手机上浏览。
+class MusicCollectionTile extends StatelessWidget {
+  const MusicCollectionTile({
+    super.key,
+    required this.collection,
+    required this.onTap,
+  });
+
+  final MusicCollectionInfo collection;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final details = <String>[
+      if (collection.author.isNotEmpty) collection.author,
+      if (collection.trackCount > 0) '${collection.trackCount} 首',
+      if (collection.playCount.isNotEmpty) collection.playCount,
+      if (collection.updateFrequency.isNotEmpty) collection.updateFrequency,
+    ];
+    final subtitle = details.join(' · ');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              MusicArtwork(url: collection.cover, size: 68, radius: 10),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      collection.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    if (collection.description.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        collection.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant.withValues(alpha: .8),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: colors.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

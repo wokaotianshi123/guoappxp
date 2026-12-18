@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core_bridge.dart';
 import '../../local_store.dart';
@@ -40,9 +41,8 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _importScript(String script, {String? fileName}) async {
@@ -59,7 +59,10 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
     try {
       final parsed = LxMusicSource.parse(
         text,
-        fallbackName: fileName?.replaceFirst(RegExp(r'\.js$', caseSensitive: false), ''),
+        fallbackName: fileName?.replaceFirst(
+          RegExp(r'\.js$', caseSensitive: false),
+          '',
+        ),
         importedAt: DateTime.now().millisecondsSinceEpoch,
       );
       final service = LxMusicService(_repository);
@@ -105,6 +108,50 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
     );
     if (!mounted || script == null) return;
     await _importScript(script);
+  }
+
+  Future<void> _link() async {
+    if (_busy) return;
+    final url = await showDialog<String>(
+      context: context,
+      builder: (_) => const _LinkMusicScriptDialog(),
+    );
+    if (!mounted || url == null) return;
+    final text = url.trim();
+    final uri = Uri.tryParse(text);
+    if (uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      _toast('请输入有效的 http(s) 链接');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final response = await http
+          .get(
+            uri,
+            headers: const {
+              'Accept': 'application/javascript,text/javascript,*/*',
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+                  '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError('链接返回 HTTP ${response.statusCode}');
+      }
+      if (response.bodyBytes.length > 4 * 1024 * 1024) {
+        throw StateError('链接返回的内容超过 4MB');
+      }
+      final script = utf8.decode(response.bodyBytes, allowMalformed: true);
+      final name = uri.pathSegments.isEmpty ? null : uri.pathSegments.last;
+      await _importScript(script, fileName: name);
+    } catch (error) {
+      _toast('链接导入失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _remove(LxMusicSource source) async {
@@ -160,7 +207,7 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
                     spacing: 8,
                     children: [
                       const Text(
-                        '兼容落雪音乐（LX Music）自定义音源脚本。脚本可访问任意公网网站，请只导入你信任的来源。',
+                        '兼容落雪音乐（LX Music）2.x 自定义音源脚本。脚本可访问任意公网网站，请只导入你信任的来源。',
                         style: TextStyle(fontSize: 13, height: 1.4),
                       ),
                       Text(
@@ -192,6 +239,11 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
                       icon: const Icon(Icons.edit_note_rounded),
                       label: const Text('粘贴脚本'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _link,
+                      icon: const Icon(Icons.link_rounded),
+                      label: const Text('从链接导入'),
+                    ),
                     if (_busy)
                       const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),
@@ -204,17 +256,14 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
                   ],
                 )
               else
-                const Text(
-                  '仅管理员可导入音源',
-                  style: TextStyle(fontSize: 12),
-                ),
+                const Text('仅管理员可导入音源', style: TextStyle(fontSize: 12)),
               const SizedBox(height: 12),
               if (sources.isEmpty)
                 const SizedBox(
                   height: 260,
                   child: StatusView(
                     title: '还没有音源脚本',
-                    message: '点击上方按钮导入落雪音源脚本（.js），再搜索播放。',
+                    message: '导入落雪音源脚本（.js 文件、粘贴或链接）后即可解析播放地址。',
                     icon: Icons.library_music_outlined,
                   ),
                 )
@@ -241,9 +290,11 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
                         [
                           if (source.description.isNotEmpty) source.description,
                           '平台：${source.platformsLabel}',
-                          if (source.version.isNotEmpty || source.author.isNotEmpty)
+                          if (source.version.isNotEmpty ||
+                              source.author.isNotEmpty)
                             [
-                              if (source.version.isNotEmpty) 'v${source.version}',
+                              if (source.version.isNotEmpty)
+                                'v${source.version}',
                               if (source.author.isNotEmpty) source.author,
                             ].join(' · '),
                         ].join('\n'),
@@ -277,7 +328,8 @@ class _PasteMusicScriptDialog extends StatefulWidget {
   const _PasteMusicScriptDialog();
 
   @override
-  State<_PasteMusicScriptDialog> createState() => _PasteMusicScriptDialogState();
+  State<_PasteMusicScriptDialog> createState() =>
+      _PasteMusicScriptDialogState();
 }
 
 class _PasteMusicScriptDialogState extends State<_PasteMusicScriptDialog> {
@@ -298,10 +350,7 @@ class _PasteMusicScriptDialogState extends State<_PasteMusicScriptDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '把落雪音源脚本全文粘贴到这里',
-            style: TextStyle(fontSize: 12),
-          ),
+          const Text('把落雪音源脚本全文粘贴到这里', style: TextStyle(fontSize: 12)),
           const SizedBox(height: 10),
           TextField(
             controller: _controller,
@@ -331,6 +380,74 @@ class _PasteMusicScriptDialogState extends State<_PasteMusicScriptDialog> {
           onPressed: () => Navigator.pop(context, _controller.text),
           child: const Text('导入'),
         ),
+      ),
+    ],
+  );
+}
+
+class _LinkMusicScriptDialog extends StatefulWidget {
+  const _LinkMusicScriptDialog();
+
+  @override
+  State<_LinkMusicScriptDialog> createState() => _LinkMusicScriptDialogState();
+}
+
+class _LinkMusicScriptDialogState extends State<_LinkMusicScriptDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _controller.text.trim();
+    if (value.isEmpty) return;
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('链接导入音源'),
+    content: SizedBox(
+      width: 560,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '填写直接返回落雪音源脚本全文（.js）的链接，例如 GitHub raw 或自建文件地址。',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              hintText: 'https://example.com/music-source.js',
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text('下载后会先校验脚本能否初始化，失败不会保存。', style: TextStyle(fontSize: 11)),
+        ],
+      ),
+    ),
+    actions: [
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+      ),
+      FocusRing(
+        radius: 20,
+        child: FilledButton(onPressed: _submit, child: const Text('导入')),
       ),
     ],
   );

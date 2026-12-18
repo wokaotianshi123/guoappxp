@@ -25,10 +25,12 @@ class LivePage extends StatefulWidget {
     super.key,
     required this.repository,
     required this.store,
+    this.owner,
     this.greenMode = false,
   });
   final LiveRepository repository;
   final LiveStore store;
+  final LocalStore? owner;
   final bool greenMode;
 
   @override
@@ -243,6 +245,7 @@ class _LivePageState extends State<LivePage> {
         builder: (_) => LivePlayerPage(
           repository: widget.repository,
           store: widget.store,
+          owner: widget.owner,
           source: source,
           channels: channels,
           index: channels.indexOf(channel),
@@ -502,9 +505,7 @@ class _LivePageState extends State<LivePage> {
         return _ChannelTile(
           channel: channel,
           onTap: () => unawaited(
-            isSearch
-                ? _openChannel(channel, channels)
-                : _open(index),
+            isSearch ? _openChannel(channel, channels) : _open(index),
           ),
         );
       },
@@ -767,6 +768,7 @@ Future<void> openLive(
     builder: (_) => LivePage(
       repository: sharedLiveRepository(),
       store: liveStoreFor(store),
+      owner: store,
       greenMode: greenMode,
     ),
   ),
