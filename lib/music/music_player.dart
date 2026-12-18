@@ -26,9 +26,7 @@ class MusicLyricLine {
 
 List<MusicLyricLine> parseLrc(String source) {
   final lines = <MusicLyricLine>[];
-  final tag = RegExp(
-    r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]',
-  );
+  final tag = RegExp(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
   for (final raw in source.split(RegExp(r'\r?\n'))) {
     final matches = tag.allMatches(raw);
     if (matches.isEmpty) continue;
@@ -97,12 +95,27 @@ class MusicPlayerSession extends ChangeNotifier {
   Duration duration = Duration.zero;
   MusicPlayMode playMode = MusicPlayMode.listLoop;
 
-  String get cover => coverOverride.isNotEmpty
-      ? coverOverride
-      : (current?.cover ?? '');
+  /// 用户选择的优先音质。未选择的音源或不支持的歌曲会在解析时自动降级。
+  String _quality = '128k';
+  String get quality => _quality;
+
+  List<String> get availableQualities {
+    final store = _store;
+    final song = current;
+    if (store == null || song == null) {
+      return List<String>.of(musicQualityOrder);
+    }
+    return LxMusicService.availableQualities(store.lxSources, song.platform);
+  }
+
+  String get cover =>
+      coverOverride.isNotEmpty ? coverOverride : (current?.cover ?? '');
 
   /// 当前播放所属的听歌数据，供播放页保存到歌单。
   MusicStore? get activeStore => _store;
+
+  /// 当前播放所用的仓库，供播放页发起下载。
+  AppRepository? get activeRepository => _repository;
 
   int get lyricIndex {
     if (lyrics.isEmpty) return -1;
@@ -172,10 +185,12 @@ class MusicPlayerSession extends ChangeNotifier {
       target = 0;
     }
     if (!identical(_repository, repository) || _lx == null) {
+      _lx?.dispose();
       _lx = LxMusicService(repository);
     }
     _repository = repository;
     _store = store;
+    _quality = store.musicQuality;
     this.queue = list;
     index = target;
     if (current?.id == song.id && ready) {
@@ -186,14 +201,14 @@ class MusicPlayerSession extends ChangeNotifier {
     await _open(song);
   }
 
-  Future<void> _open(MusicSong song) async {
+  Future<void> _open(MusicSong song, {Duration? startAt, bool? play}) async {
     final generation = ++_generation;
     _handledEnd = true;
     current = song;
     ready = false;
     loading = true;
     error = null;
-    position = Duration.zero;
+    position = startAt ?? Duration.zero;
     duration = Duration(milliseconds: song.durationMs);
     lyrics = const [];
     currentSourceName = '';
@@ -210,6 +225,7 @@ class MusicPlayerSession extends ChangeNotifier {
       final resolution = await lx.resolveStream(
         sources: store.lxSources,
         song: song,
+        quality: _quality,
       );
       if (generation != _generation) return;
       final stream = resolution.stream;
@@ -218,8 +234,13 @@ class MusicPlayerSession extends ChangeNotifier {
           stream.url,
           httpHeaders: stream.headers.isEmpty ? null : stream.headers,
         ),
+        play: play ?? true,
       );
       if (generation != _generation) return;
+      if (startAt != null && startAt > Duration.zero) {
+        await player.seek(startAt);
+        if (generation != _generation) return;
+      }
       loading = false;
       ready = true;
       _handledEnd = false;
@@ -245,7 +266,11 @@ class MusicPlayerSession extends ChangeNotifier {
     if (lx == null) return;
     if (song.cover.isEmpty) {
       try {
-        final picture = await lx.picture(source: source, song: song);
+        final picture = await lx.picture(
+          source: source,
+          song: song,
+          quality: _quality,
+        );
         if (generation == _generation && picture.isNotEmpty) {
           coverOverride = picture;
           notifyListeners();
@@ -255,13 +280,29 @@ class MusicPlayerSession extends ChangeNotifier {
       }
     }
     try {
-      final text = await lx.lyric(source: source, song: song);
+      final text = await lx.lyric(
+        source: source,
+        song: song,
+        quality: _quality,
+      );
       if (generation != _generation) return;
       lyrics = parseLrc(text);
       notifyListeners();
     } catch (_) {
       // 歌词失败只显示「暂无歌词」。
     }
+  }
+
+  Future<void> setQuality(String value) async {
+    if (!musicQualityOrder.contains(value) || value == _quality) return;
+    final song = current;
+    final wasPlaying = _player?.state.playing ?? false;
+    final at = position;
+    _quality = value;
+    await _store?.setMusicQuality(value);
+    notifyListeners();
+    if (song == null) return;
+    await _open(song, startAt: at, play: wasPlaying);
   }
 
   Future<void> toggle() async {

@@ -9,6 +9,7 @@ import '../../music/music_player.dart';
 import '../../music/music_store.dart';
 import '../widgets/status_view.dart';
 import 'music_actions.dart';
+import 'music_download_ui.dart';
 import 'music_player_page.dart';
 import 'music_widgets.dart';
 
@@ -543,7 +544,23 @@ class _MusicCollectionPageState extends State<MusicCollectionPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.collection.name)),
+      appBar: AppBar(
+        title: Text(widget.collection.name),
+        actions: [
+          IconButton(
+            tooltip: '批量下载',
+            onPressed: _songs.isEmpty
+                ? null
+                : () => openMusicDownloadPicker(
+                    context,
+                    repository: widget.repository,
+                    store: widget.store,
+                    songs: _songs,
+                  ),
+            icon: const Icon(Icons.download_for_offline_outlined),
+          ),
+        ],
+      ),
       body: _buildBody(),
     );
   }

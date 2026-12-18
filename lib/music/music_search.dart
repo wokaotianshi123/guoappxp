@@ -55,6 +55,313 @@ class MusicSearchService {
     }
   }
 
+  /// 所有平台一起搜歌曲。单个平台失败不影响其他平台；全部失败才抛错。
+  Future<List<MusicSong>> searchAll(String query, {int limit = 20}) async {
+    final text = query.trim();
+    if (text.isEmpty) return const [];
+    var failed = 0;
+    final groups = await Future.wait(
+      MusicPlatform.values.map((platform) async {
+        try {
+          return await search(platform, text, limit: limit);
+        } catch (_) {
+          failed++;
+          return <MusicSong>[];
+        }
+      }),
+    );
+    if (failed == MusicPlatform.values.length) {
+      throw MusicSearchFailure('所有平台搜索失败');
+    }
+    return _interleave(groups);
+  }
+
+  Future<List<MusicCollectionInfo>> searchPlaylists(
+    MusicPlatform platform,
+    String query, {
+    int limit = 20,
+  }) async {
+    final text = query.trim();
+    if (text.isEmpty) return const [];
+    final count = limit.clamp(1, 50);
+    try {
+      return switch (platform) {
+        MusicPlatform.tx => await _txPlaylists(text, count),
+        MusicPlatform.kg => await _kgPlaylists(text, count),
+        MusicPlatform.kw => await _kwPlaylists(text, count),
+        MusicPlatform.wy => await _wyPlaylists(text, count),
+        MusicPlatform.mg => await _mgPlaylists(text, count),
+      };
+    } on MusicSearchFailure {
+      rethrow;
+    } catch (error) {
+      throw MusicSearchFailure('歌单搜索失败：$error');
+    }
+  }
+
+  Future<List<MusicCollectionInfo>> searchPlaylistsAll(
+    String query, {
+    int limit = 20,
+  }) async {
+    final text = query.trim();
+    if (text.isEmpty) return const [];
+    var failed = 0;
+    final groups = await Future.wait(
+      MusicPlatform.values.map((platform) async {
+        try {
+          return await searchPlaylists(platform, text, limit: limit);
+        } catch (_) {
+          failed++;
+          return <MusicCollectionInfo>[];
+        }
+      }),
+    );
+    if (failed == MusicPlatform.values.length) {
+      throw MusicSearchFailure('所有平台歌单搜索失败');
+    }
+    return _interleave(groups);
+  }
+
+  List<T> _interleave<T>(List<List<T>> groups) {
+    final out = <T>[];
+    var index = 0;
+    while (true) {
+      var added = false;
+      for (final group in groups) {
+        if (index >= group.length) continue;
+        out.add(group[index]);
+        added = true;
+      }
+      if (!added) break;
+      index++;
+    }
+    return out;
+  }
+
+  Future<List<MusicCollectionInfo>> _wyPlaylists(
+    String query,
+    int limit,
+  ) async {
+    final json = _map(
+      await _get(
+        Uri.https('music.163.com', '/api/search/get/web', {
+          's': query,
+          'type': '1000',
+          'offset': '0',
+          'total': 'true',
+          'limit': '$limit',
+        }),
+        {'Referer': 'https://music.163.com/'},
+      ),
+    );
+    if (json == null || _integer(json['code']) != 200) {
+      throw MusicSearchFailure('网易云歌单搜索失败');
+    }
+    final rows = _maps(_map(json['result'])?['playlists']);
+    return [
+      for (final row in rows)
+        if (_text(row['id']).isNotEmpty)
+          MusicCollectionInfo(
+            source: MusicPlatform.wy,
+            id: _text(row['id']),
+            name: _clean(row['name']),
+            kind: MusicCollectionKind.playlist,
+            cover: _text(row['coverImgUrl']),
+            author: _text(_map(row['creator'])?['nickname']),
+            description: _clean(row['description']),
+            trackCount: _integer(row['trackCount']),
+            playCount: formatMusicCount(row['playCount']),
+          ),
+    ];
+  }
+
+  Future<List<MusicCollectionInfo>> _kwPlaylists(
+    String query,
+    int limit,
+  ) async {
+    final uri = Uri.parse(
+      'https://search.kuwo.cn/r.s?all=${Uri.encodeQueryComponent(query)}'
+      '&pn=0&rn=$limit&rformat=json&encoding=utf8&ver=mbox'
+      '&vipver=MUSIC_8.7.7.0_BCS37&plat=pc&devid=28156413&ft=playlist'
+      '&pay=0&needliveshow=0',
+    );
+    final raw = await _getText(uri, {'Referer': 'https://www.kuwo.cn/'});
+    Object? decoded;
+    try {
+      final text = raw
+          .replaceAllMapped(
+            RegExp(
+              r"('(?=(,\s*')))|('(?=:))|((?<=([:,]\s*))')|((?<={)')|('(?=}))",
+            ),
+            (_) => '"',
+          )
+          .replaceAll(r"\'", "'");
+      decoded = jsonDecode(text);
+    } catch (_) {
+      throw MusicSearchFailure('酷我歌单搜索结果无法解析');
+    }
+    final json = _map(decoded);
+    if (json == null) throw MusicSearchFailure('酷我歌单搜索结果无法解析');
+    final rows = _maps(json['abslist']);
+    return [
+      for (final row in rows)
+        if (_text(row['playlistid'] ?? row['DC_TARGETID']).isNotEmpty)
+          MusicCollectionInfo(
+            source: MusicPlatform.kw,
+            id: _text(row['playlistid'] ?? row['DC_TARGETID']),
+            name: _clean(row['name']),
+            kind: MusicCollectionKind.playlist,
+            cover: _text(row['pic'] ?? row['hts_pic']),
+            author: _clean(row['nickname']),
+            description: _clean(row['intro']),
+            trackCount: _integer(row['songnum']),
+            playCount: formatMusicCount(row['playcnt']),
+          ),
+    ];
+  }
+
+  Future<List<MusicCollectionInfo>> _kgPlaylists(
+    String query,
+    int limit,
+  ) async {
+    final uri = Uri.parse(
+      'http://msearchretry.kugou.com/api/v3/search/special'
+      '?keyword=${Uri.encodeQueryComponent(query)}&page=1&pagesize=$limit'
+      '&showtype=10&filter=0&version=7910&sver=2',
+    );
+    final json = _map(await _get(uri, {'Referer': 'https://www.kugou.com/'}));
+    if (_integer(json?['errcode']) != 0) {
+      throw MusicSearchFailure('酷狗歌单搜索失败');
+    }
+    final rows = _maps(_map(json?['data'])?['info']);
+    return [
+      for (final row in rows)
+        if (_text(row['specialid']).isNotEmpty)
+          MusicCollectionInfo(
+            source: MusicPlatform.kg,
+            id: _text(row['specialid']),
+            name: _clean(row['specialname']),
+            kind: MusicCollectionKind.playlist,
+            cover: _text(row['imgurl'] ?? row['img']),
+            author: _clean(row['nickname']),
+            description: _clean(row['intro']),
+            trackCount: _integer(row['songcount']),
+            playCount: formatMusicCount(row['playcount']),
+          ),
+    ];
+  }
+
+  Future<List<MusicCollectionInfo>> _txPlaylists(
+    String query,
+    int limit,
+  ) async {
+    final uri = Uri.https(
+      'c.y.qq.com',
+      '/soso/fcgi-bin/client_music_search_songlist',
+      {
+        'page_no': '0',
+        'num_per_page': '$limit',
+        'format': 'json',
+        'query': query,
+        'remoteplace': 'txt.yqq.playlist',
+        'inCharset': 'utf8',
+        'outCharset': 'utf-8',
+      },
+    );
+    final json = _map(
+      await _get(uri, {
+        'Referer': 'https://y.qq.com/portal/search.html',
+        'User-Agent': 'Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)',
+      }),
+    );
+    if (_integer(json?['code']) != 0) {
+      throw MusicSearchFailure('QQ 音乐歌单搜索失败');
+    }
+    final rows = _maps(_map(json?['data'])?['list']);
+    return [
+      for (final row in rows)
+        if (_text(row['dissid']).isNotEmpty)
+          MusicCollectionInfo(
+            source: MusicPlatform.tx,
+            id: _text(row['dissid']),
+            name: _clean(row['dissname']),
+            kind: MusicCollectionKind.playlist,
+            cover: _text(row['imgurl']),
+            author: _clean(_map(row['creator'])?['name']),
+            description: _clean(row['introduction']),
+            trackCount: _integer(row['song_count']),
+            playCount: formatMusicCount(row['listennum']),
+          ),
+    ];
+  }
+
+  Future<List<MusicCollectionInfo>> _mgPlaylists(
+    String query,
+    int limit,
+  ) async {
+    final time = DateTime.now().millisecondsSinceEpoch.toString();
+    const deviceId = '963B7AA0D21511ED807EE5846EC87D20';
+    const signatureMd5 = '6cdc72a439cef99a3418d2a78aa28c73';
+    final sign = md5
+        .convert(
+          utf8.encode(
+            '$query${signatureMd5}yyapp2d16148780a1dcc7408e06336b98cfd50'
+            '$deviceId$time',
+          ),
+        )
+        .toString();
+    final uri = Uri.https(
+      'jadeite.migu.cn',
+      '/music_search/v3/search/searchAll',
+      {
+        'isCorrect': '1',
+        'isCopyright': '1',
+        'searchSwitch':
+            '{"song":0,"album":0,"singer":0,"tagSong":0,"mvSong":0,'
+            '"bestShow":0,"songlist":1,"lyricSong":0}',
+        'pageSize': '$limit',
+        'text': query,
+        'pageNo': '1',
+        'sort': '0',
+        'sid': 'USS',
+      },
+    );
+    final json = _map(
+      await _get(uri, {
+        'uiVersion': 'A_music_3.6.1',
+        'deviceId': deviceId,
+        'timestamp': time,
+        'sign': sign,
+        'channel': '0146921',
+        'User-Agent':
+            'Mozilla/5.0 (Linux; U; Android 11.0.0; zh-cn; MI 11 '
+            'Build/OPR1.170623.032) AppleWebKit/534.30 (KHTML, like Gecko) '
+            'Version/4.0 Mobile Safari/534.30',
+      }),
+    );
+    if (json == null || '${json['code']}' != '000000') {
+      throw MusicSearchFailure('咪咕歌单搜索失败');
+    }
+    final rows = _maps(_map(json['songListResultData'])?['result']);
+    return [
+      for (final row in rows)
+        if (_text(row['id']).isNotEmpty &&
+            (_text(row['resourceType']).isEmpty ||
+                _text(row['resourceType']) == '2021'))
+          MusicCollectionInfo(
+            source: MusicPlatform.mg,
+            id: _text(row['id']),
+            name: _clean(row['name']),
+            kind: MusicCollectionKind.playlist,
+            cover: _text(row['musicListPicUrl']),
+            author: _clean(row['userName']),
+            description: _clean(row['intro']),
+            trackCount: _integer(row['musicNum']),
+            playCount: formatMusicCount(row['playNum']),
+          ),
+    ];
+  }
+
   /// 平台热搜词。失败时返回空列表，搜索页只把它当输入建议，不影响搜索本身。
   Future<List<String>> hotSearches(MusicPlatform platform) async {
     try {
@@ -738,18 +1045,22 @@ class MusicSearchService {
   }
 
   Future<Object?> _get(Uri uri, Map<String, String> headers) async {
+    final text = await _getText(uri, headers);
+    try {
+      return jsonDecode(text);
+    } catch (_) {
+      throw MusicSearchFailure('${_host(uri)}返回的内容无法解析');
+    }
+  }
+
+  Future<String> _getText(Uri uri, Map<String, String> headers) async {
     final response = await _client
         .get(uri, headers: {'User-Agent': _ua, ...headers})
         .timeout(const Duration(seconds: 15));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MusicSearchFailure('${_host(uri)}返回 HTTP ${response.statusCode}');
     }
-    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-    try {
-      return jsonDecode(text);
-    } catch (_) {
-      throw MusicSearchFailure('${_host(uri)}返回的内容无法解析');
-    }
+    return utf8.decode(response.bodyBytes, allowMalformed: true);
   }
 
   String _host(Uri uri) => uri.host;
@@ -795,6 +1106,13 @@ class MusicSearchService {
     for (final entry in escaped.entries) {
       text = text.replaceAll(entry.key, entry.value);
     }
+    text = text.replaceAllMapped(RegExp(r'&#(x?[0-9A-Fa-f]+);'), (match) {
+      final raw = match.group(1)!;
+      final code = raw.startsWith('x') || raw.startsWith('X')
+          ? int.tryParse(raw.substring(1), radix: 16)
+          : int.tryParse(raw);
+      return code == null ? match.group(0)! : String.fromCharCode(code);
+    });
     return text.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 

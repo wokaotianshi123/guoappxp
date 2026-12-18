@@ -25,6 +25,20 @@ class MusicStore extends ChangeNotifier {
   List<MusicSong> get recent => List.unmodifiable(_recent);
   List<LxMusicSource> get lxSources => List.unmodifiable(_lxSources);
 
+  /// 听歌优先音质（128k / 320k / flac / flac24bit），在播放器和批量下载里
+  /// 都能重新选择；这里保存用户最后一次选定的播放音质。
+  String get musicQuality {
+    final value = preferences.getString('music.quality');
+    if (value != null && musicQualityOrder.contains(value)) return value;
+    return '128k';
+  }
+
+  Future<void> setMusicQuality(String value) async {
+    if (!musicQualityOrder.contains(value) || musicQuality == value) return;
+    await preferences.setString('music.quality', value);
+    notifyListeners();
+  }
+
   String _scope(String key) =>
       profileId == 'default' ? key : 'profile.$profileId.$key';
 
@@ -134,10 +148,9 @@ class MusicStore extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _writePlaylists() => _write(
-    _scope('music.playlists'),
-    [for (final playlist in _playlists) playlist.toJson()],
-  );
+  Future<void> _writePlaylists() => _write(_scope('music.playlists'), [
+    for (final playlist in _playlists) playlist.toJson(),
+  ]);
 
   Future<void> _writeSources() => _write('music.lx.sources', [
     for (final source in _lxSources) source.toJson(),

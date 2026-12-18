@@ -12,6 +12,7 @@ import '../app_scope.dart';
 import '../widgets/status_view.dart';
 import 'music_actions.dart';
 import 'music_catalog_page.dart';
+import 'music_download_ui.dart';
 import 'music_player_page.dart';
 import 'music_sources_page.dart';
 import 'music_widgets.dart';
@@ -65,6 +66,8 @@ class MusicPage extends StatelessWidget {
   }
 }
 
+enum _MusicSearchKind { song, playlist }
+
 class _MusicSearchTab extends StatefulWidget {
   const _MusicSearchTab({required this.repository, required this.store});
   final AppRepository repository;
@@ -78,8 +81,10 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
     with AutomaticKeepAliveClientMixin {
   final _controller = TextEditingController();
   final _service = MusicSearchService();
-  MusicPlatform _platform = MusicPlatform.kw;
-  List<MusicSong> _results = const [];
+  MusicPlatform? _platform;
+  _MusicSearchKind _kind = _MusicSearchKind.song;
+  List<MusicSong> _songs = const [];
+  List<MusicCollectionInfo> _playlists = const [];
   List<String> _hotSearches = const [];
   bool _loading = false;
   bool _searched = false;
@@ -112,9 +117,13 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
 
   Future<void> _loadHotSearches() async {
     final serial = ++_hotSerial;
-    final platform = _platform;
+    final platform = _platform ?? MusicPlatform.kw;
     final words = await _service.hotSearches(platform);
-    if (!mounted || serial != _hotSerial || platform != _platform) return;
+    if (!mounted ||
+        serial != _hotSerial ||
+        platform != (_platform ?? MusicPlatform.kw)) {
+      return;
+    }
     setState(() => _hotSearches = words);
   }
 
@@ -127,8 +136,10 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
   Future<void> _search() async {
     final query = _controller.text.trim();
     if (query.isEmpty) {
+      _serial++;
       setState(() {
-        _results = const [];
+        _songs = const [];
+        _playlists = const [];
         _searched = false;
         _error = null;
         _loading = false;
@@ -136,19 +147,35 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
       return;
     }
     final serial = ++_serial;
+    final platform = _platform;
+    final kind = _kind;
     setState(() {
       _searched = true;
       _loading = true;
       _error = null;
-      _results = const [];
+      _songs = const [];
+      _playlists = const [];
     });
     try {
-      final songs = await _service.search(_platform, query);
-      if (!mounted || serial != _serial) return;
-      setState(() {
-        _results = songs;
-        _loading = false;
-      });
+      if (kind == _MusicSearchKind.song) {
+        final songs = platform == null
+            ? await _service.searchAll(query)
+            : await _service.search(platform, query);
+        if (!mounted || serial != _serial) return;
+        setState(() {
+          _songs = songs;
+          _loading = false;
+        });
+      } else {
+        final playlists = platform == null
+            ? await _service.searchPlaylistsAll(query)
+            : await _service.searchPlaylists(platform, query);
+        if (!mounted || serial != _serial) return;
+        setState(() {
+          _playlists = playlists;
+          _loading = false;
+        });
+      }
     } catch (error) {
       if (!mounted || serial != _serial) return;
       setState(() {
@@ -158,13 +185,27 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
     }
   }
 
-  void _selectPlatform(MusicPlatform platform) {
+  void _selectPlatform(MusicPlatform? platform) {
     if (platform == _platform) return;
     setState(() {
       _platform = platform;
       _hotSearches = const [];
     });
     unawaited(_loadHotSearches());
+    if (_controller.text.trim().isNotEmpty) unawaited(_search());
+  }
+
+  void _selectKind(_MusicSearchKind kind) {
+    if (kind == _kind) return;
+    _serial++;
+    setState(() {
+      _kind = kind;
+      _songs = const [];
+      _playlists = const [];
+      _searched = false;
+      _error = null;
+      _loading = false;
+    });
     if (_controller.text.trim().isNotEmpty) unawaited(_search());
   }
 
@@ -177,7 +218,7 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
         repository: widget.repository,
         store: widget.store,
         song: song,
-        queue: _results,
+        queue: _songs,
       );
       if (!mounted) return;
       if (session.error != null) {
@@ -194,10 +235,24 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
     }
   }
 
+  void _openPlaylist(MusicCollectionInfo playlist) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MusicCollectionPage(
+          collection: playlist,
+          repository: widget.repository,
+          store: widget.store,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final colors = Theme.of(context).colorScheme;
+    final allPlatforms = _platform == null;
+    final songs = _kind == _MusicSearchKind.song;
     return Column(
       children: [
         Padding(
@@ -209,7 +264,7 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
                   controller: _controller,
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
-                    hintText: '搜索歌曲、歌手',
+                    hintText: songs ? '搜索歌曲、歌手' : '搜索歌单',
                     prefixIcon: const Icon(Icons.search_rounded),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
@@ -228,16 +283,38 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
           ),
         ),
         SizedBox(
-          height: 48,
+          height: 42,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+            children: [
+              ChoiceChip(
+                label: const Text('歌曲'),
+                selected: _kind == _MusicSearchKind.song,
+                onSelected: (_) => _selectKind(_MusicSearchKind.song),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('歌单'),
+                selected: _kind == _MusicSearchKind.playlist,
+                onSelected: (_) => _selectKind(_MusicSearchKind.playlist),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 46,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            itemCount: MusicPlatform.values.length,
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+            itemCount: MusicPlatform.values.length + 1,
             separatorBuilder: (_, _) => const SizedBox(width: 8),
             itemBuilder: (context, index) {
-              final platform = MusicPlatform.values[index];
+              final platform = index == 0
+                  ? null
+                  : MusicPlatform.values[index - 1];
               return ChoiceChip(
-                label: Text(platform.label),
+                label: Text(platform?.label ?? '全部'),
                 selected: platform == _platform,
                 onSelected: (_) => _selectPlatform(platform),
               );
@@ -258,9 +335,13 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
                 )
               : !_searched
               ? StatusView(
-                  title: '搜索歌曲、歌手',
-                  message: '输入关键词搜索歌曲，或点下面的热门搜索。',
-                  icon: Icons.music_note_rounded,
+                  title: songs ? '搜索歌曲、歌手' : '搜索歌单',
+                  message: songs
+                      ? '输入关键词搜索歌曲，或点下面的热门搜索。'
+                      : '输入关键词搜索歌单，或点下面的热门搜索。',
+                  icon: songs
+                      ? Icons.music_note_rounded
+                      : Icons.queue_music_rounded,
                   extra: _hotSearches.isEmpty
                       ? null
                       : _HotSearchChips(
@@ -268,37 +349,72 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
                           onSelected: _useHotSearch,
                         ),
                 )
-              : _results.isEmpty
-              ? const StatusView(
-                  title: '没有找到相关歌曲',
-                  message: '换个关键词，或切换其它平台试试。',
-                  icon: Icons.search_rounded,
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  itemCount: _results.length,
-                  itemBuilder: (context, index) {
-                    final song = _results[index];
-                    return MusicSongListTile(
-                      song: song,
-                      busy: _playingId == song.id,
-                      onTap: () => unawaited(_play(song)),
-                      onAdd: () => unawaited(
-                        showAddToMusicPlaylist(context, widget.store, song),
-                      ),
-                    );
-                  },
-                ),
+              : songs
+              ? _songResults(allPlatforms)
+              : _playlistResults(allPlatforms),
         ),
         if (!_searched && !_loading)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Text(
-              '当前搜索平台：${_platform.label}',
+              '当前搜索平台：${_platform?.label ?? '全部'}',
               style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
             ),
           ),
       ],
+    );
+  }
+
+  Widget _songResults(bool allPlatforms) {
+    if (_songs.isEmpty) {
+      return StatusView(
+        title: '没有找到相关歌曲',
+        message: '换个关键词，或切换其它平台试试。',
+        icon: Icons.search_rounded,
+        extra: _hotSearches.isEmpty
+            ? null
+            : _HotSearchChips(words: _hotSearches, onSelected: _useHotSearch),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      itemCount: _songs.length,
+      itemBuilder: (context, index) {
+        final song = _songs[index];
+        return MusicSongListTile(
+          song: song,
+          busy: _playingId == song.id,
+          showPlatform: allPlatforms,
+          onTap: () => unawaited(_play(song)),
+          onAdd: () =>
+              unawaited(showAddToMusicPlaylist(context, widget.store, song)),
+        );
+      },
+    );
+  }
+
+  Widget _playlistResults(bool allPlatforms) {
+    if (_playlists.isEmpty) {
+      return StatusView(
+        title: '没有找到相关歌单',
+        message: '换个关键词，或切换其它平台试试。',
+        icon: Icons.queue_music_rounded,
+        extra: _hotSearches.isEmpty
+            ? null
+            : _HotSearchChips(words: _hotSearches, onSelected: _useHotSearch),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      itemCount: _playlists.length,
+      itemBuilder: (context, index) {
+        final playlist = _playlists[index];
+        return MusicCollectionTile(
+          collection: playlist,
+          showPlatform: allPlatforms,
+          onTap: () => _openPlaylist(playlist),
+        );
+      },
     );
   }
 }
@@ -610,7 +726,23 @@ class MusicPlaylistPage extends StatelessWidget {
         }
         final songs = List<MusicSong>.of(playlist.songs);
         return Scaffold(
-          appBar: AppBar(title: Text(playlist.name)),
+          appBar: AppBar(
+            title: Text(playlist.name),
+            actions: [
+              IconButton(
+                tooltip: '批量下载',
+                onPressed: songs.isEmpty
+                    ? null
+                    : () => openMusicDownloadPicker(
+                        context,
+                        repository: repository,
+                        store: store,
+                        songs: songs,
+                      ),
+                icon: const Icon(Icons.download_for_offline_outlined),
+              ),
+            ],
+          ),
           body: songs.isEmpty
               ? const StatusView(
                   title: '歌单是空的',
@@ -676,6 +808,14 @@ class _MusicMiniBar extends StatelessWidget {
         final song = session.current;
         if (song == null) return const SizedBox.shrink();
         final total = session.duration.inMilliseconds;
+        final lyricIndex = session.lyricIndex < 0 ? 0 : session.lyricIndex;
+        final lyric = session.lyrics.isEmpty
+            ? ''
+            : session
+                  .lyrics[lyricIndex < session.lyrics.length
+                      ? lyricIndex
+                      : session.lyrics.length - 1]
+                  .text;
         final value = total > 0
             ? (session.position.inMilliseconds / total)
                   .clamp(0.0, 1.0)
@@ -716,14 +856,18 @@ class _MusicMiniBar extends StatelessWidget {
                                 ),
                               ),
                               Text(
-                                song.artists.isEmpty
-                                    ? song.album
-                                    : song.artists,
+                                lyric.isNotEmpty
+                                    ? lyric
+                                    : (song.artists.isEmpty
+                                          ? song.album
+                                          : song.artists),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: colors.onSurfaceVariant,
+                                  color: lyric.isNotEmpty
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
                                 ),
                               ),
                             ],

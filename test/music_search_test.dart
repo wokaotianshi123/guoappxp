@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'support/fakes.dart';
+
 void main() {
   test('LX 音源头部元数据与歌曲 JSON 往返', () {
     const script = '''/*!
@@ -242,4 +244,203 @@ lx.on('request', () => null);
     final service = MusicSearchService(client);
     expect(await service.hotSearches(MusicPlatform.wy), ['晴天', '七里香']);
   });
+  test('网易云歌单搜索解析', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, '/api/search/get/web');
+      expect(request.url.queryParameters['type'], '1000');
+      return http.Response(
+        jsonEncode({
+          'code': 200,
+          'result': {
+            'playlists': [
+              {
+                'id': 233754996,
+                'name': '周杰伦精选',
+                'coverImgUrl': 'https://img.example/list.jpg',
+                'creator': {'nickname': '作者'},
+                'description': '歌单说明',
+                'trackCount': 100,
+                'playCount': 2233799,
+              },
+            ],
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final service = MusicSearchService(client);
+    final lists = await service.searchPlaylists(
+      MusicPlatform.wy,
+      '周杰伦',
+      limit: 5,
+    );
+    expect(lists.single.name, '周杰伦精选');
+    expect(lists.single.author, '作者');
+    expect(lists.single.trackCount, 100);
+    expect(lists.single.playCount, '223.4万');
+  });
+
+  test('酷我单引号对象形式歌单搜索解析', () async {
+    final client = MockClient((request) async {
+      expect(request.url.host, 'search.kuwo.cn');
+      return http.Response(
+        "{'abslist':[{'playlistid':'123','name':'酷我歌单','nickname':'作者',"
+        "'pic':'https://img.example/kw.jpg','intro':'说明','songnum':'12',"
+        "'playcnt':'10000'}]}",
+        200,
+        headers: {'content-type': 'text/plain; charset=utf-8'},
+      );
+    });
+    final service = MusicSearchService(client);
+    final lists = await service.searchPlaylists(
+      MusicPlatform.kw,
+      '周杰伦',
+      limit: 5,
+    );
+    expect(lists.single.name, '酷我歌单');
+    expect(lists.single.id, '123');
+    expect(lists.single.playCount, '1万');
+  });
+  test('落雪音源声明的各平台音质能力可解析', () {
+    final init = {
+      'inited': {
+        'sources': {
+          'kw': {
+            'type': 'music',
+            'qualitys': ['128k', '320k', 'flac', 'flac24bit'],
+          },
+          'tx': {
+            'type': 'music',
+            'qualitys': ['128k', '320k'],
+          },
+          'video': {
+            'type': 'video',
+            'qualitys': ['128k'],
+          },
+        },
+      },
+    };
+    expect(LxMusicService.qualitiesFromInit(init), {
+      'kw': ['128k', '320k', 'flac', 'flac24bit'],
+      'tx': ['128k', '320k'],
+    });
+    const source = LxMusicSource(
+      id: 'q',
+      name: '测试',
+      description: '',
+      version: '1',
+      author: '',
+      script: 'x',
+      supported: ['kw'],
+      qualities: {
+        'kw': ['128k', '320k'],
+      },
+    );
+    expect(LxMusicService.availableQualities([source], MusicPlatform.kw), [
+      '320k',
+      '128k',
+    ]);
+    final restored = LxMusicSource.fromJson(source.toJson());
+    expect(restored?.qualities, {
+      'kw': ['128k', '320k'],
+    });
+  });
+  test('所选音质不可用时自动降级到低音质', () async {
+    final repository = _QualityRepository();
+    final service = LxMusicService(repository);
+    addTearDown(service.dispose);
+    const source = LxMusicSource(
+      id: 'quality',
+      name: '测试',
+      description: '',
+      version: '1',
+      author: '',
+      script: 'x',
+      supported: ['kw'],
+      qualities: {
+        'kw': ['flac', '320k', '128k'],
+      },
+    );
+    final song = MusicSong(
+      platform: MusicPlatform.kw,
+      songId: '1',
+      name: '歌曲',
+      artists: '歌手',
+    );
+    final resolution = await service.resolveStream(
+      sources: [source],
+      song: song,
+      quality: 'flac',
+    );
+    expect(resolution.quality, '320k');
+    expect(resolution.stream.url, 'https://music.example/320k');
+    expect(repository.requests, ['flac', '320k']);
+  });
+  test('全部平台搜索按平台交错返回歌曲和歌单', () async {
+    final service = _FakeAllPlatformSearchService();
+    final songs = await service.searchAll('周杰伦', limit: 2);
+    expect(songs, hasLength(MusicPlatform.values.length * 2));
+    expect(songs.take(5).map((song) => song.platform).toSet(), {
+      for (final platform in MusicPlatform.values) platform,
+    });
+    final lists = await service.searchPlaylistsAll('周杰伦', limit: 2);
+    expect(lists, hasLength(MusicPlatform.values.length * 2));
+    expect(lists.take(5).map((item) => item.source).toSet(), {
+      for (final platform in MusicPlatform.values) platform,
+    });
+  });
+}
+
+class _QualityRepository extends FakeRepository {
+  final requests = <String>[];
+
+  @override
+  Future<Object?> lxRequest({
+    required String sourceId,
+    required String script,
+    required String platform,
+    required String action,
+    required Map<String, dynamic> info,
+  }) async {
+    final quality = '${info['type']}';
+    requests.add(quality);
+    if (quality == 'flac') throw Exception('no lossless');
+    return 'https://music.example/$quality';
+  }
+}
+
+class _FakeAllPlatformSearchService extends MusicSearchService {
+  _FakeAllPlatformSearchService()
+    : super(MockClient((_) async => http.Response('{}', 200)));
+
+  @override
+  Future<List<MusicSong>> search(
+    MusicPlatform platform,
+    String query, {
+    int limit = 20,
+  }) async => [
+    for (var index = 0; index < limit; index++)
+      MusicSong(
+        platform: platform,
+        songId: '${platform.id}$index',
+        name: '${platform.label}$index',
+        artists: '歌手',
+      ),
+  ];
+
+  @override
+  Future<List<MusicCollectionInfo>> searchPlaylists(
+    MusicPlatform platform,
+    String query, {
+    int limit = 20,
+  }) async => [
+    for (var index = 0; index < limit; index++)
+      MusicCollectionInfo(
+        source: platform,
+        id: '${platform.id}$index',
+        name: '${platform.label}歌单$index',
+        kind: MusicCollectionKind.playlist,
+      ),
+  ];
 }

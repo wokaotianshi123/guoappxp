@@ -66,9 +66,17 @@ class _MusicSourcesPageState extends State<MusicSourcesPage> {
         importedAt: DateTime.now().millisecondsSinceEpoch,
       );
       final service = LxMusicService(_repository);
-      final initialized = await service.init(parsed);
+      final Map<String, dynamic> initialized;
+      try {
+        initialized = await service.init(parsed);
+      } finally {
+        service.dispose();
+      }
       final supported = LxMusicService.supportedFromInit(initialized);
-      await _music.saveLxSource(parsed.withSupported(supported));
+      final qualities = LxMusicService.qualitiesFromInit(initialized);
+      await _music.saveLxSource(
+        parsed.withSupported(supported, qualities: qualities),
+      );
       _toast('音源导入成功：${parsed.name}');
     } catch (error) {
       _toast('导入失败：$error');

@@ -55,6 +55,7 @@ class MusicSongListTile extends StatelessWidget {
     this.onAdd,
     this.busy = false,
     this.showAlbum = true,
+    this.showPlatform = false,
   });
 
   final MusicSong song;
@@ -62,22 +63,20 @@ class MusicSongListTile extends StatelessWidget {
   final VoidCallback? onAdd;
   final bool busy;
   final bool showAlbum;
+  final bool showPlatform;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final secondary = [
+      if (showPlatform) song.platform.label,
       if (song.artists.isNotEmpty) song.artists,
       if (showAlbum && song.album.isNotEmpty) song.album,
     ].join(' · ');
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       leading: MusicArtwork(url: song.cover, size: 50),
-      title: Text(
-        song.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: secondary.isEmpty
           ? null
           : Text(
@@ -122,15 +121,18 @@ class MusicCollectionTile extends StatelessWidget {
     super.key,
     required this.collection,
     required this.onTap,
+    this.showPlatform = false,
   });
 
   final MusicCollectionInfo collection;
   final VoidCallback onTap;
+  final bool showPlatform;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final details = <String>[
+      if (showPlatform) collection.source.label,
       if (collection.author.isNotEmpty) collection.author,
       if (collection.trackCount > 0) '${collection.trackCount} 首',
       if (collection.playCount.isNotEmpty) collection.playCount,
@@ -190,10 +192,7 @@ class MusicCollectionTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: colors.onSurfaceVariant,
-              ),
+              Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
             ],
           ),
         ),

@@ -22,6 +22,23 @@ enum MusicPlatform {
   }
 }
 
+/// 落雪音质从高到低。界面按这个顺序显示，失败降级时反向尝试。
+const musicQualityOrder = ['flac24bit', 'flac', '320k', '128k'];
+
+String musicQualityLabel(String quality) => switch (quality) {
+  'flac24bit' => 'Hi-Res',
+  'flac' => '无损',
+  '320k' => '320K',
+  '128k' => '128K',
+  _ => quality,
+};
+
+List<String> musicQualityFallbacks(String quality) {
+  final index = musicQualityOrder.indexOf(quality);
+  if (index < 0) return [quality, ...musicQualityOrder];
+  return musicQualityOrder.sublist(index);
+}
+
 String formatMusicDuration(int milliseconds) {
   final total = milliseconds <= 0 ? 0 : milliseconds ~/ 1000;
   final minutes = total ~/ 60;
@@ -65,6 +82,11 @@ class MusicCollectionInfo {
 }
 
 String formatMusicCount(Object? value) {
+  if (value is String) {
+    final parsed = num.tryParse(value.trim());
+    if (parsed != null) return formatMusicCount(parsed);
+    return value.trim();
+  }
   if (value is num) {
     final count = value.toInt();
     if (count >= 100000000) {
@@ -218,6 +240,7 @@ class LxMusicSource {
     required this.author,
     required this.script,
     this.supported = const [],
+    this.qualities = const {},
     this.importedAt = 0,
   });
 
@@ -228,10 +251,18 @@ class LxMusicSource {
   final String author;
   final String script;
   final List<String> supported;
+  final Map<String, List<String>> qualities;
   final int importedAt;
 
   bool supports(MusicPlatform platform) =>
       supported.isEmpty || supported.contains(platform.id);
+
+  /// 音源没有声明具体音质时按兼容处理，让调度器实际请求后再降级。
+  bool supportsQuality(MusicPlatform platform, String quality) {
+    final list = qualities[platform.id];
+    if (list == null || list.isEmpty) return true;
+    return list.contains(quality);
+  }
 
   String get platformsLabel {
     if (supported.isEmpty) return '未声明平台';
@@ -286,7 +317,10 @@ class LxMusicSource {
     return tags;
   }
 
-  LxMusicSource withSupported(List<String> values) => LxMusicSource(
+  LxMusicSource withSupported(
+    List<String> values, {
+    Map<String, List<String>>? qualities,
+  }) => LxMusicSource(
     id: id,
     name: name,
     description: description,
@@ -294,6 +328,7 @@ class LxMusicSource {
     author: author,
     script: script,
     supported: List.unmodifiable(values),
+    qualities: qualities ?? this.qualities,
     importedAt: importedAt,
   );
 
@@ -305,6 +340,7 @@ class LxMusicSource {
     'author': author,
     'script': script,
     'supported': supported,
+    'qualities': qualities,
     'importedAt': importedAt,
   };
 
@@ -315,6 +351,19 @@ class LxMusicSource {
     final script = '${map['script'] ?? ''}';
     if (id.isEmpty || script.trim().isEmpty) return null;
     final rawSupported = map['supported'];
+    final parsedQualities = <String, List<String>>{};
+    final rawQualities = map['qualities'];
+    if (rawQualities is Map) {
+      for (final entry in rawQualities.entries) {
+        final rawList = entry.value;
+        if (rawList is! List) continue;
+        final list = [
+          for (final item in rawList)
+            if (item is String && item.trim().isNotEmpty) item.trim(),
+        ];
+        if (list.isNotEmpty) parsedQualities['${entry.key}'] = list;
+      }
+    }
     return LxMusicSource(
       id: id,
       name: '${map['name'] ?? id}'.trim(),
@@ -327,6 +376,7 @@ class LxMusicSource {
           for (final item in rawSupported)
             if (item is String && item.trim().isNotEmpty) item.trim(),
       ],
+      qualities: parsedQualities,
       importedAt: int.tryParse('${map['importedAt'] ?? 0}') ?? 0,
     );
   }

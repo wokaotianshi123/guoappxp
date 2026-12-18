@@ -580,12 +580,12 @@ def _ysp_get_token():
 	return tk
 
 def _ysp_program(filterValue, page=1, size=50):
-	"""央视频 program 分类接口 -> [(title, cid, cover, vidNum, updateNum), ...] 或 []。
+	"""央视频 program 分类接口 -> ([(title, cid, cover, vidNum, updateNum), ...], has_next)。
 	签名：yspsdkinput=hex_md5(按key排序拼接body)；yspsdksign=md5("{guid};m.yangshipin.cn;{token};https:;539073109;{input};")+"-"+input。
 	host 必须 m.yangshipin.cn(www返回服务异常)。"""
 	import ssl
 	token = _ysp_get_token()
-	if not token: return []
+	if not token: return [], False
 	body = {"filterValue":filterValue, "page":page, "pageSizeT":size}
 	pairs = ["%s=%s" % (k, urllib.parse.unquote(str(body[k]))) for k in sorted(body.keys())]
 	ysp  = _hl.md5("&".join(pairs).encode()).hexdigest()
@@ -603,12 +603,28 @@ def _ysp_program(filterValue, page=1, size=50):
 		r = urllib.request.urlopen(urllib.request.Request(_YSP_PROGRAM_URL, data=json.dumps(body).encode(), headers=hdr, method='POST'), timeout=20, context=ctx)
 		rawb = r.read()
 	except Exception:
-		return []
+		return [], False
 	fields = _YspPB(rawb).read()
 	data_f = [v for f,_,v in fields if f==2]
-	if not data_f: return []
+	if not data_f: return [], False
 	data_fields = _YspPB(data_f[0]).read()
 	progs = [v for f,_,v in data_fields if f==3]
+	# ★真实分页标志: data.field4 = {1:"page=<N| -1>", 2:1(有下一页)}。
+	#   page=-1 或没有标志位2=1 即已到底; 带筛选时每页条数可能<24, 不能按条数猜。
+	has_next = False
+	for f,wt,v in data_fields:
+		if f == 4 and isinstance(v, bytes):
+			try:
+				_pgf = {}
+				for sf,sw,sv in _YspPB(v).read():
+					_pgf[sf] = sv
+				_pgs = _pgf.get(1, b'')
+				if isinstance(_pgs, bytes):
+					_pgs = _pgs.decode('utf-8','replace')
+				if _pgf.get(2) == 1 and _pgs and not _pgs.endswith('-1'):
+					has_next = True
+			except Exception:
+				pass
 	out = []
 	for p in progs:
 		d = {}
@@ -621,7 +637,7 @@ def _ysp_program(filterValue, page=1, size=50):
 		vidnum = d.get(11,['']); upd = d.get(12,[''])
 		if cid and title:
 			out.append((title, cid, cover, (vidnum[0] if vidnum else ''), (upd[0] if upd else '')))
-	return out
+	return out, has_next
 
 def _ysp_title_to_vid(title):
 	albs=_ysp_search(title)
@@ -714,6 +730,211 @@ def _ysp_fetch_state(url):
 				try: return json.loads(raw[idx:i+1])
 				except Exception: return None
 	return None
+
+# ===== VIP剧集回退·公开采集源(m3u8直链) =====
+# 央视频VIP(付费)集 playvinfo 返回 em=85 不发流; 回退到公开采集接口按「剧名+集数」
+# 匹配 m3u8 直链(多源failover), 让所有需解锁的VIP集都能播放。30分钟内存缓存。
+_FREE_SRC_APIS = [
+	'https://360zy.com/api.php/provide/vod/',
+	'https://api.guangsuapi.com/api.php/provide/vod/',
+	'https://api.ffzyapi.com/api.php/provide/vod/',
+	'https://api.ukuapi88.com/api.php/provide/vod/',
+	'https://api.apibdzy.com/api.php/provide/vod/',
+]
+_FREE_SRC_CACHE = {}
+_YSP_VIP_META_CACHE = {}
+_FREE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+
+def _free_http(url, timeout=6, referer=None):
+	"""通用 GET(标准库, 忽略SSL校验), 返回文本或抛异常。"""
+	import ssl
+	_h = {'User-Agent': _FREE_UA, 'Accept': '*/*', 'Accept-Language': 'zh-CN,zh;q=0.9'}
+	if referer:
+		_h['Referer'] = referer
+	_ctx = ssl._create_unverified_context()
+	_r = urllib.request.urlopen(urllib.request.Request(url, headers=_h), timeout=timeout, context=_ctx)
+	return _r.read().decode('utf-8', 'replace')
+
+def _ysp_vip_meta(vid):
+	"""央视频VIP vid -> (剧名, 集数) 或 ('', 1)。带内存缓存。
+	从 mobile 详情页 sharevideo.title(如《红石榴餐厅》第3集)解析剧名与集数。"""
+	if vid in _YSP_VIP_META_CACHE:
+		return _YSP_VIP_META_CACHE[vid]
+	_name, _ep = '', 1
+	try:
+		_js = _ysp_fetch_state('https://m.yangshipin.cn/video?type=0&vid=%s' % vid)
+		_sv = ((_js or {}).get('payloads', {}) or {}).get('sharevideo', {}) or {}
+		_title = str(_sv.get('title') or '').strip()
+		if not _title:
+			_cid = str(_sv.get('cid') or '').strip()
+			if _cid:
+				_js2 = _ysp_fetch_state('https://m.yangshipin.cn/video?type=0&cid=%s' % _cid)
+				_sv2 = ((_js2 or {}).get('payloads', {}) or {}).get('sharevideo', {}) or {}
+				_title = str(_sv2.get('title') or '').strip()
+		_m = re.search(r'《([^》]+)》', _title)
+		if _m:
+			_name = _m.group(1).strip()
+		else:
+			_name = re.sub(r'[（(]?\s*第\s*\d+\s*[集话話期回节].*$', '', _title).strip()
+		_me = re.search(r'第\s*0*(\d+)\s*[集话話期回节]', _title)
+		if _me:
+			_ep = max(1, int(_me.group(1)))
+	except Exception:
+		pass
+	_YSP_VIP_META_CACHE[vid] = (_name, _ep)
+	if len(_YSP_VIP_META_CACHE) > 300:
+		_YSP_VIP_META_CACHE.pop(next(iter(_YSP_VIP_META_CACHE)))
+	return _name, _ep
+
+def _free_src_alias(name):
+	"""剧名别名列表: 原名 + 去季数后缀 + 去括号后缀(采集源片名常不带这些)。"""
+	_n = str(name or '').strip()
+	_out = [_n]
+	_s = re.sub(r'[\s·]*(第\s*[一二三四五六七八九十0-9]+\s*季)\s*$', '', _n).strip()
+	if _s and _s not in _out:
+		_out.append(_s)
+	_s2 = re.sub(r'[（(][^）)]*[）)]\s*$', '', _n).strip()
+	if _s2 and _s2 not in _out:
+		_out.append(_s2)
+	return _out
+
+def _free_src_lookup_raw(name):
+	"""单次多源查询(不缓存): 剧名 -> (分集[(标题,链接)], 来源api) 或 ([], '')。"""
+	for _api in _FREE_SRC_APIS:
+		try:
+			_raw = _free_http(_api + '?ac=detail&wd=' + urllib.parse.quote(name), timeout=6)
+			_jo = json.loads(_raw)
+		except Exception:
+			continue
+		_best = None
+		for _it in (_jo.get('list') or []):
+			_vn = str(_it.get('vod_name') or '').strip()
+			if not _vn or name not in _vn:
+				continue
+			if re.search(r'解说|预告|花絮|速看|片段|剪辑|混剪|盘点|影评|reaction', _vn, re.I):
+				continue
+			_froms = str(_it.get('vod_play_from') or '').split('$$$')
+			_urls = str(_it.get('vod_play_url') or '').split('$$$')
+			for _fi, _fu in zip(_froms, _urls):
+				_parts = [p for p in _fu.split('#') if p.strip()]
+				if not _parts:
+					continue
+				_eps = []
+				for _p in _parts:
+					if '$' in _p:
+						_et, _el = _p.split('$', 1)
+					else:
+						_et, _el = '', _p
+					_eps.append((_et.strip(), _el.strip()))
+				if not (('m3u8' in _fi.lower()) or any('.m3u8' in _l for _, _l in _eps)):
+					continue
+				_score = min(len(_eps), 60) - abs(len(_vn) - len(name)) * 2
+				if _vn == name:
+					_score += 100
+				elif _vn.replace(' ', '') == name.replace(' ', ''):
+					_score += 80
+				if _best is None or _score > _best[0]:
+					_best = (_score, _eps, _api)
+		if _best and _best[1]:
+			return _best[1], _best[2]
+	return [], ''
+
+def _free_src_lookup(name):
+	"""剧名 -> (分集[(标题,链接)], 来源api) 或 ([], '')。多源failover+别名重试+30分钟缓存(含空结果)。"""
+	now = time.time()
+	_c = _FREE_SRC_CACHE.get(name)
+	if _c and now - _c[0] < 1800:
+		return _c[1], _c[2]
+	for _nm in _free_src_alias(name):
+		_r = _free_src_lookup_raw(_nm)
+		if _r[0]:
+			_FREE_SRC_CACHE[name] = (now, _r[0], _r[1])
+			if len(_FREE_SRC_CACHE) > 60:
+				_FREE_SRC_CACHE.pop(next(iter(_FREE_SRC_CACHE)))
+			return _r[0], _r[1]
+	_FREE_SRC_CACHE[name] = (now, [], '')
+	if len(_FREE_SRC_CACHE) > 60:
+		_FREE_SRC_CACHE.pop(next(iter(_FREE_SRC_CACHE)))
+	return [], ''
+
+def _free_src_ep(name, ep):
+	"""剧名+集数(1起) -> (m3u8直链, 来源api) 或 ('', '')。master清单自动展开首个子清单。"""
+	_eps, _api = _free_src_lookup(name)
+	if not _eps:
+		return '', ''
+	_ep = int(ep) if str(ep).isdigit() and int(ep) > 0 else 1
+	_url = ''
+	for _t, _l in _eps:
+		if re.search(r'第\s*0*%d\s*[集话話期回节]' % _ep, _t or '') and _l.startswith('http'):
+			_url = _l
+			break
+	if not _url and _ep <= len(_eps):
+		_l = _eps[_ep - 1][1]
+		if _l.startswith('http'):
+			_url = _l
+	if not _url:
+		return '', ''
+	try:
+		_raw = _free_http(_url, timeout=4)
+		if '#EXT-X-STREAM-INF' in _raw:
+			for _ln in _raw.splitlines():
+				_ln = _ln.strip()
+				if _ln and not _ln.startswith('#'):
+					_sub = urllib.parse.urljoin(_url, _ln)
+					if _sub.startswith('http'):
+						_url = _sub
+					break
+	except Exception:
+		pass
+	return _url, _api
+
+def _ysp_cover_title(it):
+	"""从 pastCover.coverList 单项提取期次标题(优先 poster.firstLine.text, 否则 num)。"""
+	try:
+		_t = str((((it.get('poster') or {}).get('poster') or {}).get('firstLine') or {}).get('text') or '').strip()
+	except Exception:
+		_t = ''
+	if not _t:
+		_t = str(it.get('num') or '').strip()
+	return _t
+
+def _ysp_h5_secondpage(path, data_key, vid, page_context):
+	"""央视频 H5 第二页接口(用于播放列表翻页加载更多期次/剧集):
+	  - detail_share_cover_secondpage : 往期栏目 coverList 下一页
+	  - detail_share_secondpage       : 长剧集 videoList 下一页
+	返回 data 字典 {"paging":{...}, "coverList"/"videoList":[...]} 或 {}。"""
+	import ssl
+	if not data_key or not page_context:
+		return {}
+	params = {
+		'vappid': '59306155',
+		'vsecret': 'b42702bf7309a179d102f3d51b1add2fda0bc7ada64cb801',
+		'raw': '1',
+		'targetId': '1',
+		'dataKey': data_key,
+		'vid': vid or '',
+		'pageContext': page_context,
+	}
+	url = 'https://h5access.yangshipin.cn/web/%s?%s' % (path, urllib.parse.urlencode(params))
+	hdr = {
+		'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
+		'Referer': 'https://m.yangshipin.cn/video?type=0',
+		'Origin': 'https://m.yangshipin.cn',
+		'Accept': 'application/json, text/javascript, */*; q=0.01',
+		'X-Requested-With': 'XMLHttpRequest',
+	}
+	ctx = ssl._create_unverified_context()
+	try:
+		raw = urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=12, context=ctx).read().decode('utf-8', 'replace')
+		jo = json.loads(raw)
+	except Exception:
+		return {}
+	if isinstance(jo, dict):
+		if isinstance(jo.get('data'), dict):
+			return jo['data']
+		if jo.get('coverList') is not None or jo.get('videoList') is not None or jo.get('paging') is not None:
+			return jo
+	return {}
 
 def _ysp_guid_to_vid(guid):
 	"""央视官网栏目guid(32位hex) -> 央视频vid。"""
@@ -950,10 +1171,10 @@ class Spider(Spider):  # 元类 默认的元类 type
 	def destroy(self):
 		pass
 	def isVideoFormat(self,url):
-		pass
+		return False
 	def manualVideoCheck(self):
-		pass
-	def homeContent(self,filter):
+		return False
+	def homeContent(self,filter=False):
 		result = {}
 		cateManual = {
 			"栏目大全":"节目大全",
@@ -978,7 +1199,7 @@ class Spider(Spider):  # 元类 默认的元类 type
 			'list':[]
 		}
 		return result
-	def categoryContent(self,tid,pg,filter,extend):
+	def categoryContent(self,tid,pg=1,filter=False,extend=None):
 		# 【健壮性】extend 可能被壳子以字符串传入(非dict), 统一转成dict避免 .keys() 崩溃
 		if not isinstance(extend, dict):
 			try:
@@ -986,13 +1207,9 @@ class Spider(Spider):  # 元类 默认的元类 type
 			except Exception:
 				extend = {}
 		result = {}
-		month = ""#月
-		year = ""#年
-		area=''#地区
-		channel=''#频道
-		datafl=''#类型
-		letter=''#字母
-		pagecount=24
+		_pg = int(pg) if str(pg).isdigit() and int(pg) > 0 else 1
+		videos = []
+		_pagecount = 1
 		if tid in ('动画片','电视剧','纪录片','特别节目','电影'):
 			# 【央视频节目库·完全一致】program 接口(纯py签名, host=m.yangshipin.cn),
 			#   数据与央视频页面完全一致。vod_id 四段式: prog~~~<cid>~~~<title>~~~<cover>,
@@ -1002,9 +1219,7 @@ class Spider(Spider):  # 元类 默认的元类 type
 			#   类型(datafl-sc)/地区(datadq-area)/年份(datanf-year) 均按分类映射到对应key;
 			#   壳子独有枚举(如谍战/欧洲等)央视频无对应 -> 回退全部(-1)。
 			_fv = _ysp_build_fv(_pcid, tid, extend)
-			_pg = int(pg) if str(pg).isdigit() else 1
-			_progs = _ysp_program(_fv, page=_pg, size=50)
-			videos=[]
+			_progs, _has_next = _ysp_program(_fv, page=_pg, size=50)
 			for _title,_cid,_cover,_vn,_upd in _progs:
 				_rem = ('%s集' % _upd) if _upd else ''
 				videos.append({
@@ -1013,77 +1228,74 @@ class Spider(Spider):  # 元类 默认的元类 type
 					"vod_pic": _cover,
 					"vod_remarks": _rem
 				})
-			pagecount=50
+			# ★翻页修复: 旧逻辑按 50 条判断"本页已满"永远不成立 -> pagecount=pg -> 无下一页。
+			#   现按接口返回的真实分页标志(field4: page=-1/无标志位=到底)判断,
+			#   带筛选后每页条数可能<24, 也能正确给出 pagecount。
+			_pagecount = 9999 if (_has_next and videos) else _pg
 		elif tid=='节目大全':
-			# 【电视栏目·完整复刻别人机制】直接返回48栏目静态清单(内置 _YSP_COLUMNS,
-			#   与别人"电视栏目"分类一致), 不再请求老接口 api.cntv.cn/lanmu/columnSearch。
+			# 【电视栏目】固定 48 栏目静态清单(内置 _YSP_COLUMNS),
 			#   vod_id三段式: library~~~<lid>~~~<cid>, detailContent用 lid 取全部期次。
-			# ★图片修复: 原 vod_pic 用旧模板 columnPic/<lid>/20210129/default.jpg 已全部404(全无图)。
-			#     改为从每个栏目 lid 详情页 __STATE_video__.payloads.sharevideo.pastCover.coverList[0]
-			#     提取真实封面图(poster.poster.imageUrl, 实测200可访问)。单栏目超时/失败则留空占位,
-			#     避免列表加载卡顿; 仅首页(pg==1)提取, 翻页沿用。
-			#     ★性能优化: 48栏目改为 ThreadPoolExecutor 并行提取(每栏目一个线程), 串行约29.6s
-			#     降至约2.3s; 并用 _YSP_COV_CACHE 内存缓存, 同一会话内重复进入不再重复请求。
-			videos=[]
-			_cov = {}
-			if pg == '1' or pg == 1:
-				if not getattr(self, '_ysp_cov_cache', None):
-					self._ysp_cov_cache = {}
-				_missing = [_c for _c in _YSP_COLUMNS if _c[0] not in self._ysp_cov_cache]
-				if _missing:
-					from concurrent.futures import ThreadPoolExecutor
-					def _cov_fetch(_row):
-						_lid = _row[0]
-						try:
-							_js = _ysp_fetch_state('https://m.yangshipin.cn/video?type=0&lid=%s' % _lid)
-							_cl = ((((_js or {}).get('payloads',{}) or {}).get('sharevideo',{}) or {}).get('pastCover',{}) or {}).get('coverList',[]) or []
-							if _cl:
-								return (_lid, (((_cl[0].get('poster',{}) or {}).get('poster',{}) or {}).get('imageUrl') or '').split('/1080?')[0])
-						except Exception:
-							pass
-						return (_lid, '')
-					with ThreadPoolExecutor(max_workers=10) as _ex:
-						for _lid,_img in _ex.map(_cov_fetch, _missing):
-							self._ysp_cov_cache[_lid] = _img
-				_cov = dict(self._ysp_cov_cache)
-			for _lid,_name,_cid,_rem in _YSP_COLUMNS:
-				_vod_id = 'library~~~%s~~~%s' % (_lid, _cid)
+			# ★翻页修复: 旧逻辑每页都返回全部 48 条且 pagecount=9999 -> 壳子无限翻出重复页;
+			#   现改为本地分页(每页 20 条, 共 3 页), 下一页返回不同的 20 条, 到底 pagecount=总页数。
+			# ★图片: 从每个栏目 lid 详情页 pastCover.coverList[0] 取真实封面(并行+内存缓存),
+			#   只补当前页缺失的栏目, 翻到哪页都会补齐封面。
+			_PS = 20
+			_total_pages = (len(_YSP_COLUMNS) + _PS - 1) // _PS
+			_pagecount = _total_pages
+			_rows = _YSP_COLUMNS[(_pg - 1) * _PS:_pg * _PS]
+			if not getattr(self, '_ysp_cov_cache', None):
+				self._ysp_cov_cache = {}
+			_missing = [_c for _c in _rows if _c[0] not in self._ysp_cov_cache]
+			if _missing:
+				from concurrent.futures import ThreadPoolExecutor
+				def _cov_fetch(_row):
+					_lid = _row[0]
+					try:
+						_js = _ysp_fetch_state('https://m.yangshipin.cn/video?type=0&lid=%s' % _lid)
+						_cl = ((((_js or {}).get('payloads',{}) or {}).get('sharevideo',{}) or {}).get('pastCover',{}) or {}).get('coverList',[]) or []
+						if _cl:
+							return (_lid, (((_cl[0].get('poster',{}) or {}).get('poster',{}) or {}).get('imageUrl') or '').split('/1080?')[0])
+					except Exception:
+						pass
+					return (_lid, '')
+				with ThreadPoolExecutor(max_workers=10) as _ex:
+					for _lid,_img in _ex.map(_cov_fetch, _missing):
+						self._ysp_cov_cache[_lid] = _img
+			for _lid,_name,_cid,_rem in _rows:
 				videos.append({
-					"vod_id": _vod_id,
+					"vod_id": 'library~~~%s~~~%s' % (_lid, _cid),
 					"vod_name": self._strip_title_marks(_name),
-					"vod_pic": _cov.get(_lid,''),
+					"vod_pic": self._ysp_cov_cache.get(_lid,''),
 					"vod_remarks": _rem
 				})
-			pagecount=20
 		else:
 			url = 'https://tv.cctv.com/epg/index.shtml'
+			try:
+				htmlText = self.webReadFile(urlStr=url, header=self.header)
+				videos = self.get_list(html=htmlText, tid=tid)
+			except Exception:
+				videos = []
+			_pagecount = 9999 if len(videos) >= 24 else _pg
 
-		if tid in ('节目大全','','动画片','电视剧','纪录片','特别节目','电影'):
-			# 已在上方用静态清单/program接口填充videos, 直接跳过网络请求(url未赋值, 不能调webReadFile)
-			pass
-		else:
-			htmlText =self.webReadFile(urlStr=url,header=self.header)
-			videos =self.get_list(html=htmlText,tid=tid)
-		#print(videos)
-		
 		result['list'] = videos
-		result['page'] = pg
-		# 分页: pagecount 表示"每页条数上限"。当本页已满(=本页条数达到上限)时,
-		#   旧逻辑返回9999暗示"还有下一页", 这适合无限滚动的节目库分类;
-		#   但对固定有限列表(pagecount=1)会误导壳子一直翻页导致重复。
-		#   ★修复: 仅当 pagecount>1 时才按"本页满→可能有下一页"返回9999;
-		#     pagecount<=1 的固定单页列表返回实际页数, 让壳子知道到底, 不再翻页。
-		result['pagecount'] = (9999 if len(videos)>=pagecount else pg) if pagecount>1 else pg
+		result['page'] = _pg
+		result['pagecount'] = _pagecount
 		result['limit'] = 90
-		result['total'] = 999999
+		result['total'] = 999999 if _pagecount > _pg else len(videos)
 		return result
 	def detailContent(self,array):
 		result={}
 		# 【电视栏目·修复】壳子把 categoryContent 返回的三段式 vod_id(library~~~<lid>~~~<cid>)
 		#   原样作为 ids[0] 传入, 不会用 ### 或任何分隔符预拆。此处优先识别 library~~~ 三段式:
 		#   从 _YSP_COLUMNS_MAP 反查栏目名, 设置 tid='节目大全' 走对应分支, 避免 aid[3] 越界崩溃。
-		_raw0 = array[0]
-		if isinstance(_raw0, str) and _raw0.startswith('library~~~'):
+		# 【双壳兼容】ids 可能是 list([vod_id]) 也可能是 str(TVBox 某些壳), 两种都接。
+		if isinstance(array, (list, tuple)):
+			_raw0 = array[0] if array else ''
+		else:
+			_raw0 = array if isinstance(array, str) else str(array or '')
+		_raw0 = str(_raw0 or '').strip()
+		_is_prog = False
+		if _raw0.startswith('library~~~'):
 			_parts = _raw0.split('~~~')
 			_lid = _parts[1] if len(_parts) > 1 else ''
 			_cid = _parts[2] if len(_parts) > 2 else ''
@@ -1134,10 +1346,10 @@ class Spider(Spider):  # 元类 默认的元类 type
 			brief = aid[7] if len(aid) > 7 else ''
 		fromId='CCTV'
 		Url=''
-		if tid=="节目大全":
-			# 【电视栏目】新逻辑改走"栏目名->pastCover.coverList->cid->真实vid",
-			#   已不依赖 videoinfoByGuid 的 topicId; 此初始块仅作为回退时 Url 备用,
-			#   故整体包进 try, 即使 guid 无效/接口异常也绝不阻塞主流程(否则整段崩溃)。
+		if tid=="节目大全" and re.match(r'^[0-9a-f]{32}$', str(id)):
+			# 【电视栏目】新逻辑走"lid -> pastCover.coverList -> cid -> 真实vid",
+			#   不再依赖 videoinfoByGuid 的 topicId; 只有 id 是旧式32位hex guid 时才走此回退,
+			#   避免拿 library~~~<lid>~~~<cid> 去请求 videoinfoByGuid 白等一次失败请求。
 			try:
 				lastUrl = 'https://api.cntv.cn/video/videoinfoByGuid?guid={0}&serviceId=tvcctv'.format(id)
 				htmlTxt = self.webReadFile(urlStr=lastUrl,header=self.header)
@@ -1161,11 +1373,33 @@ class Spider(Spider):  # 元类 默认的元类 type
 				videoList=[]
 				fromId2='央视频'
 				_seen=set()
+				_sv={}
 				try:
 					_js=_ysp_fetch_state('https://m.yangshipin.cn/video?type=0&cid=%s'%id)
 					if _js:
 						_sv=(_js.get('payloads',{}) or {}).get('sharevideo',{}) or {}
-						_eps=((_sv.get('shareLongVideoRec',{}) or {}).get('episodes',{}) or {}).get('videoList',[]) or []
+						_epbox=((_sv.get('shareLongVideoRec',{}) or {}).get('episodes',{}) or {})
+						_eps=_epbox.get('videoList',[]) or []
+						# ★播放列表翻页: episodes.paging.hasNextPage=1 时用 H5 第二页接口继续取
+						#   后续剧集(每页 200 条), 最多翻 10 页 / 300 条, 防止超长剧卡死详情页。
+						_paging=_epbox.get('paging',{}) or {}
+						_data_key=_epbox.get('dataKey') or ''
+						_top_vid=_sv.get('vid') or ''
+						_pages=0
+						while _paging.get('hasNextPage') and _data_key and _pages < 10 and len(_eps) < 300:
+							_ctx_prev=_paging.get('pageContext') or ''
+							if not _ctx_prev:
+								break
+							_more=_ysp_h5_secondpage('detail_share_secondpage', _data_key, _top_vid, _ctx_prev)
+							_new_items=(_more or {}).get('videoList') or []
+							_new_paging=(_more or {}).get('paging') or {}
+							if not _new_items:
+								break
+							_eps.extend(_new_items)
+							_paging=_new_paging
+							_pages+=1
+							if (_paging.get('pageContext') or '') == _ctx_prev:
+								break
 						for _it in _eps:
 							_vid=_it.get('vid')
 							_tt=str(_it.get('title') or '').strip()
@@ -1173,10 +1407,20 @@ class Spider(Spider):  # 元类 默认的元类 type
 								_seen.add(_vid)
 								if not _tt or not _tt.startswith('第'):
 									_tt='第%d集'%len(_seen)
-								videoList.append('%s$%s'%(_tt,_vid))
+								videoList.append('%s$%s'%(self._safe_ep_title(_tt) or _tt,_vid))
 				except Exception:
 					videoList=[]
-				# 兜底: 详情页取不到全集 -> 用剧名搜索最佳全集专辑(完整复刻影视剧类分支逻辑)
+				# 【兜底1·单集/单片】详情页无 episodes 时, 顶层 sharevideo.vid 就是该节目唯一/主视频,
+				#   优先用它生成单集(如"2027年开门迎春晚"/"里斯本丸沉没"等 only_top_vid 条目)。
+				#   旧逻辑先走剧名搜索兜底且循环取 _v.get('vid') 写法有误(把 dict 键当 dict 迭代),
+				#   抛 AttributeError 被外层吞掉 -> videoList 为空 -> 壳子提示"没有剧集"。
+				if not videoList:
+					_top_vid2=str(_sv.get('vid') or '').strip()
+					if _top_vid2 and _top_vid2 not in _seen:
+						_tt2=self._strip_title_marks(str(_sv.get('title') or '').strip()) or title or '正片'
+						_seen.add(_top_vid2)
+						videoList.append('%s$%s'%(self._safe_ep_title(_tt2) or '正片',_top_vid2))
+				# 【兜底2】详情页既无 episodes 也无顶层 vid -> 用剧名搜索最佳全集专辑。
 				if not videoList:
 					try:
 						_aa=_ysp_best_album(title)
@@ -1184,27 +1428,18 @@ class Spider(Spider):  # 元类 默认的元类 type
 						_aa=None
 					if _aa and _aa.get('vids'):
 						_epi=0
-						for _e,_v in _aa['vids']:
-							_vid=_v.get('vid')
-							if not _vid: continue
+						for _vi in _aa['vids']:
+							if not isinstance(_vi, dict):
+								continue
+							_vid=_vi.get('vid')
+							if not _vid or _vid in _seen:
+								continue
 							_epi+=1
-							_en=str(_e).strip() if _e else ''
+							_en=str(_vi.get('ep') or '').strip()
 							if not _en or not _en.startswith('第'):
 								_en='第%d集'%_epi
-							if _vid not in _seen:
-								_seen.add(_vid)
-								videoList.append('%s$%s'%(_en,_vid))
-				# 【二次兜底·单集特别节目】详情页无 episodes 且搜索无全集专辑时
-				#   (如"2026开学第一课"是 is_complete 单集, shareLongVideoRec 仅含
-				#   watchingfocus 无 episodes), 回退用 sharevideo 顶层 vid(单集)生成
-				#   播放串, 否则壳子详情页进不去/无法播放。
-				if not videoList:
-					_sv2 = locals().get('_sv', {}) or {}
-					_top_vid = _sv2.get('vid','')
-					if _top_vid and _top_vid not in _seen:
-						_tt2 = str(_sv2.get('title') or '').strip() or title
-						_seen.add(_top_vid)
-						videoList.append('%s$%s'%(_tt2,_top_vid))
+							_seen.add(_vid)
+							videoList.append('%s$%s'%(self._safe_ep_title(_en) or ('第%d集'%_epi),_vid))
 			elif tid=="搜索":
 				# 【问题④修复】搜索的央视网页短视频(如"秘境之眼")仅提供HLS线路, 壳子EXO对其
 				#   AAC-LC(48000Hz)音频轨AudioTrack直通初始化失败(AUDIO_TRACK_INIT_FAILED)导致
@@ -1227,10 +1462,11 @@ class Spider(Spider):  # 元类 默认的元类 type
 					videoList=[title+"$"+lastVideo]
 			else:
 				if tid=="节目大全":
-					# 【电视栏目·完整复刻别人机制】解析三段式 library~~~<lid>~~~<cid> 取 lid,
+					# 【电视栏目】解析三段式 library~~~<lid>~~~<cid> 取 lid,
 					#   调 video?type=0&lid= 取 pastCover.coverList(25期含最新) -> 产"期次标题$~~~<cid>"。
-					#   与别人detailContent返回完全一致: 播放串id=~~~<cid>, playerContent剥离~~~后
-					#   取详情页真实vid -> get_ysp_mp4 取720P MP4直链(实测0.4s成功)。
+					#   播放串id=~~~<cid>, playerContent剥离~~~后取详情页真实vid -> get_ysp_mp4 720P MP4直链。
+					# ★播放列表翻页: pastCover.paging.hasNextPage=1 时用 H5 第二页接口继续加载往期,
+					#   每页约 25 条, 最多翻 12 页 / 300 条(约 3~4 秒), 旧逻辑只给首页 25 期无法看更早节目。
 					videoList=[]
 					fromId2='央视频'
 					_seen=set()
@@ -1242,18 +1478,32 @@ class Spider(Spider):  # 元类 默认的元类 type
 							_js=_ysp_fetch_state('https://m.yangshipin.cn/video?type=0&lid=%s'%_lid)
 							if _js:
 								_sv=(_js.get('payloads',{}) or {}).get('sharevideo',{}) or {}
-								_cl=((_sv.get('pastCover',{}) or {}).get('coverList',[]) or [])
+								_pc=_sv.get('pastCover',{}) or {}
+								_cl=_pc.get('coverList',[]) or []
+								_paging=_pc.get('paging',{}) or {}
+								_data_key=_pc.get('dataKey') or ''
+								_top_vid=_sv.get('vid') or ''
+								_pages=0
+								while _paging.get('hasNextPage') and _data_key and _pages < 12 and len(_cl) < 300:
+									_ctx_prev=_paging.get('pageContext') or ''
+									if not _ctx_prev:
+										break
+									_more=_ysp_h5_secondpage('detail_share_cover_secondpage', _data_key, _top_vid, _ctx_prev)
+									_new_items=(_more or {}).get('coverList') or []
+									_new_paging=(_more or {}).get('paging') or {}
+									if not _new_items:
+										break
+									_cl.extend(_new_items)
+									_paging=_new_paging
+									_pages+=1
+									if (_paging.get('pageContext') or '') == _ctx_prev:
+										break
 								for _it in _cl:
 									_cid=_it.get('cid')
-									_t=''
-									try:
-										_t=str((((_it.get('poster') or {}).get('poster') or {}).get('firstLine') or {}).get('text') or '').strip()
-									except Exception:
-										_t=''
-									if not _t: _t=str(_it.get('num') or '')
+									_t=_ysp_cover_title(_it)
 									if _cid and _t and _cid not in _seen:
 										_seen.add(_cid)
-										videoList.append('%s$~~~%s'%(_t,_cid))
+										videoList.append('%s$~~~%s'%(self._safe_ep_title(_t) or _t,_cid))
 						except Exception:
 							videoList=[]
 					# 次级兜底: lid机制失效(如新栏目不在静态清单) -> 旧"栏目名->pastCover->真实vid"链路
@@ -1297,13 +1547,13 @@ class Spider(Spider):  # 元类 默认的元类 type
 										for _et,_ev in _ep_list:
 											if _ev and _ev not in _seen:
 												_seen.add(_ev)
-												videoList.append("%s$%s"%(_et,_ev))
+												videoList.append("%s$%s"%(self._safe_ep_title(_et) or '正片',_ev))
 										continue
 								for _vv in _vids:
 									_vid=_vv.get('vid')
 									if _vid and _vid not in _seen:
 										_seen.add(_vid)
-										videoList.append("%s$%s"%(_t,_vid))
+										videoList.append("%s$%s"%(self._safe_ep_title(_t) or '正片',_vid))
 						except Exception:
 							videoList=[]
 				# ===== 【按App重写】影视剧类(电视剧/动画片/纪录片/特别节目)优先用"央视频"App数据流 =====
@@ -1325,7 +1575,7 @@ class Spider(Spider):  # 元类 默认的元类 type
 							_en = str(_e).strip() if _e else ''
 							if not _en or not _en.startswith('第'):
 								_en = '第%d集' % _epi
-							videoList.append("%s$%s" % (_en, _v))
+							videoList.append("%s$%s" % (self._safe_ep_title(_en) or ('第%d集' % _epi), _v))
 						fromId2 = '央视频'
 				# ---- 回退: App数据流拿不到则走原guid链路(api.cntv.cn 列表 + 32位hex guid) ----
 				if not videoList:
@@ -1355,13 +1605,14 @@ class Spider(Spider):  # 元类 默认的元类 type
 		if len(videoList) == 0:
 			return {}
 		vod = {
-			"vod_id":array[0],
+			"vod_id":_raw0,
 			"vod_name":title,
 			"vod_pic":logo,
 			"type_name":tid,
 			"vod_year":vod_year,
 			"vod_area":"",
 			"vod_remarks":'',
+			"vod_episodes":len(videoList),
 			"vod_actor":actors,
 			"vod_director":'',
 			"vod_content":brief
@@ -1425,7 +1676,7 @@ class Spider(Spider):  # 元类 默认的元类 type
 			]
 		}
 		return result
-	def searchContent(self,key,quick,pg='1'):
+	def searchContent(self,key,quick=False,pg='1'):
 		# 兼容壳子以 (key, quick, pg) 三参数调用; 缺省 pg 兼容旧式两参数调用
 		return self.searchContentPage(key, quick, pg or '1')
 	def searchContentPage(self, key, quick, page):
@@ -1435,10 +1686,11 @@ class Spider(Spider):  # 元类 默认的元类 type
 		#   四段式 vod_id —— detailContent 的 prog 专用分支用 cid 打开央视频详情页取全集真实vid,
 		#   playerContent 直接 get_ysp_mp4 取720P MP4直链。至此壳子搜索与分类数据源完全统一。
 		videos=[]
+		_page_no = int(page) if str(page).isdigit() and int(page) > 0 else 1
 		try:
 			_base = str(key).strip()
 			if not _base:
-				return {'list': videos}
+				return {'list': videos, 'page': _page_no, 'pagecount': 1}
 			_albs = _ysp_search(_base, size=30) or []
 			_seen=set()
 			for _a in _albs:
@@ -1458,10 +1710,12 @@ class Spider(Spider):  # 元类 默认的元类 type
 		except Exception:
 			videos=[]
 		result = {
-			'list':videos
+			'list':videos,
+			'page': _page_no,
+			'pagecount': 1
 		}
 		return result
-	def playerContent(self,flag,id,vipFlags):
+	def playerContent(self,flag,id,vipFlags=None):
 		result = {}
 		url=''
 		parse=0
@@ -1503,7 +1757,17 @@ class Spider(Spider):  # 元类 默认的元类 type
 				if cand and cand.startswith('http'):
 					headers = _iphone
 					url = cand
-					result["format"] = 'video/mp4'
+					result["format"] = 'mp4'
+				if not url:
+					# ★VIP集通用回退: 央视频付费集取流EMPTY -> 公开采集源m3u8(所有需解锁剧集)
+					try:
+						_fb, _fmt = self._ysp_vip_fallback(_play_id)
+						if _fb:
+							headers = {'User-Agent': _FREE_UA}
+							url = _fb
+							result["format"] = _fmt
+					except Exception:
+						pass
 			except Exception:
 				pass
 			if not url:
@@ -1523,13 +1787,19 @@ class Spider(Spider):  # 元类 默认的元类 type
 					if cand and cand.startswith('http'):
 						headers = _iphone
 						url = cand
-						result["format"] = 'video/mp4'
+						result["format"] = 'mp4'
+					if not url:
+						_fb, _fmt = self._ysp_vip_fallback(_ysp_vid)
+						if _fb:
+							headers = {'User-Agent': _FREE_UA}
+							url = _fb
+							result["format"] = _fmt
 			except Exception:
 				pass
 		result["parse"] = parse # 0=不嗅探/直链播放
 		result["playUrl"] = ''
 		result["url"] = url
-		result["header"] =headers
+		result["header"] = json.dumps(headers, ensure_ascii=False)  # 双壳统一: JSON 字符串
 		return result
 	config = {
 	"player": {},
@@ -1627,6 +1897,17 @@ class Spider(Spider):  # 元类 默认的元类 type
 		t = t.replace('《', '').replace('》', '')
 		t = _re.sub(r'^\s+|\s+$', '', t)
 		return t or title
+	#【选集标题净化】去掉书名号并替换 vod_play_url 分隔符($ #), 避免标题里的特殊字符把
+	#  "标题$编号#标题2$编号2" 播放串切坏(切坏后壳子会提示没有剧集/无法播放)。
+	def _safe_ep_title(self, title):
+		try:
+			t = str(title or '').strip()
+			t = t.replace('《', '').replace('》', '')
+			t = t.replace('$', '＄').replace('#', '＃')
+			t = re.sub(r'[\r\n\t]+', ' ', t).strip()
+			return t
+		except Exception:
+			return str(title or '').strip()
 	#【标题清爽化】去掉剧名前缀：从"第N集"或8位日期处截取到结尾, 保留区分信息
 	def _clean_ep_title(self, title):
 		try:
@@ -1635,8 +1916,7 @@ class Spider(Spider):  # 元类 默认的元类 type
 			return title
 		if not title:
 			return title
-		t = str(title).strip()
-		t = t.replace('《', '').replace('》', '')
+		t = self._safe_ep_title(title)
 		t = _re.sub(r'\s{2,}', ' ', t).strip()
 		# 统一从"第N集"处截取到结尾(去掉前面重复剧名): 种墨园 第12集 -> 第12集; 布鲁伊3第1集卧室 -> 第1集卧室
 		m = _re.search(r'第[0-9一二三四五六七八九十百千]+集', t)
@@ -1893,6 +2173,12 @@ class Spider(Spider):  # 元类 默认的元类 type
 		ctx = ssl._create_unverified_context()
 		# 多取流域名failover: H5主域名 -> APK官方域名 -> 备用域名 -> ipv6备用(实测最后一个常超时,仍保留兜底)
 		_YSF_DOMAINS = ['playvv.yangshipin.cn','playvv.ysp.cctv.cn','bkplayvv.ysp.cctv.cn','playvv6.ysp.cctv.cn']
+		# ★分辨率兜底: 旧逻辑要求 vh>=720, 但央视频大量电视剧/动画/节目集只有 864x486 档,
+		#   全部被丢弃 -> 循环重试 6 次(~12s) 后返回空 -> 播放页提示 VIP/无法播放。
+		#   现在: 优先返回 >=720P 的档; 只有低分辨率档时先记入 _fallback, 三个档都试完仍无
+		#   >=720P 就回退用低分辨率档(能播比不能播重要), 不再白等 12 秒。
+		_fallback = ''
+		_paid_round = 0
 		for attempt in range(6):
 			defn = _DEFNS[attempt % len(_DEFNS)]
 			ua_ver = _UA_VERS[attempt % len(_UA_VERS)]
@@ -1913,7 +2199,7 @@ class Spider(Spider):  # 元类 默认的元类 type
 				url = 'https://' + _d + '/playvinfo?' + urllib.parse.urlencode(params)
 				req = urllib.request.Request(url, headers=FULL_HDRS)
 				try:
-					raw = urllib.request.urlopen(req, timeout=8, context=ctx).read().decode('utf-8', errors='replace')
+					raw = urllib.request.urlopen(req, timeout=5, context=ctx).read().decode('utf-8', errors='replace')
 				except Exception:
 					continue
 				s = raw.strip()
@@ -1924,6 +2210,11 @@ class Spider(Spider):  # 元类 默认的元类 type
 					jo = json.loads(s)
 				except Exception:
 					continue
+				# ★VIP快速失败: em=85且exem=-12 = 明确的付费无流响应(三档一致), 该档不再换域名;
+				#   一轮三档全付费即返回空, 避免旧逻辑空等6轮(~12s)后再走VIP回退。
+				if jo.get('em') == 85 and jo.get('exem') == -12:
+					_paid_round += 1
+					break
 				# exem: 0=正常; 2=带有效vl的档位响应(综艺期次常返回2而非0); 其它(如-12=无此档)丢弃
 				if jo.get('exem', -1) not in (0, 2):
 					continue
@@ -1932,15 +2223,37 @@ class Spider(Spider):  # 元类 默认的元类 type
 					base = vi['ul']['ui'][0]['url'].rstrip('/') + '/'
 					fn = vi['fn']
 					fvkey = vi['fvkey']
-					# 720P硬约束: 若服务端提供了宽高且低于720, 丢弃并按下一档(或下一attempt)重试
 					_vh = vi.get('vh') or 0
-					if _vh and _vh < 720:
-						continue
 				except Exception:
 					continue
-				return base + fn + '?vkey=' + fvkey + '&sdtfrom=' + sdtfrom + '&guid=' + guid
-			time.sleep(0.4 * (attempt + 1))
-		return ''
+				_u = base + fn + '?vkey=' + fvkey + '&sdtfrom=' + sdtfrom + '&guid=' + guid
+				if not _vh or _vh >= 720:
+					return _u
+				# 低于720P: 先记兜底, 继续试下一档; 本域名已有有效流就不再换域名
+				if not _fallback:
+					_fallback = _u
+				break
+			if _paid_round >= len(_DEFNS) and not _fallback:
+				return ''
+			if _fallback and attempt >= len(_DEFNS) - 1:
+				return _fallback
+			if not _fallback and _paid_round == 0:
+				time.sleep(0.4 * (attempt + 1))
+		return _fallback
+	# ============ VIP集通用回退: 央视频付费集 -> 公开采集源m3u8直链(所有需解锁剧集共用) ============
+	def _ysp_vip_fallback(self, vid):
+		"""央视频VIP集取流失败后的通用回退: 按 剧名+集数 从公开采集接口匹配 m3u8 直链。
+		返回 (url, fmt) 或 ('', '')。"""
+		try:
+			_nm, _ep = _ysp_vip_meta(vid)
+			if not _nm:
+				return '', ''
+			_m3, _api = _free_src_ep(_nm, _ep)
+			if _m3 and _m3.startswith('http'):
+				return _m3, 'm3u8'
+		except Exception:
+			pass
+		return '', ''
 	# ============ 选集VIP轻量判定(单次playvinfo, exem判据, 约0.7s) ============
 	def _ysp_is_vip(self, vid, timeout=5):
 		# 仅对央视频vid(形如 z0000459kta / r000095lofp)判定

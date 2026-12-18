@@ -20,19 +20,26 @@ class LxMusicStream {
 }
 
 class LxMusicResolution {
-  const LxMusicResolution(this.source, this.stream);
+  const LxMusicResolution(this.source, this.stream, {required this.quality});
   final LxMusicSource source;
   final LxMusicStream stream;
+  final String quality;
 }
 
 /// 落雪音源的 Dart 侧封装：脚本执行由 Go 核心的 goja 承担，这里只负责
 /// 选音源、组织 musicInfo，以及解析脚本返回的 URL / 歌词 / 封面。
 class LxMusicService {
   LxMusicService(this.repository, [http.Client? client])
-    : _client = client ?? http.Client();
+    : _client = client ?? http.Client(),
+      _ownsClient = client == null;
 
   final AppRepository repository;
   final http.Client _client;
+  final bool _ownsClient;
+
+  void dispose() {
+    if (_ownsClient) _client.close();
+  }
 
   Future<Map<String, dynamic>> init(LxMusicSource source) =>
       repository.lxInit(sourceId: source.id, script: source.script);
@@ -50,20 +57,33 @@ class LxMusicService {
       throw MusicFailure('没有可用的${song.platform.label}音源，请先在「音源」里导入落雪音源脚本');
     }
     String? lastError;
-    for (final source in candidates) {
-      try {
-        final result = await repository.lxRequest(
-          sourceId: source.id,
-          script: source.script,
-          platform: song.platform.id,
-          action: 'musicUrl',
-          info: {'type': quality, 'musicInfo': song.musicInfo},
-        );
-        final stream = _stream(result);
-        if (stream != null) return LxMusicResolution(source, stream);
-        lastError = '音源「${source.name}」未返回播放地址';
-      } catch (error) {
-        lastError = '音源「${source.name}」解析失败：$error';
+    // 首选音质拿不到时先向下降级；若所选音质恰好完全没被任何音源声明，
+    // 再把剩下的更高音质也试一遍，避免只能播某一档音质的音源直接失败。
+    final downward = musicQualityFallbacks(quality);
+    final qualities = [
+      ...downward,
+      for (final candidate in musicQualityOrder)
+        if (!downward.contains(candidate)) candidate,
+    ];
+    for (final candidateQuality in qualities) {
+      for (final source in candidates) {
+        if (!source.supportsQuality(song.platform, candidateQuality)) continue;
+        try {
+          final result = await repository.lxRequest(
+            sourceId: source.id,
+            script: source.script,
+            platform: song.platform.id,
+            action: 'musicUrl',
+            info: {'type': candidateQuality, 'musicInfo': song.musicInfo},
+          );
+          final stream = _stream(result);
+          if (stream != null) {
+            return LxMusicResolution(source, stream, quality: candidateQuality);
+          }
+          lastError = '音源「${source.name}」未返回播放地址';
+        } catch (error) {
+          lastError = '音源「${source.name}」解析失败：$error';
+        }
       }
     }
     throw MusicFailure(lastError ?? '音源未返回播放地址');
@@ -121,6 +141,58 @@ class LxMusicService {
                 entry.value['type'] == null ||
                 entry.value['type'] == 'music'))
           '${entry.key}'.trim(),
+    ];
+  }
+
+  static Map<String, List<String>> qualitiesFromInit(
+    Map<String, dynamic> result,
+  ) {
+    final inited = result['inited'];
+    if (inited is! Map) return const {};
+    final sources = inited['sources'];
+    if (sources is! Map) return const {};
+    final out = <String, List<String>>{};
+    for (final entry in sources.entries) {
+      final value = entry.value;
+      if (value is! Map) continue;
+      if (value['type'] != null && value['type'] != 'music') continue;
+      final raw = value['qualitys'];
+      if (raw is! List) continue;
+      final list = [
+        for (final item in raw)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+      if (list.isNotEmpty) out['${entry.key}'] = list;
+    }
+    return out;
+  }
+
+  /// 当前音源实际可能提供的音质。所有音源都没有声明时按落雪四档全部列出，
+  /// 具体歌曲是否支持由播放 / 下载时的降级逻辑再判断。
+  static List<String> availableQualities(
+    List<LxMusicSource> sources,
+    MusicPlatform platform,
+  ) {
+    final declared = <String>{};
+    var anyDeclared = false;
+    var anyUndeclared = false;
+    for (final source in sources) {
+      if (!source.supports(platform)) continue;
+      final list = source.qualities[platform.id];
+      if (list == null || list.isEmpty) {
+        anyUndeclared = true;
+        continue;
+      }
+      anyDeclared = true;
+      declared.addAll(list);
+    }
+    // 只要有一个可用音源没有声明音质，就无法安全推断上限，直接列全四档。
+    if (!anyDeclared || anyUndeclared) {
+      return List<String>.of(musicQualityOrder);
+    }
+    return [
+      for (final quality in musicQualityOrder)
+        if (declared.contains(quality)) quality,
     ];
   }
 
