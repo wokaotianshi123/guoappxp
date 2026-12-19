@@ -1768,6 +1768,13 @@ class Spider(Spider):  # 元类 默认的元类 type
 							result["format"] = _fmt
 					except Exception:
 						pass
+				if not url:
+					# ★试看兜底: 回退源也拿不到完整正片时, 退回本次取流得到的试看直链(好过报错)
+					_pu = getattr(self, '_ysp_preview_url', '')
+					if _pu and _pu.startswith('http'):
+						headers = _iphone
+						url = _pu
+						result["format"] = 'mp4'
 			except Exception:
 				pass
 			if not url:
@@ -1794,6 +1801,13 @@ class Spider(Spider):  # 元类 默认的元类 type
 							headers = {'User-Agent': _FREE_UA}
 							url = _fb
 							result["format"] = _fmt
+					if not url:
+						# ★试看兜底(同上)
+						_pu = getattr(self, '_ysp_preview_url', '')
+						if _pu and _pu.startswith('http'):
+							headers = _iphone
+							url = _pu
+							result["format"] = 'mp4'
 			except Exception:
 				pass
 		result["parse"] = parse # 0=不嗅探/直链播放
@@ -2179,6 +2193,8 @@ class Spider(Spider):  # 元类 默认的元类 type
 		#   >=720P 就回退用低分辨率档(能播比不能播重要), 不再白等 12 秒。
 		_fallback = ''
 		_paid_round = 0
+		# ★试看流记录: 付费集的试看片段(preview=300/360, paytype=880)直链, 仅在VIP回退也失败时作最后兜底
+		self._ysp_preview_url = ''
 		for attempt in range(6):
 			defn = _DEFNS[attempt % len(_DEFNS)]
 			ua_ver = _UA_VERS[attempt % len(_UA_VERS)]
@@ -2215,6 +2231,24 @@ class Spider(Spider):  # 元类 默认的元类 type
 				if jo.get('em') == 85 and jo.get('exem') == -12:
 					_paid_round += 1
 					break
+				# ★试看流识别(电影/电视剧只能看5~6分钟的根因):
+				#   付费集的试看片段也带合法vl/fvkey, 旧逻辑直接当正片返回 -> 只能播几分钟。
+				#   实测: 正片总时长 vi.td=8219s, 但 jo.preview=360(允许试看的秒数), paytype=880;
+				#   免费正片 preview=999999 / paytype=879。命中试看: 记下直链作最后兜底,
+				#   立即返回空 -> playerContent 走VIP回退(公开采集源m3u8完整正片)。
+				try:
+					_pv = int(jo.get('preview') or 0)
+				except Exception:
+					_pv = 0
+				if 0 < _pv < 999999:
+					try:
+						_vi = jo['vl']['vi'][0]
+						_pu = _vi['ul']['ui'][0]['url'].rstrip('/') + '/' + _vi['fn'] + '?vkey=' + _vi['fvkey'] + '&sdtfrom=' + sdtfrom + '&guid=' + guid
+						if _pu.startswith('http') and not self._ysp_preview_url:
+							self._ysp_preview_url = _pu
+					except Exception:
+						pass
+					return ''
 				# exem: 0=正常; 2=带有效vl的档位响应(综艺期次常返回2而非0); 其它(如-12=无此档)丢弃
 				if jo.get('exem', -1) not in (0, 2):
 					continue
@@ -2311,6 +2345,13 @@ class Spider(Spider):  # 元类 默认的元类 type
 						vi = jo['vl']['vi'][0]
 						fvkey = vi.get('fvkey') or ''
 						if len(fvkey) > 50 and vi.get('ul'):
+							# ★试看流(preview 有限值, 通常300/360): 只给5~6分钟试看, 判 VIP
+							try:
+								_pv = int(jo.get('preview') or 0)
+							except Exception:
+								_pv = 0
+							if 0 < _pv < 999999:
+								return True
 							# 带完整fvkey+取流url = 该档可完整免费播放 → 判免费(不标VIP)
 							return False
 					# 有效档但无完整流(仅em/errinfo, 或试看短fvkey): 属真付费/VIP
