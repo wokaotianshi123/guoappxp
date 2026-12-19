@@ -83,13 +83,17 @@ class _SkipRow extends StatelessWidget {
       children: [
         SizedBox(width: 44, child: Text(title)),
         Expanded(
-          child: Slider(
-            value: seconds.clamp(0, dramaSkipMaxSeconds).toDouble(),
-            min: 0,
-            max: dramaSkipMaxSeconds.toDouble(),
-            divisions: dramaSkipMaxSeconds ~/ 5,
-            label: '${seconds}s',
-            onChanged: (value) => onChanged(value.round()),
+          child: MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(navigationMode: NavigationMode.directional),
+            child: Slider(
+              value: seconds.clamp(0, dramaSkipMaxSeconds).toDouble(),
+              min: 0,
+              max: dramaSkipMaxSeconds.toDouble(),
+              divisions: dramaSkipMaxSeconds ~/ 5,
+              label: '${seconds}s',
+              onChanged: (value) => onChanged(value.round()),
+            ),
           ),
         ),
         Text('${seconds}s'),

@@ -159,15 +159,19 @@ class _SkipSliderState extends State<_SkipSlider> {
             ),
             child: Semantics(
               label: '默认${widget.title}',
-              child: Slider(
-                min: 0,
-                max: _skipSliderMax,
-                divisions: _skipSliderMax.round(),
-                value: seconds.clamp(0, _skipSliderMax.round()).toDouble(),
-                semanticFormatterCallback: (value) =>
-                    value.round() == 0 ? '不跳过' : '${value.round()} 秒',
-                onChanged: _show,
-                onChangeEnd: _commit,
+              child: MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(navigationMode: NavigationMode.directional),
+                child: Slider(
+                  min: 0,
+                  max: _skipSliderMax,
+                  divisions: _skipSliderMax.round(),
+                  value: seconds.clamp(0, _skipSliderMax.round()).toDouble(),
+                  semanticFormatterCallback: (value) =>
+                      value.round() == 0 ? '不跳过' : '${value.round()} 秒',
+                  onChanged: _show,
+                  onChangeEnd: _commit,
+                ),
               ),
             ),
           ),

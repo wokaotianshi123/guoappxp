@@ -79,21 +79,25 @@ class _PlaybackSpeedSliderState extends State<PlaybackSpeedSlider> {
                     enabledThumbRadius: 8,
                   ),
                 ),
-                child: Semantics(
-                  label: widget.title,
-                  child: Slider(
-                    key: const ValueKey('playback-speed-slider'),
-                    min: minPlaybackSpeed,
-                    max: maxPlaybackSpeed,
-                    divisions:
-                        ((maxPlaybackSpeed - minPlaybackSpeed) *
-                                playbackStepsPerUnit)
-                            .round(),
-                    value: speed,
-                    semanticFormatterCallback: (value) =>
-                        '${snapPlaybackSpeed(value)} 倍速',
-                    onChanged: _show,
-                    onChangeEnd: _commit,
+                child: MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(navigationMode: NavigationMode.directional),
+                  child: Semantics(
+                    label: widget.title,
+                    child: Slider(
+                      key: const ValueKey('playback-speed-slider'),
+                      min: minPlaybackSpeed,
+                      max: maxPlaybackSpeed,
+                      divisions:
+                          ((maxPlaybackSpeed - minPlaybackSpeed) *
+                                  playbackStepsPerUnit)
+                              .round(),
+                      value: speed,
+                      semanticFormatterCallback: (value) =>
+                          '${snapPlaybackSpeed(value)} 倍速',
+                      onChanged: _show,
+                      onChangeEnd: _commit,
+                    ),
                   ),
                 ),
               ),

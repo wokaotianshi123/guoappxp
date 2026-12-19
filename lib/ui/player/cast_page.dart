@@ -340,19 +340,24 @@ class _CastPageState extends State<CastPage> {
                             textAlign: TextAlign.center,
                             style: TextStyle(color: colors.error),
                           ),
-                        Slider(
-                          value: shown,
-                          max: max,
-                          onChanged: seekable
-                              ? (value) => setState(() => _drag = value)
-                              : null,
-                          onChangeEnd: (value) {
-                            setState(() {
-                              _drag = null;
-                              _position = value;
-                            });
-                            unawaited(_control('seek', position: value));
-                          },
+                        MediaQuery(
+                          data: MediaQuery.of(context).copyWith(
+                            navigationMode: NavigationMode.directional,
+                          ),
+                          child: Slider(
+                            value: shown,
+                            max: max,
+                            onChanged: seekable
+                                ? (value) => setState(() => _drag = value)
+                                : null,
+                            onChangeEnd: (value) {
+                              setState(() {
+                                _drag = null;
+                                _position = value;
+                              });
+                              unawaited(_control('seek', position: value));
+                            },
+                          ),
                         ),
                         Text(
                           '${formatClock(Duration(milliseconds: (shown * 1000).round()))} / ${formatClock(Duration(milliseconds: (_duration * 1000).round()))}',

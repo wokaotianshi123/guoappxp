@@ -3,28 +3,178 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'music_models.dart';
+import 'music_search.dart';
 
 /// 平台歌词接口。落雪音源的 lyric 动作并非每个脚本都实现，因此优先使用
 /// lx-music 原本的平台歌词接口；仍取不到时再由播放器尝试音源脚本。
 class MusicLyricService {
-  MusicLyricService({http.Client? client})
+  MusicLyricService({http.Client? client, MusicSearchService? searchService})
     : _client = client ?? http.Client(),
-      _ownsClient = client == null;
+      _ownsClient = client == null,
+      _searchService = searchService;
 
   final http.Client _client;
   final bool _ownsClient;
+  final MusicSearchService? _searchService;
 
   void dispose() {
     if (_ownsClient) _client.close();
   }
 
-  Future<String> fetch(MusicSong song) async => switch (song.platform) {
-    MusicPlatform.kw => _kuwo(song),
-    MusicPlatform.kg => _kugou(song),
-    MusicPlatform.tx => _qq(song),
-    MusicPlatform.wy => _netease(song),
-    MusicPlatform.mg => _migu(song),
-  };
+  Future<String> fetch(MusicSong song) async {
+    String? lastError;
+    try {
+      final text = await _fetchPlatform(song);
+      if (text.trim().isNotEmpty) return text;
+    } catch (error) {
+      lastError = '$error';
+    }
+    // 当前平台歌词拿不到时，按歌名 + 歌手去其它平台搜索，再按名称、
+    // 歌手和时长挑出最匹配的歌曲，取它所在平台的歌词。
+    try {
+      final matched = await _fetchMatched(song);
+      if (matched.trim().isNotEmpty) return matched;
+    } catch (error) {
+      lastError ??= '$error';
+    }
+    throw MusicLyricFailure(lastError ?? '没有找到匹配歌词');
+  }
+
+  Future<String> _fetchPlatform(MusicSong song) async =>
+      switch (song.platform) {
+        MusicPlatform.kw => _kuwo(song),
+        MusicPlatform.kg => _kugou(song),
+        MusicPlatform.tx => _qq(song),
+        MusicPlatform.wy => _netease(song),
+        MusicPlatform.mg => _migu(song),
+      };
+
+  Future<String> _fetchMatched(MusicSong target) async {
+    final name = target.name.trim();
+    if (name.isEmpty) return '';
+    final withArtist = [
+      name,
+      if (target.artists.trim().isNotEmpty) target.artists.trim(),
+    ].join(' ');
+    final service = _searchService ?? MusicSearchService(_client);
+    final tried = <String>{};
+    try {
+      for (final query in [withArtist, name]) {
+        if (query.trim().isEmpty) continue;
+        final candidates = await _searchQuery(service, query);
+        final ranked = _rankCandidates(target, candidates);
+        for (final candidate in ranked.take(5)) {
+          if (candidate.id == target.id || !tried.add(candidate.id)) continue;
+          try {
+            final text = await _fetchPlatform(candidate);
+            if (text.trim().isNotEmpty) return text;
+          } catch (_) {
+            // 换下一个匹配结果继续取歌词。
+          }
+        }
+      }
+    } finally {
+      if (_searchService == null) service.dispose();
+    }
+    return '';
+  }
+
+  Future<List<MusicSong>> _searchQuery(
+    MusicSearchService service,
+    String query,
+  ) async {
+    try {
+      return await service.searchAll(query, limit: 5);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  List<MusicSong> _rankCandidates(
+    MusicSong target,
+    List<MusicSong> candidates,
+  ) {
+    final scored = <({MusicSong song, int score})>[];
+    for (final candidate in candidates) {
+      final score = _scoreCandidate(target, candidate);
+      if (score != null) scored.add((song: candidate, score: score));
+    }
+    scored.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      if (byScore != 0) return byScore;
+      return a.song.id.compareTo(b.song.id);
+    });
+    return [for (final item in scored) item.song];
+  }
+
+  int? _scoreCandidate(MusicSong target, MusicSong candidate) {
+    final targetName = _normalize(target.name);
+    final candidateName = _normalize(candidate.name);
+    if (targetName.isEmpty || candidateName.isEmpty) return null;
+    final exact = targetName == candidateName;
+    final contains =
+        targetName.contains(candidateName) ||
+        candidateName.contains(targetName);
+    if (!exact && !contains) return null;
+    var score = exact ? 100 : 70;
+    final extra = (candidateName.length - targetName.length).abs();
+    score -= extra > 20 ? 20 : extra;
+
+    final targetArtist = _normalize(target.artists);
+    final candidateArtist = _normalize(candidate.artists);
+    if (targetArtist.isNotEmpty) {
+      if (candidateArtist.isEmpty) {
+        score -= 20;
+      } else if (candidateArtist.contains(targetArtist) ||
+          targetArtist.contains(candidateArtist)) {
+        score += 40;
+      } else {
+        // 同名不同歌手很容易匹配到翻唱、伴奏或他人版本，直接排除。
+        return null;
+      }
+    }
+    if (target.durationMs > 0 && candidate.durationMs > 0) {
+      final diff = (target.durationMs - candidate.durationMs).abs();
+      if (diff <= 2000) {
+        score += 30;
+      } else if (diff <= 5000) {
+        score += 20;
+      } else if (diff <= 10000) {
+        score += 10;
+      } else if (diff > 20000) {
+        score -= 30;
+      }
+    }
+    final targetLower = target.name.toLowerCase();
+    final candidateLower = candidate.name.toLowerCase();
+    for (final tag in const [
+      '伴奏',
+      '纯音乐',
+      '翻唱',
+      'cover',
+      'karaoke',
+      'instrumental',
+      'remix',
+      'dj',
+      '现场',
+      'live',
+      '改版',
+      '女声版',
+      '男声版',
+      '降调',
+      '升调',
+    ]) {
+      if (candidateLower.contains(tag) && !targetLower.contains(tag)) {
+        score -= 35;
+      }
+    }
+    return score >= 70 ? score : null;
+  }
+
+  String _normalize(String value) => value.toLowerCase().replaceAll(
+    RegExp(r'[\s\u3000，。！？、：；·「」『』（）【】《》“”‘’.,!?:;\-_/()\[\]{}]+'),
+    '',
+  );
 
   Future<String> _kuwo(MusicSong song) async {
     final id = _text(

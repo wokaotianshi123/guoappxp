@@ -456,22 +456,26 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Slider(
-                    value: maxMs > 0 ? currentMs : 0.0,
-                    max: maxMs > 0 ? maxMs : 1.0,
-                    onChanged: maxMs > 0 && !session.loading
-                        ? (value) => setState(() => _dragMs = value)
-                        : null,
-                    onChangeEnd: maxMs > 0 && !session.loading
-                        ? (value) {
-                            setState(() => _dragMs = null);
-                            unawaited(
-                              session.seek(
-                                Duration(milliseconds: value.round()),
-                              ),
-                            );
-                          }
-                        : null,
+                  MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(navigationMode: NavigationMode.directional),
+                    child: Slider(
+                      value: maxMs > 0 ? currentMs : 0.0,
+                      max: maxMs > 0 ? maxMs : 1.0,
+                      onChanged: maxMs > 0 && !session.loading
+                          ? (value) => setState(() => _dragMs = value)
+                          : null,
+                      onChangeEnd: maxMs > 0 && !session.loading
+                          ? (value) {
+                              setState(() => _dragMs = null);
+                              unawaited(
+                                session.seek(
+                                  Duration(milliseconds: value.round()),
+                                ),
+                              );
+                            }
+                          : null,
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),

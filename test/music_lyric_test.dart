@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:duanju_app/music/music_lyric.dart';
 import 'package:duanju_app/music/music_models.dart';
+import 'package:duanju_app/music/music_search.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -145,4 +146,61 @@ void main() {
     );
     expect(text, contains('咪咕歌词'));
   });
+  test('当前平台没歌词时按歌名歌手匹配其他平台歌词', () async {
+    final client = MockClient((request) async {
+      if (request.url.host == 'm.kuwo.cn') {
+        return _json({'data': null});
+      }
+      if (request.url.host == 'c.y.qq.com') {
+        return _json({'lyric': '[00:01.00]匹配到的歌词'});
+      }
+      throw StateError('unexpected ${request.url}');
+    });
+    final search = _FakeSearchService([
+      MusicSong(
+        platform: MusicPlatform.wy,
+        songId: 'cover',
+        name: '晴天',
+        artists: '翻唱歌手',
+        durationMs: 269000,
+      ),
+      MusicSong(
+        platform: MusicPlatform.tx,
+        songId: '0039MnYb0qxYhV',
+        name: '晴天',
+        artists: '周杰伦',
+        durationMs: 269000,
+        musicInfo: const {'songmid': '0039MnYb0qxYhV'},
+      ),
+    ]);
+    final service = MusicLyricService(client: client, searchService: search);
+    addTearDown(service.dispose);
+    addTearDown(search.dispose);
+    final text = await service.fetch(
+      MusicSong(
+        platform: MusicPlatform.kw,
+        songId: '228908',
+        name: '晴天',
+        artists: '周杰伦',
+        durationMs: 269000,
+        musicInfo: const {'songmid': '228908'},
+      ),
+    );
+    expect(text, contains('匹配到的歌词'));
+    expect(search.queries.single, '晴天 周杰伦');
+  });
+}
+
+class _FakeSearchService extends MusicSearchService {
+  _FakeSearchService(this.candidates)
+    : super(MockClient((_) async => http.Response('{}', 200)));
+
+  final List<MusicSong> candidates;
+  final queries = <String>[];
+
+  @override
+  Future<List<MusicSong>> searchAll(String query, {int limit = 20}) async {
+    queries.add(query);
+    return candidates;
+  }
 }

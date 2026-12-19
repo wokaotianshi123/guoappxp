@@ -40,6 +40,13 @@ class ContainedSlider extends StatelessWidget {
     final enabled = slider.onChanged != null;
     final current = _fraction(slider.value);
     final step = _step(Theme.of(context).platform);
+    // 方向导航模式下 Slider 只消费左右键，上下键留给焦点遍历；
+    // 否则遥控器焦点落到进度/音量条上就再也出不来。
+    final directional = MediaQuery(
+      data: MediaQuery.of(context)
+          .copyWith(navigationMode: NavigationMode.directional),
+      child: slider,
+    );
     return Semantics(
       container: true,
       slider: true,
@@ -54,7 +61,7 @@ class ContainedSlider extends StatelessWidget {
         child: Overlay.wrap(
           clipBehavior: Clip.none,
           alwaysSizeToContent: true,
-          child: slider,
+          child: directional,
         ),
       ),
     );
