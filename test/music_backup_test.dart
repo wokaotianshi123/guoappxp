@@ -45,6 +45,7 @@ void main() {
       'music.source.success': jsonEncode({
         'kw': ['src1'],
       }),
+      'music.cover.mode': 'coverOnly',
       'music.sync.settingsAt': 456,
     });
 
@@ -63,6 +64,7 @@ void main() {
     expect(music.sourceSwitchMode, MusicSourceSwitchMode.manual);
     expect(music.manualSourceId, 'src1');
     expect(music.successfulSources(MusicPlatform.kw), ['src1']);
+    expect(music.coverDisplayMode, MusicCoverDisplayMode.coverOnly);
     expect(music.settingsUpdatedAt, 456);
   });
   test('WebDAV 快照保留听歌音源、最近播放和切源记忆', () async {
@@ -96,6 +98,7 @@ void main() {
       'music.source.success': jsonEncode({
         'kw': ['src-webdav'],
       }),
+      'music.cover.mode': 'coverOnly',
     });
     final snapshot = await local.exportSyncSnapshot();
     expect(snapshot.music.sources.single.id, 'src-webdav');
@@ -103,6 +106,7 @@ void main() {
     expect(snapshot.music.quality, '320k');
     expect(snapshot.music.sourceMode, MusicSourceSwitchMode.manual);
     expect(snapshot.music.manualSourceId, 'src-webdav');
+    expect(snapshot.music.coverMode, MusicCoverDisplayMode.coverOnly);
 
     final restored = await openStore();
     expect(
@@ -118,5 +122,6 @@ void main() {
     expect(music.musicQuality, '320k');
     expect(music.sourceSwitchMode, MusicSourceSwitchMode.manual);
     expect(music.manualSourceId, 'src-webdav');
+    expect(music.coverDisplayMode, MusicCoverDisplayMode.coverOnly);
   });
 }

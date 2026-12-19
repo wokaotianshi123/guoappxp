@@ -5,6 +5,8 @@
 import 'package:flutter/material.dart';
 
 import '../../drama_skip_range.dart';
+import '../app_scope.dart';
+import 'settings_rows.dart';
 
 /// 滑块上限：片头片尾 3 分钟已经远超常见长度，再长用播放页的「取当前进度」。
 const _skipSliderMax = 180.0;
@@ -19,10 +21,28 @@ class SkipDefaultSettings extends StatelessWidget {
   final DramaSkipRange range;
   final Future<void> Function(DramaSkipRange) onCommit;
 
+  static const _presetSeconds = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180];
+
+  static Map<int, String> _options(int current) {
+    final values = {..._presetSeconds, current}.toList()..sort();
+    return {for (final value in values) value: _label(value)};
+  }
+
+  static String _label(int seconds) {
+    if (seconds <= 0) return '不跳过';
+    if (seconds % 60 == 0) return '${seconds ~/ 60} 分钟';
+    final minutes = seconds ~/ 60;
+    final rest = seconds % 60;
+    return minutes > 0 ? '$minutes 分 $rest 秒' : '$rest 秒';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    // 电视遥控器的上下键会被 Slider 吞掉，导致焦点卡在片头/片尾滑块里。
+    // TV 使用与「默认倍速」相同的离散选项，遥控器可以直接上下移动和确认。
+    final television = AppScope.of(context).television;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -47,20 +67,41 @@ class SkipDefaultSettings extends StatelessWidget {
             ),
           ),
         ),
-        _SkipSlider(
-          key: const ValueKey('skip-default-intro'),
-          title: '片头',
-          seconds: range.introSeconds,
-          onCommit: (seconds) =>
-              onCommit(range.copyWith(introSeconds: seconds)),
-        ),
-        _SkipSlider(
-          key: const ValueKey('skip-default-outro'),
-          title: '片尾',
-          seconds: range.outroSeconds,
-          onCommit: (seconds) =>
-              onCommit(range.copyWith(outroSeconds: seconds)),
-        ),
+        if (television) ...[
+          ValueTile<int>(
+            title: '片头',
+            subtitle: '默认跳过片头的秒数',
+            options: _options(range.introSeconds),
+            value: range.introSeconds,
+            onChanged: (seconds) {
+              onCommit(range.copyWith(introSeconds: seconds));
+            },
+          ),
+          ValueTile<int>(
+            title: '片尾',
+            subtitle: '默认跳过片尾的秒数',
+            options: _options(range.outroSeconds),
+            value: range.outroSeconds,
+            onChanged: (seconds) {
+              onCommit(range.copyWith(outroSeconds: seconds));
+            },
+          ),
+        ] else ...[
+          _SkipSlider(
+            key: const ValueKey('skip-default-intro'),
+            title: '片头',
+            seconds: range.introSeconds,
+            onCommit: (seconds) =>
+                onCommit(range.copyWith(introSeconds: seconds)),
+          ),
+          _SkipSlider(
+            key: const ValueKey('skip-default-outro'),
+            title: '片尾',
+            seconds: range.outroSeconds,
+            onCommit: (seconds) =>
+                onCommit(range.copyWith(outroSeconds: seconds)),
+          ),
+        ],
       ],
     );
   }

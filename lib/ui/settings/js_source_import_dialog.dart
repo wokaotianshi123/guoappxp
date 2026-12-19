@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../js_source/js_source_presets.dart';
+import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/lan_text_input.dart';
 
 /// 「从网址导入」脚本源的弹层。
 ///
@@ -39,6 +41,7 @@ class _JsSourceImportDialogState extends State<JsSourceImportDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final television = AppScope.of(context).television;
     return AlertDialog(
       title: const Text('从网址导入'),
       scrollable: true,
@@ -76,7 +79,7 @@ class _JsSourceImportDialogState extends State<JsSourceImportDialog> {
             TextField(
               key: const ValueKey('js-subscription-url'),
               controller: _url,
-              autofocus: true,
+              autofocus: !television,
               maxLines: 3,
               minLines: 1,
               keyboardType: TextInputType.url,
@@ -90,6 +93,15 @@ class _JsSourceImportDialogState extends State<JsSourceImportDialog> {
                 border: OutlineInputBorder(),
               ),
             ),
+            if (television) ...[
+              const SizedBox(height: 8),
+              LanTextScanButton(
+                controller: _url,
+                title: '输入脚本或订阅地址',
+                prompt: '在手机上填写脚本直链或订阅地址，发送后回填到电视',
+                onChanged: () => setState(() {}),
+              ),
+            ],
             const SizedBox(height: 8),
             Text(
               '内置订阅只填入地址，导入前可以换成自己的镜像或分支。',

@@ -484,6 +484,7 @@ void main() {
         quality: 'flac',
         sourceMode: MusicSourceSwitchMode.manual,
         manualSourceId: 'b',
+        coverMode: MusicCoverDisplayMode.coverOnly,
         playlists: [
           MusicPlaylist(id: 'p1', name: '云端歌单', songs: [songB]),
         ],
@@ -499,6 +500,7 @@ void main() {
     expect(merged.merged.music.quality, 'flac');
     expect(merged.merged.music.sourceMode, MusicSourceSwitchMode.manual);
     expect(merged.merged.music.manualSourceId, 'b');
+    expect(merged.merged.music.coverMode, MusicCoverDisplayMode.coverOnly);
     expect(merged.merged.music.sourceSuccess['kw'], ['a', 'b']);
     expect(merged.merged.music.playlists.single.songs.map((song) => song.id), [
       songA.id,

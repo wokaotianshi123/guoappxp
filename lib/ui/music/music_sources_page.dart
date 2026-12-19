@@ -11,6 +11,7 @@ import '../../music/music_models.dart';
 import '../../music/music_store.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/lan_text_input.dart';
 import '../widgets/status_view.dart';
 
 /// 听歌音源：兼容落雪音乐（LX Music）自定义音源脚本，仅管理员可导入。
@@ -526,47 +527,61 @@ class _LinkMusicScriptDialogState extends State<_LinkMusicScriptDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('链接导入音源'),
-    content: SizedBox(
-      width: 560,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '填写直接返回落雪音源脚本全文（.js）的链接，例如 GitHub raw 或自建文件地址。',
-            style: TextStyle(fontSize: 12),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _controller,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _submit(),
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              hintText: 'https://example.com/music-source.js',
+  Widget build(BuildContext context) {
+    final television = AppScope.of(context).television;
+    return AlertDialog(
+      title: const Text('链接导入音源'),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '填写直接返回落雪音源脚本全文（.js）的链接，例如 GitHub raw 或自建文件地址。',
+              style: TextStyle(fontSize: 12),
             ),
-          ),
-          const SizedBox(height: 8),
-          const Text('下载后会先校验脚本能否初始化，失败不会保存。', style: TextStyle(fontSize: 11)),
-        ],
-      ),
-    ),
-    actions: [
-      FocusRing(
-        radius: 20,
-        child: TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _controller,
+              autofocus: !television,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'https://example.com/music-source.js',
+              ),
+            ),
+            if (television) ...[
+              const SizedBox(height: 8),
+              LanTextScanButton(
+                controller: _controller,
+                title: '输入音源脚本链接',
+                prompt: '在手机上填写落雪音源脚本链接，发送后回填到电视',
+              ),
+            ],
+            const SizedBox(height: 8),
+            const Text(
+              '下载后会先校验脚本能否初始化，失败不会保存。',
+              style: TextStyle(fontSize: 11),
+            ),
+          ],
         ),
       ),
-      FocusRing(
-        radius: 20,
-        child: FilledButton(onPressed: _submit, child: const Text('导入')),
-      ),
-    ],
-  );
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(onPressed: _submit, child: const Text('导入')),
+        ),
+      ],
+    );
+  }
 }

@@ -1492,6 +1492,9 @@ class LocalStore extends ChangeNotifier {
       ),
       manualSourceId: preferences.getString('music.source.manual') ?? '',
       sourceSuccess: success,
+      coverMode: parseMusicCoverDisplayMode(
+        preferences.getString('music.cover.mode'),
+      ),
       playlists: playlists('${prefix}music.playlists'),
       recent: recent('${prefix}music.recent'),
       settingsUpdatedAt: preferences.getInt('music.sync.settingsAt') ?? 0,
@@ -1507,6 +1510,7 @@ class LocalStore extends ChangeNotifier {
     await preferences.setString('music.quality', music.quality);
     await preferences.setString('music.source.mode', music.sourceMode.name);
     await preferences.setString('music.source.manual', music.manualSourceId);
+    await preferences.setString('music.cover.mode', music.coverMode.name);
     await preferences.setString(
       'music.source.success',
       jsonEncode({
@@ -1824,6 +1828,7 @@ class LocalStore extends ChangeNotifier {
       'switchMode': read('music.source.mode', 'rotate'),
       'manualSource': read('music.source.manual', ''),
       'sourceSuccess': read('music.source.success', '{}'),
+      'coverMode': read('music.cover.mode', 'coverAndLyrics'),
       'settingsUpdatedAt': preferences.getInt('music.sync.settingsAt') ?? 0,
       'profiles': profiles,
     };
@@ -1841,6 +1846,10 @@ class LocalStore extends ChangeNotifier {
     await put('music.source.mode', music['switchMode']);
     await put('music.source.manual', music['manualSource']);
     await put('music.source.success', music['sourceSuccess']);
+    await put(
+      'music.cover.mode',
+      music['coverMode'] is String ? music['coverMode'] : 'coverAndLyrics',
+    );
     final updatedAt = music['settingsUpdatedAt'];
     if (updatedAt is num) {
       await preferences.setInt('music.sync.settingsAt', updatedAt.toInt());
@@ -2024,7 +2033,8 @@ class LocalStore extends ChangeNotifier {
         throw const FormatException('备份听歌切源设置无效');
       }
       if (music['manualSource'] is! String ||
-          music['settingsUpdatedAt'] is! int) {
+          music['settingsUpdatedAt'] is! int ||
+          !const ['coverOnly', 'coverAndLyrics'].contains(music['coverMode'])) {
         throw const FormatException('备份听歌设置无效');
       }
       final musicProfiles = music['profiles'];

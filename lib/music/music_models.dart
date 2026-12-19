@@ -49,6 +49,20 @@ extension MusicSourceSwitchModeLabel on MusicSourceSwitchMode {
   };
 }
 
+enum MusicCoverDisplayMode { coverOnly, coverAndLyrics }
+
+extension MusicCoverDisplayModeLabel on MusicCoverDisplayMode {
+  String get label => switch (this) {
+    MusicCoverDisplayMode.coverOnly => '仅封面',
+    MusicCoverDisplayMode.coverAndLyrics => '封面+歌词',
+  };
+}
+
+MusicCoverDisplayMode parseMusicCoverDisplayMode(String? value) =>
+    value == MusicCoverDisplayMode.coverOnly.name
+    ? MusicCoverDisplayMode.coverOnly
+    : MusicCoverDisplayMode.coverAndLyrics;
+
 MusicSourceSwitchMode parseMusicSourceSwitchMode(String? value) =>
     value == MusicSourceSwitchMode.manual.name
     ? MusicSourceSwitchMode.manual

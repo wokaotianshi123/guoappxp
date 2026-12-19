@@ -10,6 +10,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/lan_text_input.dart';
 import '../widgets/status_view.dart';
 import 'settings_rows.dart';
 import 'source_group_choice.dart';
@@ -124,12 +125,7 @@ class _CustomSourcesPageState extends State<CustomSourcesPage> {
           if (!before.contains(source.id)) source.id,
       ];
       if (added.isNotEmpty) {
-        await chooseImportGroup(
-          context,
-          widget.store,
-          added,
-          title: '设置分组',
-        );
+        await chooseImportGroup(context, widget.store, added, title: '设置分组');
       }
       if (mounted) unawaited(_load());
     }
@@ -179,12 +175,7 @@ class _CustomSourcesPageState extends State<CustomSourcesPage> {
           if (row is Map && row['id'] is String) row['id'] as String,
       ];
       if (added.isNotEmpty) {
-        await chooseImportGroup(
-          context,
-          widget.store,
-          added,
-          title: '导入后设置分组',
-        );
+        await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
         if (!mounted) return;
       }
       _showImportResult(result);
@@ -644,6 +635,16 @@ class _CustomSourceEditorState extends State<_CustomSourceEditor> {
                 helperMaxLines: 3,
               ),
             ),
+            if (AppScope.of(context).television)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: LanTextScanButton(
+                  controller: _base,
+                  title: '输入自定义源网址',
+                  prompt: '在手机上填写自定义源网站地址，发送后回填到电视',
+                  onChanged: () => setState(() {}),
+                ),
+              ),
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton.tonalIcon(
@@ -697,9 +698,8 @@ class _CustomSourceEditorState extends State<_CustomSourceEditor> {
                   minLines: 4,
                   keyboardType: TextInputType.multiline,
                   autocorrect: false,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(fontFamily: 'monospace'),
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
                     hintText:
@@ -891,6 +891,15 @@ class _CustomSourceImportDialogState extends State<_CustomSourceImportDialog> {
                         border: OutlineInputBorder(),
                       ),
                     ),
+                    if (television) ...[
+                      const SizedBox(height: 8),
+                      LanTextScanButton(
+                        controller: _url,
+                        title: '输入自定义源配置地址',
+                        prompt: '在手机上填写 TVBox 配置 / JSON / TXT 地址，发送后回填到电视',
+                        onChanged: () => setState(() {}),
+                      ),
+                    ],
                     if (customSourceImportPresets.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       const Text(

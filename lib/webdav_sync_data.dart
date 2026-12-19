@@ -336,6 +336,7 @@ class MusicSyncData {
     this.quality = '128k',
     this.sourceMode = MusicSourceSwitchMode.rotate,
     this.manualSourceId = '',
+    this.coverMode = MusicCoverDisplayMode.coverAndLyrics,
     this.sourceSuccess = const {},
     this.playlists = const [],
     this.recent = const [],
@@ -346,6 +347,7 @@ class MusicSyncData {
   final String quality;
   final MusicSourceSwitchMode sourceMode;
   final String manualSourceId;
+  final MusicCoverDisplayMode coverMode;
   final Map<String, List<String>> sourceSuccess;
   final List<MusicPlaylist> playlists;
   final List<MusicSong> recent;
@@ -361,6 +363,7 @@ class MusicSyncData {
       quality == '128k' &&
       sourceMode == MusicSourceSwitchMode.rotate &&
       manualSourceId.isEmpty &&
+      coverMode == MusicCoverDisplayMode.coverAndLyrics &&
       settingsUpdatedAt == 0;
 
   Map<String, Object?> toJson() => {
@@ -368,6 +371,7 @@ class MusicSyncData {
     'quality': quality,
     'sourceMode': sourceMode.name,
     'manualSourceId': manualSourceId,
+    'coverMode': coverMode.name,
     'sourceSuccess': {
       for (final entry in sourceSuccess.entries)
         entry.key: List<String>.of(entry.value),
@@ -422,6 +426,9 @@ class MusicSyncData {
     final manualSourceId = data['manualSourceId'] is String
         ? (data['manualSourceId'] as String).trim()
         : '';
+    final coverMode = data['coverMode'] is String
+        ? (data['coverMode'] as String)
+        : 'coverAndLyrics';
     final settingsUpdatedAt = data['settingsUpdatedAt'] is num
         ? (data['settingsUpdatedAt'] as num).toInt()
         : 0;
@@ -430,6 +437,7 @@ class MusicSyncData {
       quality: musicQualityOrder.contains(quality) ? quality : '128k',
       sourceMode: parseMusicSourceSwitchMode(switchMode),
       manualSourceId: manualSourceId,
+      coverMode: parseMusicCoverDisplayMode(coverMode),
       sourceSuccess: success,
       playlists: [
         if (rawPlaylists is List)
@@ -909,6 +917,7 @@ MusicSyncData _mergeMusic(MusicSyncData local, MusicSyncData remote) {
     quality: newer.quality,
     sourceMode: newer.sourceMode,
     manualSourceId: newer.manualSourceId,
+    coverMode: newer.coverMode,
     sourceSuccess: success,
     playlists: [for (final id in playlistOrder) playlistById[id]!],
     recent: recentSongs,

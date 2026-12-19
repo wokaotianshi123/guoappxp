@@ -113,5 +113,9 @@ void main() {
     expect(changes.last, SyncChange.deferred);
     await store.setMusicQuality('320k');
     expect(changes.last, SyncChange.edit);
+    expect(store.coverDisplayMode, MusicCoverDisplayMode.coverAndLyrics);
+    await store.setCoverDisplayMode(MusicCoverDisplayMode.coverOnly);
+    expect(store.coverDisplayMode, MusicCoverDisplayMode.coverOnly);
+    expect(changes.last, SyncChange.edit);
   });
 }

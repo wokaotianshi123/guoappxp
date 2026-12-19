@@ -42,6 +42,17 @@ class MusicStore extends ChangeNotifier {
     _sync(SyncChange.edit);
   }
 
+  MusicCoverDisplayMode get coverDisplayMode =>
+      parseMusicCoverDisplayMode(preferences.getString('music.cover.mode'));
+
+  Future<void> setCoverDisplayMode(MusicCoverDisplayMode mode) async {
+    if (mode == coverDisplayMode) return;
+    await preferences.setString('music.cover.mode', mode.name);
+    await _touchSettings();
+    notifyListeners();
+    _sync(SyncChange.edit);
+  }
+
   MusicSourceSwitchMode get sourceSwitchMode =>
       parseMusicSourceSwitchMode(preferences.getString('music.source.mode'));
 

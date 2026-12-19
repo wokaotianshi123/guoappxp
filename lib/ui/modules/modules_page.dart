@@ -25,6 +25,7 @@ import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+import '../widgets/lan_text_input.dart';
 
 class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store});
@@ -166,9 +167,8 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _show(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -208,12 +208,7 @@ class _ModulesPageState extends State<ModulesPage>
     final already = SourceSite.isAvailable(module.id);
     _show(await _applyInstall(module) ?? '${module.name} 已安装');
     if (!already) {
-      await chooseImportGroup(
-        context,
-        _store,
-        [module.id],
-        title: '安装后设置分组',
-      );
+      await chooseImportGroup(context, _store, [module.id], title: '安装后设置分组');
     }
   }
 
@@ -238,12 +233,7 @@ class _ModulesPageState extends State<ModulesPage>
           if (!before.contains(site.id)) site.id,
       ];
       if (added.isNotEmpty) {
-        await chooseImportGroup(
-          context,
-          _store,
-          added,
-          title: '安装后设置分组',
-        );
+        await chooseImportGroup(context, _store, added, title: '安装后设置分组');
       }
     });
   }
@@ -365,12 +355,7 @@ class _ModulesPageState extends State<ModulesPage>
         if (!before.contains(site.id)) site.id,
     ];
     if (added.isNotEmpty) {
-      await chooseImportGroup(
-        context,
-        _store,
-        added,
-        title: '安装后设置分组',
-      );
+      await chooseImportGroup(context, _store, added, title: '安装后设置分组');
     }
   }
 
@@ -1359,6 +1344,14 @@ class _AddressDialogState extends State<_AddressDialog> {
               ),
               onSubmitted: (_) => _submit(),
             ),
+            if (television) ...[
+              const SizedBox(height: 8),
+              LanTextScanButton(
+                controller: _controller,
+                title: '输入安装包地址',
+                prompt: '在手机上填写模块安装包地址，可填多个；发送后回填到电视',
+              ),
+            ],
             const SizedBox(height: 12),
             ListenableBuilder(
               listenable: _controller,
@@ -1464,9 +1457,8 @@ class _RepositoriesDialogState extends State<_RepositoriesDialog> {
   }
 
   void _showHint(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   bool get _valid {
@@ -1729,6 +1721,14 @@ class _RepositoryEditDialogState extends State<_RepositoryEditDialog> {
               ),
               onSubmitted: (_) => _submit(),
             ),
+            if (television) ...[
+              const SizedBox(height: 8),
+              LanTextScanButton(
+                controller: _url,
+                title: '输入仓库 index.json 地址',
+                prompt: '在手机上填写模块仓库的 index.json 地址，发送后回填到电视',
+              ),
+            ],
           ],
         ),
       ),
