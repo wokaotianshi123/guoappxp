@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -7,7 +5,6 @@ import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../media_engine.dart';
 import '../../models.dart';
-import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../../player_setup.dart';
 
@@ -20,33 +17,14 @@ class PlaybackHandle {
     double position = 0,
     bool autoplay = true,
     bool preopen = true,
-    bool television = false,
   }) {
     // 媒体引擎改成惰性初始化了，这里必须兜底：没起来就现场拉起，
     // 拉不起来直接抛，让上层显示「播放内核初始化失败」而不是崩溃。
     MediaEngine.ensureMediaEngineSync();
-    final preferences = store.playbackPreferences;
-    final decoder = preferences.televisionDecoder;
-    final useExoPlayer =
-        Platform.isAndroid &&
-        preferences.androidEngine == AndroidPlayerEngine.exoplayer;
-    final Player main;
-    final Player? standby;
-    final Player Function()? standbyFactory;
-    if (useExoPlayer) {
-      // ExoPlayer 自己维护接下来的两集队列，不需要另起待机播放器。
-      main = _newExoPlayer(
-        software: decoder == TelevisionDecoder.software,
-        lowMemory: television,
-      );
-      standby = null;
-      standbyFactory = null;
-    } else {
-      main = _newMpvPlayer();
-      standby = preopen ? _newMpvPlayer() : null;
-      // 第二台待机播放器：当前集之后预开两集，切集时直接换机播放。
-      standbyFactory = preopen ? _newMpvPlayer : null;
-    }
+    final main = _newMpvPlayer();
+    final standby = preopen ? _newMpvPlayer() : null;
+    // 第二台待机播放器：当前集之后预开两集，切集时直接换机播放。
+    final standbyFactory = preopen ? _newMpvPlayer : null;
     session = PlaybackSession(
       repository: repository,
       store: store,
@@ -54,8 +32,6 @@ class PlaybackHandle {
       player: main,
       standby: standby,
       standbyFactory: standbyFactory,
-      // ExoPlayer 打不开时自动回退 mpv，用户无感（#144）。
-      nativeFallback: useExoPlayer ? _newMpvPlayer : null,
       index: index,
       position: position,
       autoplay: autoplay,
@@ -79,12 +55,6 @@ class PlaybackHandle {
 
   Player _newMpvPlayer() {
     final player = createMpvPlayer();
-    _controllerFor(player);
-    return player;
-  }
-
-  Player _newExoPlayer({required bool software, required bool lowMemory}) {
-    final player = createExoPlayer(software: software, lowMemory: lowMemory);
     _controllerFor(player);
     return player;
   }
