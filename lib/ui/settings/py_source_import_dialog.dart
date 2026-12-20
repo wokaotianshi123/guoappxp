@@ -105,7 +105,7 @@ class _PySourceImportDialogState extends State<PySourceImportDialog> {
             ],
             const SizedBox(height: 8),
             Text(
-              '内置订阅只填入地址，导入前可以换成自己的镜像或分支。',
+              '内置订阅只填入地址，导入时会自动尝试可用的 GitHub 加速前缀，失败后直连；地址仍可手动修改。',
               style: TextStyle(
                 fontSize: 12,
                 height: 1.5,

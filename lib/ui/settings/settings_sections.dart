@@ -61,11 +61,6 @@ const _decoders = {
   TelevisionDecoder.software: '软解（兼容）',
 };
 // 「硬解（修正偏蓝）」已移除：它在多数设备上并不生效，还容易导致黑屏（#144、#240、#244）。
-// Android 默认走 mpv 内核，需要队列连播 / 实时解密时再切 ExoPlayer。
-const _androidEngines = {
-  AndroidPlayerEngine.mpv: 'mpv（默认）',
-  AndroidPlayerEngine.exoplayer: 'ExoPlayer（兼容）',
-};
 const _links = [
   [
     ('GitHub · 重建版', String.fromEnvironment('PROJECT_URL')),
@@ -225,16 +220,6 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
-          // Android 播放内核：默认 mpv，可按需手动切到 ExoPlayer。
-          if (Platform.isAndroid)
-            ValueTile<AndroidPlayerEngine>(
-              title: '播放内核',
-              subtitle: 'mpv 为默认，兼容性优先；ExoPlayer 支持队列无感连播与加密视频实时解密',
-              options: _androidEngines,
-              value: preferences.androidEngine,
-              onChanged: (engine) =>
-                  savePreferences(preferences.copyWith(androidEngine: engine)),
-            ),
           ValueTile<TelevisionDecoder>(
             title: '解码方式',
             subtitle: '有声音没画面或卡顿时可换兼容方式，下次打开视频时生效',

@@ -28,18 +28,17 @@ class CustomSourceImportPreset {
 
 /// 内置预设：默认不填入地址，点「网页」或「采集」才写进输入框。
 ///
-/// 预设本身是「加速链接+网址」拼接形态，核心会作为整体识别抓取，
-/// 不会只取斜杠前的加速域名。
+/// 预设使用 GitHub 原始地址，抓取时自动轮换可用的加速前缀。
 const List<CustomSourceImportPreset> customSourceImportPresets = [
   CustomSourceImportPreset(
     '网页',
-    'https://ghproxy.net/https://raw.githubusercontent.com/'
+    'https://raw.githubusercontent.com/'
         'wokaotianshi123/wokaotianshi123.github.io/refs/heads/main/'
         'hongguo/config.json',
   ),
   CustomSourceImportPreset(
     '采集',
-    'https://ghproxy.net/https://raw.githubusercontent.com/'
+    'https://raw.githubusercontent.com/'
         'wokaotianshi123/jgcj/refs/heads/main/hongguo.json',
   ),
 ];

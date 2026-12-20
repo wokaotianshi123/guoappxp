@@ -14,7 +14,7 @@ import '../widgets/group_card.dart';
 /// 设置 › 关于 里的「检查更新」。
 ///
 /// 检查的是 GitHub Releases（wokaotianshi123/guoappxp）：有新版本就按当前
-/// 平台与 ABI 挑安装包，下载链接先走 [updateProxyPrefix] 加速，失败再直连。
+/// 平台与 ABI 挑安装包，下载链接依次尝试 GitHub 加速前缀，失败再直连。
 /// 安卓包下完直接交给系统安装器，桌面端打开安装包，其它平台打开下载页。
 class UpdateCheckTile extends StatefulWidget {
   const UpdateCheckTile({super.key, required this.currentVersion});
@@ -104,7 +104,7 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
                 const Text('这个安装包的 sha256 与上次下载的不同，是本版本重新出的包。'),
               Text(
                 canInstall
-                    ? '下载先走 ghproxy.net 加速，失败会自动改用 GitHub 原链接。'
+                    ? '下载会依次尝试可用的 GitHub 加速前缀，全部失败后改用 GitHub 原链接。'
                     : 'iOS 需要自己侧载 ipa，这里只打开发布页。',
               ),
               if (asset.sha256.isNotEmpty)
@@ -219,7 +219,7 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
                       ),
                       Text(formatUpdateProgress(received, total)),
                       Text(
-                        '先走 ghproxy.net 加速，失败会自动改用 GitHub 原链接。',
+                        '依次尝试可用的 GitHub 加速前缀，全部失败后改用 GitHub 原链接。',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       Text(
