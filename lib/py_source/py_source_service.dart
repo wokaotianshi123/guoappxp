@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../diary_service.dart';
+import '../github_accel.dart';
 import '../subscription_models.dart';
 import 'py_source_models.dart';
 
@@ -794,6 +795,31 @@ class PySourceService extends ChangeNotifier {
 
   /// 统一下载：限制大小，并返回重定向后的最终地址（相对地址按它解析）。
   Future<({Uint8List bytes, Uri uri})> _download(String url, int limit) async {
+    final candidates = githubAccelCandidateUrls(url);
+    if (candidates.isEmpty) {
+      throw const FormatException('只支持 http / https 地址');
+    }
+    Object? lastError;
+    for (final candidate in candidates) {
+      try {
+        final downloaded = await _downloadOnce(candidate, limit);
+        githubAccelRememberSuccess(candidate);
+        return downloaded;
+      } on FormatException catch (error) {
+        if (error.message == '文件过大') rethrow;
+        lastError = error;
+      } on Exception catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError is Exception) throw lastError;
+    throw const FormatException('只支持 http / https 地址');
+  }
+
+  Future<({Uint8List bytes, Uri uri})> _downloadOnce(
+    String url,
+    int limit,
+  ) async {
     final uri = Uri.parse(url);
     if (!{'http', 'https'}.contains(uri.scheme) ||
         uri.host.isEmpty ||
