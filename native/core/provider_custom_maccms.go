@@ -22,6 +22,8 @@ import (
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
+
+	"duanjuapp/native/internal/githubmirror"
 )
 
 // 自定义 maccms 源：用户可在应用内录入符合 MacCMS 模板的站点地址，
@@ -555,15 +557,25 @@ func (engine *nativeEngine) fetchCustomSourcesRemote(address string) (string, er
 	if engine == nil || engine.downloader == nil {
 		return "", errors.New("核心尚未就绪，请稍后重试")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	body, err := engine.downloader.duanjuDo(ctx, duanjuRequest{
-		Method:  "GET",
-		Address: address,
-		Timeout: 15 * time.Second,
-	})
-	if err != nil {
-		return "", fmt.Errorf("远程地址抓取失败：%v", err)
+	var body []byte
+	var lastErr error
+	for _, candidate := range githubmirror.Candidates(address, false) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		body, lastErr = engine.downloader.duanjuDo(ctx, duanjuRequest{
+			Method:  "GET",
+			Address: candidate,
+			Timeout: 15 * time.Second,
+		})
+		cancel()
+		if lastErr == nil && len(body) > 0 {
+			break
+		}
+		if lastErr == nil {
+			lastErr = errors.New("远程地址返回空内容")
+		}
+	}
+	if lastErr != nil {
+		return "", fmt.Errorf("远程地址抓取失败：%v", lastErr)
 	}
 	if len(body) == 0 {
 		return "", errors.New("远程地址返回空内容")
@@ -733,7 +745,7 @@ func isMaccmsCollectionEndpoint(base string) bool {
 }
 
 // isSplicedAcceleratorURL 判断是否为「加速链接 + 网址」拼接形态。
-// 形如 https://ghproxy.net/https://caiji.example.com：路径本身又是一个
+// 形如 https://proxy.example/https://caiji.example.com：路径本身又是一个
 // 完整 http(s) 网址，特征是字符串里出现第二个 ://。这类地址必须整体保留。
 func isSplicedAcceleratorURL(base string) bool {
 	if strings.Count(base, "://") < 2 {
@@ -1127,7 +1139,7 @@ func (engine *nativeEngine) removeCustomMaccmsSource(id string) error {
 // 自定义源（含 Cloudflare 前缀加速源）默认走标准 Go 客户端，缺 TLS/HTTP2 浏览器指纹
 // 与 Cookie 会话，容易被 CF bot 管理拦在 managed challenge 之外。登记后该 host 的
 // 目录/页面请求改走 Chrome 150 指纹传输，与内置 Browser 源一致，并复用源站 Set-Cookie
-// 下发的 cf_clearance，从而提升前缀加速源（ghproxy.net 这类）可用性。
+// 下发的 cf_clearance，从而提升前缀加速源的可用性。
 func (engine *nativeEngine) registerCustomBrowserHost(base string) {
 	// guoappxpx 的浏览器指纹传输按站源描述符静态匹配，没有运行期登记接口，
 	// 自定义源走标准客户端即可；这里保留调用点，便于将来接上登记能力。
