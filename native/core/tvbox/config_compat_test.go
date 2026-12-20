@@ -117,10 +117,18 @@ func TestClassifyJarOnlyOnAndroid(t *testing.T) {
 }
 
 func TestMirrorCandidatesAvoidDoublePrefix(t *testing.T) {
-	mirrored := "https://ghfast.top/https://raw.githubusercontent.com/a/b.json"
+	mirrored := "https://gh-proxy.com/https://raw.githubusercontent.com/a/b.json"
 	out := MirrorCandidates(mirrored)
-	if len(out) != 1 || out[0] != mirrored {
-		t.Errorf("已是镜像地址不应再套一层: %v", out)
+	if len(out) < 2 {
+		t.Errorf("GitHub 链接应展开镜像候选: %v", out)
+	}
+	for _, candidate := range out {
+		if strings.Count(candidate, "://") > 2 {
+			t.Errorf("不应出现双重加速前缀: %v", candidate)
+		}
+	}
+	if out[0] != "https://raw.githubusercontent.com/a/b.json" {
+		t.Errorf("旧镜像地址应归一化后优先直连: %v", out)
 	}
 	plain := "https://raw.githubusercontent.com/a/b.json"
 	out = MirrorCandidates(plain)

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+
+	"duanjuapp/native/internal/githubmirror"
 )
 
 type SiteKind string
@@ -103,25 +105,8 @@ func FetchConfig(ctx context.Context, client *http.Client, rawURL string) (*Conf
 
 // MirrorCandidates 返回依次尝试的订阅地址：先直连，再按需走 GitHub 加速镜像。
 func MirrorCandidates(rawURL string) []string {
-	u := strings.TrimSpace(rawURL)
-	out := []string{u}
-	lower := strings.ToLower(u)
-	// 已经是镜像地址就不要再套一层，否则会拼成 ghfast/ghfast/...
-	for _, prefix := range mirrorPrefixes {
-		if strings.HasPrefix(lower, prefix) {
-			return out
-		}
-	}
-	if !strings.Contains(lower, "raw.githubusercontent.com") && !strings.Contains(lower, "github.com/") {
-		return out
-	}
-	for _, prefix := range mirrorPrefixes {
-		out = append(out, prefix+u)
-	}
-	return out
+	return githubmirror.Candidates(rawURL, true)
 }
-
-var mirrorPrefixes = []string{"https://ghfast.top/", "https://ghproxy.net/", "https://gh-proxy.com/"}
 
 func fetchConfigOnce(ctx context.Context, client *http.Client, u string) (*Config, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
