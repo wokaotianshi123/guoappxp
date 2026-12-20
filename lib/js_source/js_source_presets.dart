@@ -81,7 +81,7 @@ const List<PresetJsSubscription> kPresetJsSubscriptions = [
     name: '小果',
     description: '小果影视脚本源订阅（含脚本与配置）',
     url:
-        'https://ghproxy.net/https://raw.githubusercontent.com/'
+        'https://raw.githubusercontent.com/'
         'wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json',
   ),
   PresetJsSubscription(
@@ -89,7 +89,7 @@ const List<PresetJsSubscription> kPresetJsSubscriptions = [
     name: 'hg',
     description: 'HGhub 插件源订阅（HPP 插件会在沙箱内就地适配）',
     url:
-        'https://ghproxy.net/https://raw.githubusercontent.com/'
+        'https://raw.githubusercontent.com/'
         'lionlee0724/hghub-plugin/refs/heads/main/manifest.json',
   ),
 ];

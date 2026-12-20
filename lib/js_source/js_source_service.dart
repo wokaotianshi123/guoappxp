@@ -9,11 +9,12 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../github_accel.dart';
+import '../subscription_models.dart';
 import 'hgx_source_package.dart';
 import 'js_source_models.dart';
 import 'js_source_presets.dart';
 import 'js_signing_profile.dart';
-import '../subscription_models.dart';
 
 /// JS 数据源（脚本）的安装、扫描与启用状态。
 ///
@@ -256,42 +257,32 @@ class JsSourceService extends ChangeNotifier {
   );
 
   Future<JsImportResult> importFromUrl(String url) async {
-    HttpClient? client;
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return const JsImportResult.failed('只支持 http / https 直链');
+    }
     try {
-      final uri = Uri.parse(url.trim());
-      if (!{'http', 'https'}.contains(uri.scheme) ||
-          uri.host.isEmpty ||
-          uri.userInfo.isNotEmpty) {
-        return const JsImportResult.failed('只支持 http / https 直链');
-      }
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-      final request = await client.getUrl(uri);
-      request.headers.set('User-Agent', 'Mozilla/5.0 (guoapp js sandbox)');
-      final response = await request.close().timeout(
-        const Duration(seconds: 15),
-      );
-      if (response.statusCode < 200 ||
-          response.statusCode >= 300 ||
-          response.contentLength > 4 * 1024 * 1024) {
-        return JsImportResult.failed('下载失败（HTTP ${response.statusCode}）');
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 15))) {
-        if (bytes.length + chunk.length > 4 * 1024 * 1024) {
-          return const JsImportResult.failed('脚本超过 4MB，无法导入');
-        }
-        bytes.add(chunk);
-      }
-      var fileName = uri.pathSegments.isEmpty
+      final downloaded = await _download(trimmed, 4 * 1024 * 1024);
+      var fileName = downloaded.uri.pathSegments.isEmpty
           ? 'remote_source.js'
-          : uri.pathSegments.last;
+          : downloaded.uri.pathSegments.last;
       if (!fileName.toLowerCase().endsWith('.js')) fileName = '$fileName.js';
-      final script = utf8.decode(bytes.takeBytes(), allowMalformed: true);
+      final script = utf8.decode(
+        downloaded.bytes,
+        allowMalformed: true,
+      );
       return await import(script, fileName);
+    } on FormatException catch (error) {
+      if (error.message == '文件过大') {
+        return const JsImportResult.failed('脚本超过 4MB，无法导入');
+      }
+      return JsImportResult.failed('网络拉取失败：$error');
     } on Exception catch (error) {
       return JsImportResult.failed('网络拉取失败：$error');
-    } finally {
-      client?.close(force: true);
     }
   }
 
@@ -1092,6 +1083,31 @@ class JsSourceService extends ChangeNotifier {
   /// 返回值带上**重定向后的最终地址**：订阅里的相对地址要按它解析，短链
   /// （`…/sub` → `…/config/list.json`）跳转后目录才对得上。
   Future<({Uint8List bytes, Uri uri})> _download(String url, int limit) async {
+    final candidates = githubAccelCandidateUrls(url);
+    if (candidates.isEmpty) {
+      throw const FormatException('只支持 http / https 地址');
+    }
+    Object? lastError;
+    for (final candidate in candidates) {
+      try {
+        final downloaded = await _downloadOnce(candidate, limit);
+        githubAccelRememberSuccess(candidate);
+        return downloaded;
+      } on FormatException catch (error) {
+        if (error.message == '文件过大') rethrow;
+        lastError = error;
+      } on Exception catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError is Exception) throw lastError;
+    throw const FormatException('只支持 http / https 地址');
+  }
+
+  Future<({Uint8List bytes, Uri uri})> _downloadOnce(
+    String url,
+    int limit,
+  ) async {
     final uri = Uri.parse(url);
     if (!{'http', 'https'}.contains(uri.scheme) ||
         uri.host.isEmpty ||
