@@ -78,11 +78,13 @@ def build_binary(goos, goarch, output):
 
 
 # Windows 静态版 ffmpeg（约 90 MB）。GitHub 直连在国内常常超时，
-# 先走加速前缀（ghproxy 为首选，实测可用），失败依次回退到其它镜像。
+# 先依次尝试加速前缀，全部失败再直连。
 FFMPEG_MIRRORS = [
-    'https://ghproxy.net/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
-    'https://ghfast.top/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
     'https://gh-proxy.com/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+    'https://gh-proxy.org/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+    'https://xsadwsd.kdns.fr/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+    'https://fastgit.cc/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
+    'https://githubproxy.cc/https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
     'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip',
 ]
 
