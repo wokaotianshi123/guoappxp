@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// 字节范围清单（`#EXT-X-BYTERANGE`）的处理。
 ///
 /// 这类清单里多个分片共用同一个文件，靠偏移切分。直接删片或改 URI 会让偏移
-/// 错位，ExoPlayer 报 `ERROR_CODE_PARSING_CONTAINER_MALFORMED: Invalid NAL length`。
+/// 错位，播放器报 `ERROR_CODE_PARSING_CONTAINER_MALFORMED: Invalid NAL length`。
 /// 现在的做法是先把字节范围展开成独立分片 URI（`#br=len@offset`），
 /// 再照常走去广告，两个功能都不丢。
 void main() {

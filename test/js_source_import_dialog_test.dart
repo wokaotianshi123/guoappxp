@@ -13,7 +13,7 @@ void main() {
     expect(preset!.name, '小果');
     expect(
       preset.url,
-      'https://ghproxy.net/https://raw.githubusercontent.com/'
+      'https://raw.githubusercontent.com/'
       'wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json',
     );
   });

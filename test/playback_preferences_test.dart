@@ -95,29 +95,6 @@ void main() {
     );
   });
 
-  test('Android 播放内核默认 mpv 并能往返序列化', () {
-    // 默认必须是 mpv；ExoPlayer 作为手动可选的兼容内核保留。
-    expect(
-      PlaybackPreferences.fromJson(const {'speed': 1}).androidEngine,
-      AndroidPlayerEngine.mpv,
-    );
-    // 未知值也要退回默认，不能崩。
-    expect(
-      PlaybackPreferences.fromJson(
-        const {'androidEngine': 'unknown'},
-      ).androidEngine,
-      AndroidPlayerEngine.mpv,
-    );
-    // 手动切到 ExoPlayer 后要能存住。
-    const preferences = PlaybackPreferences(
-      androidEngine: AndroidPlayerEngine.exoplayer,
-    );
-    expect(
-      PlaybackPreferences.fromJson(preferences.toJson()).androidEngine,
-      AndroidPlayerEngine.exoplayer,
-    );
-  });
-
   test('「硬解（修正偏蓝）」解码方式已移除', () {
     // #144 / #240 / #244：这个选项在多数设备上不生效还容易黑屏，已删。
     expect(TelevisionDecoder.values.length, 3);

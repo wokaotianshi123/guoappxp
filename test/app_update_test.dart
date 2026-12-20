@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:duanju_app/app_update.dart';
+import 'package:duanju_app/github_accel.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -357,7 +358,7 @@ void main() {
       expect(check.status, UpdateStatus.missingAsset);
     });
 
-    test('API 连不上时退回 ghproxy 的发布页', () async {
+    test('API 连不上时退回加速前缀的发布页', () async {
       final seen = <Uri>[];
       final service = UpdateService(
         fetch: _fetchFor(
@@ -384,8 +385,13 @@ void main() {
       expect(check.asset?.sha256, isEmpty);
       // 先试直连 API，再试加速 API，最后才解析发布页。
       expect('${seen.first}', contains('api.github.com'));
-      expect(seen.first.toString(), isNot(contains(updateProxyPrefix)));
-      expect(seen.any((uri) => '$uri'.startsWith(updateProxyPrefix)), isTrue);
+      expect(
+        seen.any(
+          (uri) =>
+              githubAccelPrefixes.any((prefix) => '$uri'.startsWith(prefix)),
+        ),
+        isTrue,
+      );
     });
   });
 
