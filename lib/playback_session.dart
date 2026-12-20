@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core_bridge.dart';
-import 'android_exo_player.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
 import 'drama_skip_range.dart';
@@ -44,17 +43,12 @@ Size? videoDisplaySize(VideoParams parameters) {
 
 class _StandbySlot {
   _StandbySlot(this.player);
-  _StandbySlot.queue(this.index, this.plan)
-    : player = null,
-      open = false,
-      at = DateTime(2000);
 
-  /// mpv 待机播放器；ExoPlayer 队列槽位为 null。
   Player? player;
   int index = -1;
   PlaybackPlan? plan;
 
-  /// mpv：媒体已打开待命；队列内核：这集已经推进内核队列。
+  /// 媒体已打开待命。
   bool open = false;
   DateTime at = DateTime(2000);
 
@@ -82,7 +76,6 @@ class PlaybackSession extends ChangeNotifier {
     required Player player,
     Player? standby,
     Player Function()? standbyFactory,
-    Player Function()? nativeFallback,
     required int index,
     double position = 0,
     bool autoplay = true,
@@ -90,8 +83,7 @@ class PlaybackSession extends ChangeNotifier {
        _standbyFactory = standbyFactory,
        _engaged = autoplay,
        _index = index,
-       _epoch = store.profileEpoch,
-       _nativeFallback = nativeFallback {
+       _epoch = store.profileEpoch {
     if (standby != null) _standbys.add(_StandbySlot(standby));
     final preferences = store.playbackPreferences;
     _speed = preferences.speed;
@@ -139,10 +131,7 @@ class PlaybackSession extends ChangeNotifier {
     _subscriptions.clear();
     final size = videoDisplaySize(player.state.videoParams);
     if (size != null) _videoSize = size;
-    // ExoPlayer 的 Tracks 是自拼的，不能拿来判断「是不是音频」——
-    // 视频轨解码失败时它同样报「无视频」，一旦置真就再也回不来（#292）。
-    if (player.platform is! AndroidExoPlayer &&
-        audioOnly(player.state.tracks)) {
+    if (audioOnly(player.state.tracks)) {
       _audioDetected = true;
     }
     _buffering(player.state.buffering);
@@ -176,10 +165,7 @@ class PlaybackSession extends ChangeNotifier {
       for (final changes in [stream.duration, stream.buffer, stream.rate])
         changes.listen((_) => _sync()),
       stream.tracks.listen((tracks) {
-        // 同上：ExoPlayer 的 Tracks 不能作为「纯音频」判据。
-        if (_audioDetected ||
-            player.platform is AndroidExoPlayer ||
-            !audioOnly(tracks)) {
+        if (_audioDetected || !audioOnly(tracks)) {
           return;
         }
         _audioDetected = true;
@@ -245,19 +231,14 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 待机槽位：当前集之后预开的下一集与下下集。
   ///
-  /// 每个槽位持有一台待机播放器（mpv 内核）或一条内核队列项（ExoPlayer），
-  /// 切集时直接换播放器 / 推进队列，不再现开播放器再等首帧。
+  /// 每个槽位持有一台待机播放器，切集时直接换机，不再现开播放器再等首帧。
   final List<_StandbySlot> _standbys = [];
 
   /// 需要更多待机播放器时的工厂（mpv 内核预开下两集用）。
   final Player Function()? _standbyFactory;
 
-  /// ExoPlayer 内核失败时的 mpv 兜底工厂；用 mpv 内核时为 null。
-  final Player Function()? _nativeFallback;
-
   /// 预开的集数：当前集之后常备两集。
   static const int _preloadAhead = 2;
-  bool _engineFellBack = false;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
@@ -281,7 +262,6 @@ class PlaybackSession extends ChangeNotifier {
   bool _sleepAtEpisodeEnd = false;
   bool _advancingSeason = false;
   Future<void> _operations = Future<void>.value();
-  Future<void> _queuePush = Future<void>.value();
   // ---- 按剧独立记忆的跳过片头片尾（#344，从 guoappxpx 移植的精简实现）----
   DramaSkipRange _skipRange = DramaSkipRange.none;
   final ValueNotifier<({int id, String message})?> skipNotice = ValueNotifier(
@@ -745,17 +725,14 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
-  /// 还能不能再开一个待机槽位：mpv 内核靠工厂现场建播放器，
-  /// ExoPlayer 内核直接在队列里多挂一集。
-  bool get _canGrowStandby => _queuePlayer != null || _standbyFactory != null;
+  /// 还能不能再开一个待机槽位：mpv 内核靠工厂现场建播放器。
+  bool get _canGrowStandby => _standbyFactory != null;
 
   void _resetSlot(_StandbySlot slot) {
     final plan = slot.plan;
     final player = slot.player;
     final opened = slot.open || plan != null;
     slot.reset();
-    // 队列内核的槽位没有播放器，直接摘掉。
-    if (player == null) _standbys.remove(slot);
     if (opened && player != null) {
       unawaited(player.stop().catchError((Object _) {}));
     }
@@ -779,26 +756,16 @@ class PlaybackSession extends ChangeNotifier {
     }
     // 待机太久（8 分钟）的槽位直接丢掉，免得一直占着内核缓存。
     final now = DateTime.now();
-    var prunedQueue = false;
     for (final slot in [..._standbys]) {
       if (slot.index < 0) continue;
       // 跳到范围外（切到更后面的集 / 往前跳）的待机槽位立刻回收。
       if (slot.index <= _index || slot.index > _index + _preloadAhead) {
-        final queued = slot.player == null;
         _resetSlot(slot);
-        if (queued) prunedQueue = true;
         continue;
       }
       if (slot.open && now.difference(slot.at) > const Duration(minutes: 8)) {
-        final queued = slot.player == null;
         _resetSlot(slot);
-        if (queued) prunedQueue = true;
       }
-    }
-    // 队列内核里被回收的集要从内核队列里一起摘掉，否则会继续往下播。
-    if (prunedQueue) {
-      final queue = _queuePlayer;
-      if (queue != null) unawaited(_pushQueue(queue));
     }
     // 目标：当前集之后的下一集与下下集都在后台准备好（详情页预开同样跑）。
     int? wanted;
@@ -825,118 +792,7 @@ class PlaybackSession extends ChangeNotifier {
   void _playerError(String error) {
     if (_closed || !_acceptErrors || error.trim().isEmpty) return;
     DiaryService.add('[Play] 播放器报错：${_diagnostic(error)}');
-    // ExoPlayer 内核报错先尝试回退 mpv，别让用户卡在错误页（#144）。
-    if (_canFallbackEngine) {
-      unawaited(_fallbackEngine('player_error'));
-      return;
-    }
     _queueRecovery('player_error');
-  }
-
-  bool get _canFallbackEngine =>
-      !_engineFellBack &&
-      _nativeFallback != null &&
-      !_closed &&
-      _player.platform is AndroidExoPlayer;
-
-  /// 片源自带内容密钥（官方免费短剧的 CENC/`spade` 加密）。
-  ///
-  /// ExoPlayer 没有挂 DRM 会话，解不了这类片源，拿到的密文会被当成
-  /// NAL 解析并报 `Invalid NAL length`；mpv 能把密钥交给 FFmpeg。
-  /// 这种片源直接换内核，别先让 ExoPlayer 报一次错再回退。
-  bool _needsMpvEngine(PlaybackPlan plan) =>
-      plan.decryptionKey.isNotEmpty &&
-      !_engineFellBack &&
-      _nativeFallback != null;
-
-  /// 把当前会话切到 mpv 内核，从当前位置接着播。
-  ///
-  /// ExoPlayer 对某些容器/编码（老式 FLV、异常时间戳的 HLS）会直接报错，
-  /// 这时不该让用户手动切内核——自动换 mpv 继续，只写一条日记。
-  Future<void> _fallbackEngine(String reason) async {
-    final factory = _nativeFallback;
-    if (factory == null || _engineFellBack || _closed) return;
-    if (_player.platform is! AndroidExoPlayer) return;
-    _engineFellBack = true;
-    DiaryService.add('[Play] ExoPlayer 失败（$reason），改用 mpv 继续播放');
-    final previous = _player;
-    final resumeAt = previous.state.position;
-    final wasPlaying = _playIntent;
-    // 回退期间保持「加载中」而不是报错，但必须记住原来的状态以便失败时恢复。
-    _error = null;
-    _loading = true;
-    _loadingMessage = '正在切换播放内核';
-    _notify();
-    try {
-      final next = factory();
-      _player = next;
-      _dropStandby();
-      _ensureStandbySlots(factory);
-      _bind();
-      _applyVolume(_unmutedVolume);
-      final plan = _plan;
-      if (plan == null) throw StateError('缺少播放计划');
-      await _configure(next, plan);
-      // 关键：必须真的把媒体打开。以前这里只 seek + play，
-      // 播放器是空的，界面就一直停在加载态（#292 提到的回退后卡加载）。
-      await next.open(
-        await _mediaOf(plan, start: resumeAt > Duration.zero ? resumeAt : null),
-        play: wasPlaying,
-      );
-      await next.setRate(_speed);
-      if (!wasPlaying) await next.pause();
-      _loading = false;
-      _acceptErrors = true;
-      _health.reset();
-      _notify();
-    } catch (error) {
-      DiaryService.add('[Play] 回退 mpv 失败：${_diagnostic('$error')}');
-      // 回退也失败：退出加载态，交给常规恢复流程，别让界面一直转圈。
-      _loading = false;
-      _notify();
-      _queueRecovery('engine_fallback_failed');
-    } finally {
-      unawaited(previous.dispose());
-    }
-  }
-
-  /// 加密片源在打开前直接换成 mpv，不触发 ExoPlayer 的解析错误。
-  void _adoptMpvForPlan(PlaybackPlan plan) {
-    if (!_needsMpvEngine(plan)) return;
-    final factory = _nativeFallback;
-    if (factory == null || _closed) return;
-    final previous = _player;
-    _engineFellBack = true;
-    final next = factory();
-    _player = next;
-    // ExoPlayer 内核没有独立待机播放器（构造时 standby 为 null）。加密片源
-    // 切到 mpv 后必须补建待机槽位，否则待机预开直接 return —— 每集都要重新
-    // open，无感连播就断了。mpv 的 _configure 会带 decryption_key，待机播放器
-    // 照样能解这类 CENC 片源，预开后由 _swap() 无感交换。
-    _dropStandby();
-    _ensureStandbySlots(factory);
-    _bind();
-    _applyVolume(_unmutedVolume);
-    unawaited(previous.dispose());
-    DiaryService.add('[Play] 片源自带内容密钥，直接使用 mpv 内核播放');
-  }
-
-  /// 把待机槽位重建为 [count] 台工厂建的播放器（mpv 内核）。
-  void _ensureStandbySlots(
-    Player Function() factory, {
-    int count = _preloadAhead,
-  }) {
-    final old = List<_StandbySlot>.of(_standbys);
-    _standbys.clear();
-    for (final slot in old) {
-      final plan = slot.plan;
-      if (plan != null) unawaited(_release(plan.session));
-      final player = slot.player;
-      if (player != null) unawaited(player.dispose().catchError((Object _) {}));
-    }
-    for (var i = 0; i < count; i++) {
-      _standbys.add(_StandbySlot(factory()));
-    }
   }
 
   void _completed(bool completed) {
@@ -1250,21 +1106,11 @@ class PlaybackSession extends ChangeNotifier {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
     endBoost();
     _staleAudio = false;
-    // 换一集重新给 ExoPlayer 一次机会：上一集回退过不代表这一集也不行。
-    // 只有当前确实还是 ExoPlayer 时才重置——已经换成 mpv 的会话别再回到 Exo。
-    if (index != _index && _player.platform is AndroidExoPlayer) {
-      _engineFellBack = false;
-    }
     _cancelResumeWatchdog();
     if (index != _index) _online = false;
     if (recovery == null && position == 0 && !_online) {
       final slot = _slotFor(index);
       if (slot != null) {
-        // ExoPlayer 队列内核：这集已经预入队，内核直接切过去（#323）。
-        final queue = _queuePlayer;
-        if (queue != null && slot.player == null) {
-          return _advanceQueue(queue, slot, index, playWhenReady);
-        }
         // mpv 待机播放器：已经预开好了，直接换播放器，零加载。
         if (slot.open && slot.player != null && slot.plan != null) {
           return _swap(slot, index, playWhenReady);
@@ -1366,7 +1212,6 @@ class PlaybackSession extends ChangeNotifier {
           return;
         }
         if (plan.url.isEmpty) throw AppFailure('站源未返回播放地址，请重试');
-        _adoptMpvForPlan(plan);
         await _configure(player, plan);
         await _limitCache(player, !_engaged);
         await _selectAudio(player, true);
@@ -1476,73 +1321,6 @@ class PlaybackSession extends ChangeNotifier {
     _syncPreload();
   }
 
-  /// 队列内核推进下一集：内核已经把接下来两集准备好了，这里只做状态同步，
-  /// 不重新 open、不出现加载圈（#323）。
-  Future<void> _advanceQueue(
-    SeamlessQueuePlayer queue,
-    _StandbySlot slot,
-    int index,
-    bool playWhenReady,
-  ) async {
-    final plan = slot.plan;
-    final previousPlan = _plan;
-    final ticket = ++_generation;
-    _seekSequence++;
-    _seekWatchdog?.cancel();
-    _pendingError = false;
-    _errorTimer?.cancel();
-    _health.reset();
-    _recovery.reset();
-    _playIntent = playWhenReady;
-    _resumePosition = 0;
-    _openedAt = 0;
-    _index = index;
-    _error = null;
-    _localFailure = false;
-    _loginRequired = false;
-    _loading = false;
-    _standbys.remove(slot);
-    _openedIndex = index;
-    _resetSkipEpisodeState();
-    _skipRange = store.dramaSkip(detail.drama.id);
-    _acceptErrors = true;
-    if (plan != null) {
-      _plan = plan;
-      danmaku.setPlan(plan);
-    }
-    _warmPlan(plan);
-    if (previousPlan != null && plan != null) {
-      unawaited(_release(previousPlan.session));
-    }
-    _notify();
-    _syncDanmaku();
-    try {
-      final advanced = await queue.advanceToItem('E$index', play: false);
-      if (!advanced) {
-        // 内核那边队列里没有这集（比如预入队失败），退回常规切集。
-        if (_current(ticket)) {
-          if (plan != null) {
-            unawaited(_release(plan.session));
-            _plan = previousPlan;
-          }
-          await play(index, playWhenReady: playWhenReady);
-        }
-        return;
-      }
-      if (!_current(ticket)) return;
-      if (playWhenReady && _foreground && _playIntent) await _player.play();
-      _syncPreload();
-    } catch (_) {
-      if (_current(ticket)) {
-        if (plan != null) {
-          unawaited(_release(plan.session));
-          _plan = previousPlan;
-        }
-        await play(index, playWhenReady: playWhenReady);
-      }
-    }
-  }
-
   void _prime() {
     if (_closed || !_preloader.ready) return;
     int? target;
@@ -1563,8 +1341,7 @@ class PlaybackSession extends ChangeNotifier {
         break;
       }
     }
-    final queue = _queuePlayer;
-    if (queue == null && free == null && _standbyFactory == null) return;
+    if (free == null && _standbyFactory == null) return;
     final plan = _preloader.take(
       detail.drama,
       detail.episodes[target],
@@ -1572,20 +1349,6 @@ class PlaybackSession extends ChangeNotifier {
       online: _online,
     );
     if (plan == null) {
-      _syncPreload();
-      return;
-    }
-    // ExoPlayer 内核没有独立待机播放器，用内核自己的队列预入队（#323）。
-    if (queue != null) {
-      // 加密片源交给 mpv 解，ExoPlayer 队列装进去只会报 NAL 损坏；
-      // 不预入队，切集时走常规 play() 再换内核。
-      if (plan.decryptionKey.isNotEmpty) {
-        unawaited(_release(plan.session));
-        return;
-      }
-      _standbys.add(_StandbySlot.queue(target, plan));
-      _warmPlan(plan);
-      unawaited(_pushQueue(queue));
       _syncPreload();
       return;
     }
@@ -1605,77 +1368,6 @@ class PlaybackSession extends ChangeNotifier {
       ..at = DateTime(2000);
     unawaited(_openStandby(free, plan));
     _syncPreload();
-  }
-
-  /// ExoPlayer 内核的预入队：把接下来的两集按顺序交给内核队列，
-  /// 切集时内核直接切，Dart 侧不用重新 open（#323）。
-  Future<void> _pushQueue(SeamlessQueuePlayer queue) {
-    final next = _queuePush
-        .catchError((Object _) {})
-        .then((_) => _writeQueue(queue));
-    _queuePush = next;
-    return next;
-  }
-
-  Future<void> _writeQueue(SeamlessQueuePlayer queue) async {
-    if (_closed) return;
-    final slots = [
-      for (final slot in _standbys)
-        if (slot.player == null && slot.index >= 0 && slot.plan != null) slot,
-    ]..sort((a, b) => a.index.compareTo(b.index));
-    if (slots.isEmpty) {
-      // 槽位全被回收了：内核队列里也别留着旧集。
-      await queue.clearNextItem().catchError((Object _) {});
-      return;
-    }
-    final entries = <(_StandbySlot, SeamlessQueueItem)>[];
-    for (final slot in slots) {
-      final plan = slot.plan;
-      if (plan == null) continue;
-      try {
-        final media = await _mediaOf(plan);
-        entries.add((
-          slot,
-          SeamlessQueueItem(
-            url: media.uri,
-            headers: media.httpHeaders ?? const {},
-            tag: 'E${slot.index}',
-          ),
-        ));
-      } catch (_) {
-        // 拿不到地址就跳过这一集，切集时退回常规 open。
-      }
-    }
-    if (_closed || _queuePlayer != queue) return;
-    final live = [
-      for (final entry in entries)
-        if (_standbys.contains(entry.$1) && entry.$1.plan != null) entry,
-    ];
-    if (live.isEmpty) return;
-    try {
-      await queue.setQueue([for (final entry in live) entry.$2]);
-      if (_closed || _queuePlayer != queue) return;
-      final now = DateTime.now();
-      for (final entry in live) {
-        final slot = entry.$1;
-        if (!_standbys.contains(slot) || slot.plan == null) continue;
-        slot
-          ..open = true
-          ..at = now;
-      }
-    } catch (_) {
-      // 入队失败：清掉还没入队的槽位，切集时退回常规 play()。
-      for (final slot in slots) {
-        if (_standbys.contains(slot) && slot.plan != null) _resetSlot(slot);
-      }
-    }
-  }
-
-  /// 当前播放器是否支持内核队列（目前只有 Android ExoPlayer）。
-  SeamlessQueuePlayer? get _queuePlayer {
-    final platform = _player.platform;
-    if (platform is SeamlessQueuePlayer) return platform as SeamlessQueuePlayer;
-    return null;
   }
 
   Future<void> _openStandby(_StandbySlot slot, PlaybackPlan plan) async {
@@ -1717,11 +1409,6 @@ class PlaybackSession extends ChangeNotifier {
       }
       if (opened) unawaited(player.stop().catchError((Object _) {}));
       if (plan != null) unawaited(_release(plan.session));
-    }
-    // 队列内核里预入队的集也要撤掉，否则会跟着播下去。
-    final queue = _queuePlayer;
-    if (queue != null) {
-      unawaited(queue.clearNextItem().catchError((Object _) {}));
     }
   }
 

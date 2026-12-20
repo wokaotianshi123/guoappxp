@@ -10,13 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_device.dart';
+import 'github_accel.dart';
 
 /// 更新仓库与加速前缀。
 ///
-/// 安装包与发布页在 GitHub 上，国内直连常常超时，因此下载地址默认拼上
-/// [updateProxyPrefix] 加速；加速失败时自动退回 GitHub 原链接。
+/// 安装包与发布页在 GitHub 上，国内直连常常超时，下载时依次尝试
+/// [githubAccelPrefixes] 中的可用加速前缀，全部失败后直连 GitHub。
 const updateRepository = 'wokaotianshi123/guoappxp';
-const updateProxyPrefix = 'https://ghproxy.net/';
 
 /// 发布页：端上装不了包（iOS / Linux）时改为打开这里。
 const updateReleasesPage =
@@ -297,6 +297,18 @@ class UpdateService {
   final UpdateTextFetch _fetch;
   final Future<SharedPreferences> Function() _preferences;
 
+  Future<String> _fetchFirst(Iterable<String> urls) async {
+    Object? lastError;
+    for (final url in urls) {
+      try {
+        return await _fetch(Uri.parse(url));
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? StateError('没有可用的更新地址');
+  }
+
   /// 检查是否有新版。
   ///
   /// 版本号更新即视为可用；版本号相同时再比一次安装包 sha256，覆盖「同一版本
@@ -391,13 +403,15 @@ class UpdateService {
 
   /// 读取最新发布。
   ///
-  /// 先问 GitHub API（只有它带 sha256），直连与加速各试一次；都失败时退回
-  /// ghproxy 加速的 releases 页面，至少还能拿到版本号和安装包列表。
+  /// 先问 GitHub API（只有它带 sha256），直连失败后依次尝试加速前缀；
+  /// 都失败时退回发布页，至少还能拿到版本号和安装包列表。
   Future<UpdateRelease?> latestRelease() async {
-    for (final url in [
-      'https://api.github.com/repos/$updateRepository/releases/latest',
-      '${updateProxyPrefix}https://api.github.com/repos/$updateRepository/releases/latest',
-    ]) {
+    final apiUrl =
+        'https://api.github.com/repos/$updateRepository/releases/latest';
+    for (final url in githubAccelCandidateUrls(
+      apiUrl,
+      directFirst: true,
+    )) {
       try {
         final text = await _fetch(Uri.parse(url));
         final release = UpdateRelease.fromJson(jsonDecode(text));
@@ -409,45 +423,54 @@ class UpdateService {
     return _releaseFromPage();
   }
 
-  /// 从 ghproxy 加速的发布页解析版本号，再从资产列表片段里取安装包。
+  /// 从发布页解析版本号，再从资产列表片段里取安装包。
   /// 这条路径没有 sha256，只能按版本号判断。
   Future<UpdateRelease?> _releaseFromPage() async {
-    final page = await _fetch(
-      Uri.parse('$updateProxyPrefix$updateReleasesPage'),
-    );
-    final tag = RegExp(r'app-v\d+\.\d+\.\d+-\d+').firstMatch(page)?.group(0);
-    if (tag == null) return null;
-    final assets = <UpdateAsset>[];
-    final seen = <String>{};
-    try {
-      final html = await _fetch(
-        Uri.parse(
-          '${updateProxyPrefix}https://github.com/$updateRepository/'
-          'releases/expanded_assets/$tag',
-        ),
-      );
-      // 资产链接是 `/<owner>/<repo>/releases/download/<tag>/<file>`，
-      // 必须连仓库两段一起带走，只取 `/releases/download/...` 会丢掉仓库路径。
-      for (final match in RegExp(
-        r'href="([^"]*releases/download/[^"]+)"',
-      ).allMatches(html)) {
-        final href = match.group(1)!.replaceAll('&amp;', '&');
-        if (href.isEmpty) continue;
-        final url = href.startsWith('http')
-            ? href
-            : 'https://github.com${href.startsWith('/') ? '' : '/'}$href';
-        final name = Uri.parse(url).pathSegments.last;
-        if (name.isEmpty || !seen.add(url)) continue;
-        assets.add(UpdateAsset(name: name, url: url));
+    for (final pageUrl in githubAccelCandidateUrls(updateReleasesPage)) {
+      try {
+        final page = await _fetch(Uri.parse(pageUrl));
+        final tag = RegExp(
+          r'app-v\d+\.\d+\.\d+-\d+',
+        ).firstMatch(page)?.group(0);
+        if (tag == null) continue;
+        final assets = <UpdateAsset>[];
+        final seen = <String>{};
+        try {
+          final assetsUrl =
+              'https://github.com/$updateRepository/releases/expanded_assets/$tag';
+          final html = await _fetchFirst(
+            githubAccelCandidateUrls(
+              assetsUrl,
+              preferredPrefix: githubAccelPrefixOf(pageUrl),
+            ),
+          );
+          // 资产链接是 `/<owner>/<repo>/releases/download/<tag>/<file>`，
+          // 必须连仓库两段一起带走，只取 `/releases/download/...` 会丢掉仓库路径。
+          for (final match in RegExp(
+            r'href="([^"]*releases/download/[^"]+)"',
+          ).allMatches(html)) {
+            final href = match.group(1)!.replaceAll('&amp;', '&');
+            if (href.isEmpty) continue;
+            final url = href.startsWith('http')
+                ? href
+                : 'https://github.com${href.startsWith('/') ? '' : '/'}$href';
+            final name = Uri.parse(url).pathSegments.last;
+            if (name.isEmpty || !seen.add(url)) continue;
+            assets.add(UpdateAsset(name: name, url: url));
+          }
+        } catch (_) {
+          // 拿不到资产列表时只报版本号，让用户在发布页手动挑包。
+        }
+        return UpdateRelease(
+          tag: tag,
+          version: AppVersion.parse(tag),
+          assets: assets,
+        );
+      } catch (_) {
+        // 换下一条加速前缀。
       }
-    } catch (_) {
-      // 拿不到资产列表时只报版本号，让用户在发布页手动挑包。
     }
-    return UpdateRelease(
-      tag: tag,
-      version: AppVersion.parse(tag),
-      assets: assets,
-    );
+    return null;
   }
 
   /// 下载升级包。先走加速链接，失败再直连；拿到内容后校验 sha256。
@@ -477,11 +500,7 @@ class UpdateService {
       }
       await target.delete();
     }
-    final urls = <String>[
-      if (!asset.url.startsWith(updateProxyPrefix))
-        '$updateProxyPrefix${asset.url}',
-      asset.url,
-    ];
+    final urls = githubAccelCandidateUrls(asset.url);
     Object? failure;
     for (final url in urls) {
       if (cancel?.cancelled ?? false) {
@@ -503,6 +522,7 @@ class UpdateService {
           await target.delete();
           throw UpdateFailure('升级包校验失败（sha256 不一致）');
         }
+        githubAccelRememberSuccess(url);
         return target;
       } catch (error) {
         if (cancel?.cancelled ?? false) {
@@ -583,8 +603,7 @@ class UpdateService {
       (await sha256.bind(file.openRead()).first).toString();
 
   static Future<String> _defaultFetch(Uri uri) async {
-    // 超时压短一些：直连 GitHub 在国内可能一直挂着，检查更新要尽快退到
-    // ghproxy 的发布页，不能让用户对着转圈等半分钟。
+    // 超时压短一些：直连 GitHub 在国内可能一直挂着，检查更新要尽快换到下一条。
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final request = await client.getUrl(uri);

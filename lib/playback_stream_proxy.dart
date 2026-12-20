@@ -86,7 +86,7 @@ class PlaybackStreamProxy {
       return url;
     }
     final token = _register(trimmed, headers, filterAds);
-    // 扩展名不能省：ExoPlayer 靠它判定 HLS。
+    // 扩展名不能省：播放器靠它判定 HLS。
     return 'http://127.0.0.1:${server.port}/hls/$token/index.m3u8';
   }
 
@@ -300,7 +300,7 @@ class PlaybackStreamProxy {
       // 带字节范围（#EXT-X-BYTERANGE）的清单先展开成独立分片 URI。
       //
       // 这种清单里多个分片共用同一个文件，靠 BYTERANGE 的偏移切分。直接删片
-      // 或改 URI 都会让偏移错位，播放器会读出「半个 NAL 单元」——ExoPlayer 报
+      // 或改 URI 都会让偏移错位，播放器会读出「半个 NAL 单元」——播放器报
       // `ERROR_CODE_PARSING_CONTAINER_MALFORMED: Invalid NAL length`。
       // 展开后每个分片变成带 `?u=<原文件>&br=<len>@<offset>` 的独立地址，
       // 代理按 Range 取对应字节，去广告逻辑照常生效。

@@ -35,19 +35,6 @@ enum PlaybackEngine {
   final String label;
 }
 
-/// Android 播放内核（#144、#240、#244）。
-///
-/// - [mpv]：默认。兼容性优先，大多数容器 / 编码都能直接播放；
-/// - [exoplayer]：单实例队列无感连播、加密视频实时解密，需要时手动切换。
-enum AndroidPlayerEngine {
-  exoplayer('ExoPlayer（兼容）'),
-  mpv('mpv（默认）');
-
-  const AndroidPlayerEngine(this.label);
-
-  final String label;
-}
-
 enum DanmakuCoverage {
   quarter(.25, '顶部四分之一'),
   half(.5, '顶部一半'),
@@ -128,7 +115,6 @@ class PlaybackPreferences {
     this.preload = true,
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.playbackEngine = PlaybackEngine.compat,
-    this.androidEngine = AndroidPlayerEngine.mpv,
     this.preopen,
     this.doubleTapSeek = true,
     this.swipeLevels = true,
@@ -169,8 +155,6 @@ class PlaybackPreferences {
   final TelevisionDecoder televisionDecoder;
   final PlaybackEngine playbackEngine;
 
-  /// Android 播放内核。默认 mpv，可手动切到 ExoPlayer。
-  final AndroidPlayerEngine androidEngine;
   final bool? preopen;
   final bool doubleTapSeek;
   final bool swipeLevels;
@@ -213,7 +197,6 @@ class PlaybackPreferences {
     bool? preload,
     TelevisionDecoder? televisionDecoder,
     PlaybackEngine? playbackEngine,
-    AndroidPlayerEngine? androidEngine,
     bool? preopen,
     bool? doubleTapSeek,
     bool? swipeLevels,
@@ -249,7 +232,6 @@ class PlaybackPreferences {
     preload: preload ?? this.preload,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
     playbackEngine: playbackEngine ?? this.playbackEngine,
-    androidEngine: androidEngine ?? this.androidEngine,
     preopen: preopen ?? this.preopen,
     doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
     swipeLevels: swipeLevels ?? this.swipeLevels,
@@ -287,7 +269,6 @@ class PlaybackPreferences {
     'preload': preload,
     'televisionDecoder': televisionDecoder.name,
     'playbackEngine': playbackEngine.name,
-    'androidEngine': androidEngine.name,
     if (preopen != null) 'preopen': preopen,
     'doubleTapSeek': doubleTapSeek,
     'swipeLevels': swipeLevels,
@@ -361,9 +342,6 @@ class PlaybackPreferences {
       playbackEngine:
           PlaybackEngine.values.asNameMap()[value['playbackEngine']] ??
           PlaybackEngine.compat,
-      androidEngine:
-          AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
-          AndroidPlayerEngine.mpv,
       preopen: value['preopen'] as bool?,
       doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
       swipeLevels: value['swipeLevels'] as bool? ?? true,

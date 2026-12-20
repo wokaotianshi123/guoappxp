@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:media_kit/media_kit.dart';
 
-import 'android_exo_player.dart';
 import 'playback_preferences.dart';
 
 /// 点播和直播共用的播放器构造 / 解码配置。
@@ -16,19 +15,6 @@ Player createMpvPlayer() => Player(
     logLevel: MPVLogLevel.error,
   ),
 );
-
-/// Android ExoPlayer 内核；[software] 与点播的「解码方式」保持同一份来源。
-Player createExoPlayer({required bool software, required bool lowMemory}) {
-  const configuration = PlayerConfiguration();
-  return Player(
-    configuration: configuration,
-    platformPlayer: AndroidExoPlayer(
-      configuration: configuration,
-      software: software,
-      lowMemory: lowMemory,
-    ),
-  );
-}
 
 /// 把「设置 › 播放」中的解码方式、Android mpv 兼容参数和 60 帧补帧
 /// 下发到 mpv。点播与直播都走这个函数，避免直播永远停在 mpv 默认值上。
