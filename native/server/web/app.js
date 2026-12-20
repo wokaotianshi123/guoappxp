@@ -4400,19 +4400,18 @@ function bindCustomSourcesView(items) {
 }
 
 // 网络地址导入栏的预设配置地址：打开弹窗即预填第一项，也可点选切换，
-// 输入框保留且可手动改成任意地址。预设本身是「加速链接+网址」拼接形态，
-// 核心会作为整体识别抓取（见 isSplicedAcceleratorURL）。
+// 输入框保留且可手动改成任意地址；抓取时自动轮换可用的 GitHub 加速前缀。
 var CS_IMPORT_PRESETS = [
   {
     name: '网页',
     url:
-      'https://ghproxy.net/https://raw.githubusercontent.com/' +
+      'https://raw.githubusercontent.com/' +
       'wokaotianshi123/wokaotianshi123.github.io/refs/heads/main/hongguo/config.json',
   },
   {
     name: '采集',
     url:
-      'https://ghproxy.net/https://raw.githubusercontent.com/' +
+      'https://raw.githubusercontent.com/' +
       'wokaotianshi123/jgcj/refs/heads/main/hongguo.json',
   },
 ];
