@@ -146,10 +146,10 @@ func TestParseLocalJsSubscriptionKeepsRelativePaths(t *testing.T) {
 
 func TestParseJsSubscriptionHppManifest(t *testing.T) {
 	// HGhub 的 manifest.json：`plugins` 列表 + 相对地址（plugins/x.js）。
-	// 代理前缀（ghproxy）本身是路径的一部分，解析后必须原样保留。
+	// 加速前缀本身是路径的一部分，解析后必须原样保留。
 	base := mustURL(
 		t,
-		"https://ghproxy.net/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/manifest.json",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/manifest.json",
 	)
 	manifest := `{"name":"HGhub 插件集","plugins":[
 		{"id":"4kav","name":"4k-av","version":"1.0.4","url":"plugins/4kav.js"},
@@ -159,11 +159,11 @@ func TestParseJsSubscriptionHppManifest(t *testing.T) {
 	want := []jsSubscriptionEntry{
 		{
 			Name: "4k-av",
-			URL:  "https://ghproxy.net/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/plugins/4kav.js",
+			URL:  "https://gh-proxy.com/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/plugins/4kav.js",
 		},
 		{
 			Name: "大片网",
-			URL:  "https://ghproxy.net/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/plugins/local.dapian.js",
+			URL:  "https://gh-proxy.com/https://raw.githubusercontent.com/lionlee0724/hghub-plugin/refs/heads/main/plugins/local.dapian.js",
 		},
 	}
 	if len(entries) != len(want) {

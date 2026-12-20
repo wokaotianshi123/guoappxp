@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"duanjuapp/native/internal/githubmirror"
 )
 
 // JS 沙箱（本地服务版）。
@@ -773,12 +775,33 @@ func downloadJsScript(address string) (string, string, error) {
 // downloadJsResource 拉取订阅或脚本，返回正文与重定向后的最终地址。
 // 相对地址要按最终地址解析，短链跳转后目录才能对上（与 App 端一致）。
 func downloadJsResource(address string, limit int64) ([]byte, *url.URL, error) {
-	parsed, err := url.Parse(strings.TrimSpace(address))
+	trimmed := strings.TrimSpace(address)
+	parsed, err := url.Parse(trimmed)
 	if err != nil || !jsURLDownloadable(parsed) {
 		return nil, nil, errors.New("只支持 http / https 直链")
 	}
+	var lastErr error
+	for _, candidate := range githubmirror.Candidates(trimmed, false) {
+		next, parseErr := url.Parse(candidate)
+		if parseErr != nil || !jsURLDownloadable(next) {
+			lastErr = errors.New("只支持 http / https 直链")
+			continue
+		}
+		raw, effective, err := downloadJsResourceOnce(next, limit)
+		if err == nil {
+			return raw, effective, nil
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return nil, nil, lastErr
+	}
+	return nil, nil, errors.New("只支持 http / https 直链")
+}
+
+func downloadJsResourceOnce(address *url.URL, limit int64) ([]byte, *url.URL, error) {
 	client := &http.Client{Timeout: 20 * time.Second}
-	response, err := client.Get(parsed.String())
+	response, err := client.Get(address.String())
 	if err != nil {
 		return nil, nil, fmt.Errorf("网络拉取失败：%v", err)
 	}
@@ -793,7 +816,7 @@ func downloadJsResource(address string, limit int64) ([]byte, *url.URL, error) {
 	if int64(len(raw)) > limit {
 		return nil, nil, errors.New("内容超过 4MB，无法导入")
 	}
-	effective := parsed
+	effective := address
 	if response.Request != nil && response.Request.URL != nil {
 		effective = response.Request.URL
 	}
