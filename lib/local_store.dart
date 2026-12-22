@@ -716,7 +716,7 @@ class LocalStore extends ChangeNotifier {
 
   String get themeMode {
     final value = _settings['themeMode'];
-    return _themeModes.contains(value) ? value as String : 'system';
+    return _themeModes.contains(value) ? value as String : 'dark';
   }
 
   bool get followSystemColor => _flag('followSystemColor', true);
@@ -726,10 +726,10 @@ class LocalStore extends ChangeNotifier {
   /// 并同时减弱全局转场 / 动画。
   bool get glassDock => _flag('glassDock', true);
 
-  /// 首页/详情/播放器布局：`xiaoguo` = 小果布局（默认，原样），
-  /// `tangguo` = 糖果布局（移植自 tangguoapp 的 V3 首页、详情与按钮式播放器）。
+  /// 首页/详情/播放器布局：`xiaoguo` = 小果布局（可选），
+  /// `tangguo` = 糖果布局（默认，移植自 tangguoapp 的 V3 首页、详情与按钮式播放器）。
   String get homeLayout =>
-      _settings['homeLayout'] == 'tangguo' ? 'tangguo' : 'xiaoguo';
+      _settings['homeLayout'] == 'xiaoguo' ? 'xiaoguo' : 'tangguo';
   bool get candyLayout => homeLayout == 'tangguo';
   ThemeColor get themeColor =>
       ThemeColor.byName(_settings['themeColor']) ?? ThemeColor.orange;
@@ -768,7 +768,7 @@ class LocalStore extends ChangeNotifier {
   /// 发现页顶部的横幅卡片（继续观看 / 今日推荐）。关掉后这两张卡片不显示，
   /// 内容直接进网格。
   bool get exploreBanner => _flag('exploreBanner', true);
-  bool get pureBlack => _flag('pureBlack', false);
+  bool get pureBlack => _flag('pureBlack', true);
   bool get blurCoversButton => _flag('blurCoversButton', false);
   String get blurCoversLaunch => switch (_settings['blurCoversLaunch']) {
     final String mode when coverBlurLaunchModes.containsKey(mode) => mode,
@@ -1059,7 +1059,7 @@ class LocalStore extends ChangeNotifier {
       _setting('followSystemColor', value);
   Future<void> setGlassDock(bool value) => _setting('glassDock', value);
   Future<void> setHomeLayout(String value) =>
-      _setting('homeLayout', value == 'tangguo' ? 'tangguo' : 'xiaoguo');
+      _setting('homeLayout', value == 'xiaoguo' ? 'xiaoguo' : 'tangguo');
   Future<void> setThemeColor(ThemeColor value) =>
       _setting('themeColor', value.name);
   Future<void> setSideBarExpanded(bool value) => _queue(() async {
