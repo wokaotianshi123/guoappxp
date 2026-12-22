@@ -11,6 +11,8 @@ import 'settings_rows.dart';
 
 const themeModes = {'light': '浅色', 'dark': '深色', 'system': '跟随系统'};
 
+const homeLayouts = {'xiaoguo': '小果布局', 'tangguo': '糖果布局'};
+
 const displayModes = {
   'auto': '自动识别设备',
   'television': '电视',
@@ -42,6 +44,26 @@ class AppearanceSettings extends StatelessWidget {
       children: [
         GroupCard(
           children: [
+            SettingsTile(
+              title: '布局',
+              subtitle:
+                  homeLayouts[store.homeLayout] ?? homeLayouts['xiaoguo']!,
+              onTap: () async {
+                final selection = await showOptionDialog(
+                  context,
+                  title: '布局',
+                  options: homeLayouts,
+                  selected: store.homeLayout,
+                );
+                if (selection != null && context.mounted) {
+                  await saveSetting(
+                    context,
+                    () => store.setHomeLayout(selection),
+                  );
+                }
+              },
+            ),
+            const Divider(indent: 16, endIndent: 16),
             SettingsTile(
               title: '主题模式',
               subtitle: themeModes[store.themeMode] ?? themeModes['system']!,

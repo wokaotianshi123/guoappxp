@@ -30,6 +30,7 @@ import '../widgets/status_view.dart';
 import '../widgets/swipe_switch.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
+import 'candy_home.dart';
 import '../music/music_page.dart';
 
 class ExplorePage extends StatefulWidget {
@@ -199,6 +200,9 @@ class ExplorePageState extends State<ExplorePage> {
         FormFactor.pad || FormFactor.window => 24.0,
         FormFactor.television => televisionInset,
       };
+      if (widget.store.candyLayout) {
+        return CandyHome(explore: explore, store: widget.store);
+      }
       final tabs = Padding(
         padding: EdgeInsets.symmetric(
           horizontal: form == FormFactor.phone ? 0 : inset,

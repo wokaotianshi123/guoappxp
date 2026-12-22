@@ -406,6 +406,7 @@ class LocalStore extends ChangeNotifier {
       '|$blurCoversLaunch'
       '|${blurAllCovers ? 1 : 0}'
       '|${glassDock ? 1 : 0}'
+      '|$homeLayout'
       '|${historyTab ? 1 : 0}'
       '|${sideBarExpanded ? 1 : 0}'
       '|$source'
@@ -724,6 +725,12 @@ class LocalStore extends ChangeNotifier {
   /// 低端机或觉得费电的人可以在 设置 › 外观 里关掉，退回普通 Material 底栏
   /// 并同时减弱全局转场 / 动画。
   bool get glassDock => _flag('glassDock', true);
+
+  /// 首页/详情/播放器布局：`xiaoguo` = 小果布局（默认，原样），
+  /// `tangguo` = 糖果布局（移植自 tangguoapp 的 V3 首页、详情与按钮式播放器）。
+  String get homeLayout =>
+      _settings['homeLayout'] == 'tangguo' ? 'tangguo' : 'xiaoguo';
+  bool get candyLayout => homeLayout == 'tangguo';
   ThemeColor get themeColor =>
       ThemeColor.byName(_settings['themeColor']) ?? ThemeColor.orange;
   bool get sideBarExpanded => preferences.getBool('sideBarExpanded') ?? true;
@@ -1051,6 +1058,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setFollowSystemColor(bool value) =>
       _setting('followSystemColor', value);
   Future<void> setGlassDock(bool value) => _setting('glassDock', value);
+  Future<void> setHomeLayout(String value) =>
+      _setting('homeLayout', value == 'tangguo' ? 'tangguo' : 'xiaoguo');
   Future<void> setThemeColor(ThemeColor value) =>
       _setting('themeColor', value.name);
   Future<void> setSideBarExpanded(bool value) => _queue(() async {

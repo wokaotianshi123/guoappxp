@@ -25,6 +25,8 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/status_view.dart';
 import '../widgets/self_heal.dart';
 import '../widgets/swipe_switch.dart';
+import '../v3/v3_controls.dart';
+import '../v3/v3_tokens.dart';
 import 'television_detail.dart';
 
 class _Metrics {
@@ -493,6 +495,7 @@ class _DetailPageState extends State<DetailPage> {
       }
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
+      if (widget.store.candyLayout) return _candyPage(details);
       if (form == FormFactor.phone || MediaQuery.sizeOf(context).width < 840) {
         return _phonePage(details);
       }
@@ -701,6 +704,329 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// 糖果布局详情页：上半页整幅大屏海报（标题/元信息/简介压在底部渐变上），
+  /// 详情内容分区排列，选集列表在下，选集分段横向滚动。
+  Widget _candyPage(DramaDetails details) {
+    const m = _phone;
+    final base = Theme.of(context);
+    final dark = ThemeData(
+      brightness: Brightness.dark,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: base.colorScheme.primary,
+        brightness: Brightness.dark,
+      ),
+      scaffoldBackgroundColor: V3.bgPrimary,
+      useMaterial3: true,
+    );
+    final padding = MediaQuery.paddingOf(context);
+    final screen = MediaQuery.sizeOf(context);
+    final drama = details.drama;
+    final heroHeight = (screen.height * 0.58).clamp(430.0, 620.0);
+    final top = padding.top + kToolbarHeight;
+    final side = math.max(20.0, (screen.width - 760) / 2 + 20);
+    return Theme(
+      data: dark,
+      child: Scaffold(
+        backgroundColor: V3.bgPrimary,
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          actions: [
+            IconButton(
+              tooltip: '更新剧集信息',
+              onPressed: details.loading ? null : _refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: RefreshIndicator(
+          edgeOffset: top,
+          onRefresh: _refresh,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: _candyHero(details, heroHeight)),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(side, 8, side, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_stats(drama, m) case final stats?) stats,
+                      if (_tags(drama, m) case final tags?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: tags,
+                        ),
+                      if (drama.description.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: _description(drama, m),
+                        ),
+                      if (details.warning.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: _warning(details.warning, m),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (details.seasons.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(side, 14, side, 4),
+                    child: _seasonRow(details, m),
+                  ),
+                ),
+              if (_showsCast(details))
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(side, 12, side, 4),
+                    child: _castSection(details),
+                  ),
+                ),
+              if (details.episodes.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _episodeStatus(details),
+                )
+              else ...[
+                SliverToBoxAdapter(
+                  child: Builder(
+                    builder: (context) {
+                      final scope = _routeScope(details);
+                      if (scope.routes.length < 2) {
+                        return const SizedBox.shrink();
+                      }
+                      return _routeSection(details, m, scope);
+                    },
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(side, 10, side, 0),
+                    child: _episodeHeader(details, m),
+                  ),
+                ),
+                if (details.groupCount > 1)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: m.chip + 6,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.fromLTRB(side, 4, side, 0),
+                        itemCount: details.groupCount,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, group) =>
+                            _groupChip(details, m, group),
+                      ),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(side, 12, side, 24),
+                  sliver: SliverToBoxAdapter(child: _swipeGroups(details, m)),
+                ),
+              ],
+            ],
+          ),
+        ),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Row(
+              spacing: 12,
+              children: [
+                if (_canDownload)
+                  IconButton(
+                    tooltip: '下载选集',
+                    onPressed: _ready ? _download : null,
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(48),
+                      backgroundColor: V3.circleButton,
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: V3.glassCardBorder),
+                    ),
+                    icon: const Icon(Icons.download_rounded),
+                  ),
+                Expanded(child: _candyPlayButton(details)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _candyPlayButton(DramaDetails details) {
+    final label = details.watch != null && details.episodes.isNotEmpty
+        ? '继续播放 · 第 ${details.episodes[details.resumeIndex].number} 集'
+        : '立即播放';
+    return SizedBox(
+      height: 48,
+      child: FilledButton.icon(
+        key: const ValueKey('detail-play'),
+        onPressed: _ready
+            ? () => _play(details.resumeIndex, resume: true)
+            : null,
+        style: FilledButton.styleFrom(
+          backgroundColor: V3.pillWhite,
+          foregroundColor: V3.onPillWhite,
+          disabledBackgroundColor: Colors.white24,
+          disabledForegroundColor: Colors.white38,
+          shape: const StadiumBorder(),
+          iconSize: 24,
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  Widget _candyHero(DramaDetails details, double height) {
+    final drama = details.drama;
+    final meta = [
+      if (drama.category.isNotEmpty) drama.category,
+      if (drama.episodes > 0) '共 ${drama.episodes} 集',
+      if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
+        drama.releaseLabel,
+      if (drama.score.isNotEmpty) '★ ${drama.score}',
+    ].join('  ·  ');
+    final resume = details.watch != null && details.episodes.isNotEmpty;
+    final playLabel = resume
+        ? '继续第 ${details.episodes[details.resumeIndex].number} 集'
+        : '立即播放';
+    return SizedBox(
+      height: height,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          DramaCover(drama: drama, radius: 0, details: false),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x6617120F),
+                  Color(0x0017120F),
+                  Color(0xB317120F),
+                  V3.bgPrimary,
+                ],
+                stops: [0, 0.32, 0.68, 1],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 18,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  drama.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    color: Colors.white,
+                    shadows: [Shadow(color: Color(0x99000000), blurRadius: 18)],
+                  ),
+                ),
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white.withValues(alpha: 0.9),
+                      shadows: const [
+                        Shadow(color: Color(0x80000000), blurRadius: 12),
+                      ],
+                    ),
+                  ),
+                ],
+                if (drama.description.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    drama.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: Colors.white.withValues(alpha: 0.88),
+                      shadows: const [
+                        Shadow(color: Color(0x80000000), blurRadius: 12),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    V3Pressable(
+                      focusRadius: 999,
+                      onTap: _ready
+                          ? () => _play(details.resumeIndex, resume: true)
+                          : null,
+                      child: DecoratedBox(
+                        decoration: ShapeDecoration(
+                          color: V3.pillWhite,
+                          shape: const StadiumBorder(),
+                        ),
+                        child: SizedBox(
+                          height: 44,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 20,
+                                  color: V3.onPillWhite,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  playLabel,
+                                  style: const TextStyle(
+                                    fontSize: V3.fontButton,
+                                    fontWeight: FontWeight.w700,
+                                    color: V3.onPillWhite,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FollowPill(store: widget.store, drama: drama, height: 44),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -14,9 +14,12 @@ import '../app_scope.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
+import '../v3/v3_controls.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/follow_button.dart';
 import 'danmaku_overlay.dart';
+import 'playback_speed_slider.dart';
 import 'episode_grid.dart';
 import 'fade_presence.dart';
 import 'level_drag.dart';
@@ -86,6 +89,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
 
   /// 设置 › 播放里的「滑动调节亮度/音量」，默认开启。
   bool get _levelsEnabled => _session.store.playbackPreferences.swipeLevels;
+
+  bool get _candy => widget.store.candyLayout;
 
   @override
   void initState() {
@@ -770,47 +775,57 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         // 线路切换提示：放在进度条上方，不挡选集条与底部控件。
         if (session.routeNotice case final notice?)
           PlayerRouteNoticeBadge(text: notice, bottom: bottom + 104),
-        Positioned(
-          key: const ValueKey('progress'),
-          left: 16,
-          right: 16,
-          bottom: bottom + 60,
-          height: 32,
-          child: _chrome(_progress(context)),
-        ),
-        Positioned(
-          key: const ValueKey('episodes'),
-          left: 16,
-          right: widget.onFullscreen == null ? 16 : 68,
-          bottom: bottom + 16,
-          height: 44,
-          child: _chrome(_episodeStrip()),
-        ),
-        if (widget.onFullscreen case final onFullscreen?)
+        if (_candy)
           Positioned(
-            key: const ValueKey('fullscreen'),
+            key: const ValueKey('progress'),
+            left: 14,
+            right: 14,
+            bottom: bottom + 10,
+            child: _chrome(_candyBottomCard(context)),
+          )
+        else ...[
+          Positioned(
+            key: const ValueKey('progress'),
+            left: 16,
             right: 16,
+            bottom: bottom + 60,
+            height: 32,
+            child: _chrome(_progress(context)),
+          ),
+          Positioned(
+            key: const ValueKey('episodes'),
+            left: 16,
+            right: widget.onFullscreen == null ? 16 : 68,
             bottom: bottom + 16,
-            width: 44,
             height: 44,
-            child: _chrome(
-              IconButton(
-                onPressed: () {
-                  setState(_wake);
-                  onFullscreen();
-                },
-                icon: const Icon(Icons.fullscreen_rounded),
-                color: Colors.white,
-                tooltip: '全屏',
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: .14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+            child: _chrome(_episodeStrip()),
+          ),
+          if (widget.onFullscreen case final onFullscreen?)
+            Positioned(
+              key: const ValueKey('fullscreen'),
+              right: 16,
+              bottom: bottom + 16,
+              width: 44,
+              height: 44,
+              child: _chrome(
+                IconButton(
+                  onPressed: () {
+                    setState(_wake);
+                    onFullscreen();
+                  },
+                  icon: const Icon(Icons.fullscreen_rounded),
+                  color: Colors.white,
+                  tooltip: '全屏',
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: .14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+        ],
         Positioned(
           left: 0,
           right: 0,
@@ -931,7 +946,15 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           icon: const Icon(Icons.arrow_back_rounded),
           color: Colors.white,
           tooltip: '返回',
-          style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+          style: IconButton.styleFrom(
+            fixedSize: Size.square(_candy ? 44 : 48),
+            backgroundColor: _candy ? V3.circleButton : null,
+            shape: _candy
+                ? const CircleBorder(
+                    side: BorderSide(color: V3.glassCardBorder),
+                  )
+                : null,
+          ),
         ),
         Expanded(
           child: Column(
@@ -962,12 +985,138 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
-        if (!desktopPlatform) PlayerLockButton(locked: false, onPressed: _lock),
+        if (!desktopPlatform)
+          PlayerLockButton(
+            locked: false,
+            onPressed: _lock,
+            size: _candy ? 40 : 44,
+          ),
         FollowIcon(
           store: widget.store,
           drama: session.detail.drama,
           color: Colors.white,
-          activeColor: Theme.of(context).colorScheme.primaryFixedDim,
+          activeColor: _candy
+              ? V3.switchOn
+              : Theme.of(context).colorScheme.primaryFixedDim,
+          size: _candy ? 22 : 24,
+          extent: _candy ? 40 : 48,
+        ),
+      ],
+    );
+  }
+
+  Widget _candyBottomCard(BuildContext context) {
+    final session = _session;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        Row(
+          spacing: 10,
+          children: [
+            Expanded(child: SizedBox(height: 28, child: _progress(context))),
+            PlaybackProgressBuilder(
+              player: session.player,
+              active: _chromeShown,
+              builder: (context) {
+                final state = session.player.state;
+                final position = _seekValue != null
+                    ? Duration(milliseconds: _seekValue!.round())
+                    : state.position;
+                return Text(
+                  '${formatClock(position)} / ${formatClock(state.duration)}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.white.withValues(alpha: .86),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            PlayerGlassCapsule(
+              children: [
+                PlayerControlIcon(
+                  icon: session.paused
+                      ? Icons.play_arrow_rounded
+                      : Icons.pause_rounded,
+                  label: session.paused ? '播放' : '暂停',
+                  onPressed: session.ready
+                      ? () {
+                          setState(_wake);
+                          session.togglePlayback();
+                        }
+                      : null,
+                  iconSize: 26,
+                  animated: true,
+                ),
+                PlayerControlIcon(
+                  icon: Icons.skip_previous_rounded,
+                  label: '上一集',
+                  onPressed: session.hasPrevious
+                      ? () {
+                          setState(_wake);
+                          unawaited(session.previous());
+                        }
+                      : null,
+                ),
+                PlayerControlIcon(
+                  icon: Icons.skip_next_rounded,
+                  label: '下一集',
+                  onPressed: session.hasNext
+                      ? () {
+                          setState(_wake);
+                          unawaited(session.next());
+                        }
+                      : null,
+                ),
+              ],
+            ),
+            const Spacer(),
+            PlayerGlassCapsule(
+              children: [
+                PlayerControlText(
+                  text: '选集',
+                  label: '选集',
+                  bold: true,
+                  onPressed: () {
+                    setState(_wake);
+                    unawaited(_openEpisodes());
+                  },
+                ),
+                PlayerControlText(
+                  text: '${session.speed}x',
+                  label: '倍速',
+                  onPressed: () {
+                    setState(_wake);
+                    unawaited(
+                      _sheet(
+                        (_) => _CandySpeedSheet(
+                          session: session,
+                          onFailure: _saveFailed,
+                        ),
+                        fitContent: true,
+                      ),
+                    );
+                  },
+                ),
+                if (widget.onFullscreen case final onFullscreen?)
+                  PlayerControlIcon(
+                    icon: Icons.fullscreen_rounded,
+                    label: '全屏',
+                    onPressed: () {
+                      setState(_wake);
+                      onFullscreen();
+                    },
+                  ),
+              ],
+            ),
+          ],
         ),
       ],
     );
@@ -1528,4 +1677,62 @@ class _SheetTab extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 糖果布局的倍速面板：只含倍速滑块与离散档位，随胶囊里的倍速钮打开。
+class _CandySpeedSheet extends StatelessWidget {
+  const _CandySpeedSheet({required this.session, required this.onFailure});
+
+  final PlaybackSession session;
+  final VoidCallback onFailure;
+
+  Future<void> _set(Future<void> Function() change) async {
+    try {
+      await change();
+    } catch (_) {
+      onFailure();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) => SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 4, 4, 10),
+            child: Text(
+              '倍速',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+          PlaybackSpeedSlider(
+            title: '倍速',
+            speed: session.speed,
+            onCommit: (speed) => _set(() => session.setSpeed(speed)),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final speed in playbackSpeeds)
+                ChoiceChip(
+                  label: Text('${speed}x'),
+                  selected: speed == session.speed,
+                  showCheckmark: false,
+                  shape: const StadiumBorder(),
+                  onSelected: (_) =>
+                      unawaited(_set(() => session.setSpeed(speed))),
+                ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 }

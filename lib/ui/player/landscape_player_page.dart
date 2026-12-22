@@ -15,6 +15,8 @@ import '../detail/season_strip.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
+import '../v3/v3_controls.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../../cast/cast_sheet.dart';
@@ -870,69 +872,151 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           bottom: 8,
           height: 48,
           child: Row(
-            children: [
-              _playButton(size: 44, iconSize: 30),
-              const SizedBox(width: 4),
-              _clock(13),
-              const SizedBox(width: 8),
-              _icon(
-                Icons.skip_previous_rounded,
-                '上一集',
-                session.hasPrevious
-                    ? () => unawaited(session.previous())
-                    : null,
-                iconSize: 28,
-              ),
-              _icon(
-                Icons.skip_next_rounded,
-                '下一集',
-                session.hasNext ? () => unawaited(session.next()) : null,
-                iconSize: 28,
-              ),
-              const Spacer(),
-              _icon(
-                Icons.playlist_play_rounded,
-                '选集',
-                () => _openPanel(_Panel.episodes),
-                iconSize: 28,
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.quality]!,
-                child: _textButton(
-                  session.qualityLabel,
-                  '清晰度',
-                  ready && !session.local
-                      ? () => _openPanel(_Panel.quality)
-                      : null,
-                ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.speed]!,
-                child: _textButton(
-                  '${session.speed}x',
-                  '倍速',
-                  ready ? () => _openPanel(_Panel.speed) : null,
-                  bold: true,
-                ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.fit]!,
-                child: _icon(
-                  Icons.aspect_ratio_rounded,
-                  '画面比例 · ${session.videoFit.label}',
-                  () => _openPanel(_Panel.fit),
-                  color: session.videoFit == VideoFit.auto
-                      ? null
-                      : Theme.of(context).colorScheme.primary,
-                ),
-              ),
-              _icon(Icons.fullscreen_exit_rounded, '退出全屏', () => _rotate(true)),
-            ],
+            children: widget.store.candyLayout
+                ? _candyControls(context, session, ready)
+                : [
+                    _playButton(size: 44, iconSize: 30),
+                    const SizedBox(width: 4),
+                    _clock(13),
+                    const SizedBox(width: 8),
+                    _icon(
+                      Icons.skip_previous_rounded,
+                      '上一集',
+                      session.hasPrevious
+                          ? () => unawaited(session.previous())
+                          : null,
+                      iconSize: 28,
+                    ),
+                    _icon(
+                      Icons.skip_next_rounded,
+                      '下一集',
+                      session.hasNext ? () => unawaited(session.next()) : null,
+                      iconSize: 28,
+                    ),
+                    const Spacer(),
+                    _icon(
+                      Icons.playlist_play_rounded,
+                      '选集',
+                      () => _openPanel(_Panel.episodes),
+                      iconSize: 28,
+                    ),
+                    CompositedTransformTarget(
+                      link: _links[_Panel.quality]!,
+                      child: _textButton(
+                        session.qualityLabel,
+                        '清晰度',
+                        ready && !session.local
+                            ? () => _openPanel(_Panel.quality)
+                            : null,
+                      ),
+                    ),
+                    CompositedTransformTarget(
+                      link: _links[_Panel.speed]!,
+                      child: _textButton(
+                        '${session.speed}x',
+                        '倍速',
+                        ready ? () => _openPanel(_Panel.speed) : null,
+                        bold: true,
+                      ),
+                    ),
+                    CompositedTransformTarget(
+                      link: _links[_Panel.fit]!,
+                      child: _icon(
+                        Icons.aspect_ratio_rounded,
+                        '画面比例 · ${session.videoFit.label}',
+                        () => _openPanel(_Panel.fit),
+                        color: session.videoFit == VideoFit.auto
+                            ? null
+                            : Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                    _icon(
+                      Icons.fullscreen_exit_rounded,
+                      '退出全屏',
+                      () => _rotate(true),
+                    ),
+                  ],
           ),
         ),
       ],
     );
   }
+
+  List<Widget> _candyControls(
+    BuildContext context,
+    PlaybackSession session,
+    bool ready,
+  ) => [
+    PlayerGlassCapsule(
+      children: [
+        PlayerControlIcon(
+          icon: session.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+          label: session.paused ? '播放' : '暂停',
+          onPressed: ready ? session.togglePlayback : null,
+          iconSize: 28,
+          animated: true,
+        ),
+        PlayerControlIcon(
+          icon: Icons.skip_previous_rounded,
+          label: '上一集',
+          onPressed: session.hasPrevious
+              ? () => unawaited(session.previous())
+              : null,
+        ),
+        PlayerControlIcon(
+          icon: Icons.skip_next_rounded,
+          label: '下一集',
+          onPressed: session.hasNext ? () => unawaited(session.next()) : null,
+        ),
+      ],
+    ),
+    const SizedBox(width: 12),
+    Expanded(child: _clock(13)),
+    PlayerGlassCapsule(
+      children: [
+        PlayerControlText(
+          text: '选集',
+          label: '选集',
+          bold: true,
+          onPressed: () => _openPanel(_Panel.episodes),
+        ),
+        CompositedTransformTarget(
+          link: _links[_Panel.quality]!,
+          child: PlayerControlText(
+            text: session.qualityLabel,
+            label: '清晰度',
+            onPressed: ready && !session.local
+                ? () => _openPanel(_Panel.quality)
+                : null,
+          ),
+        ),
+        CompositedTransformTarget(
+          link: _links[_Panel.speed]!,
+          child: PlayerControlText(
+            text: '${session.speed}x',
+            label: '倍速',
+            onPressed: ready ? () => _openPanel(_Panel.speed) : null,
+          ),
+        ),
+        CompositedTransformTarget(
+          link: _links[_Panel.fit]!,
+          child: PlayerControlIcon(
+            icon: Icons.aspect_ratio_rounded,
+            label: '画面比例 · ${session.videoFit.label}',
+            onPressed: () => _openPanel(_Panel.fit),
+            color: session.videoFit == VideoFit.auto
+                ? null
+                : Theme.of(context).colorScheme.primary,
+          ),
+        ),
+        PlayerControlIcon(
+          icon: Icons.fullscreen_exit_rounded,
+          label: '退出全屏',
+          onPressed: () => _rotate(true),
+        ),
+      ],
+    ),
+  ];
 
   Widget _playButton({required double size, required double iconSize}) {
     final playing = !_session.paused;
@@ -971,7 +1055,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       enabled ? Icons.subtitles_rounded : Icons.subtitles_off_rounded,
       enabled ? '关闭弹幕' : '打开弹幕',
       () => _change(_session.toggleDanmaku),
-      color: enabled ? Theme.of(context).colorScheme.primary : null,
+      color: enabled
+          ? (widget.store.candyLayout
+                ? V3.switchOn
+                : Theme.of(context).colorScheme.primary)
+          : null,
       size: 40,
     );
   }
@@ -983,18 +1071,32 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     double size = 44,
     double iconSize = 24,
     Color? color,
-  }) => IconButton(
-    onPressed: onPressed,
-    icon: ToggleIconSwitcher(child: Icon(icon, key: ValueKey(icon))),
-    iconSize: iconSize,
-    tooltip: label,
-    color: color ?? Colors.white,
-    disabledColor: Colors.white.withValues(alpha: .36),
-    style: IconButton.styleFrom(
-      fixedSize: Size.square(size),
-      padding: EdgeInsets.zero,
-    ),
-  );
+  }) {
+    if (widget.store.candyLayout) {
+      return PlayerControlIcon(
+        icon: icon,
+        label: label,
+        onPressed: onPressed,
+        size: size == 44 ? 40 : size,
+        iconSize: iconSize,
+        color: color,
+        animated: true,
+        circled: true,
+      );
+    }
+    return IconButton(
+      onPressed: onPressed,
+      icon: ToggleIconSwitcher(child: Icon(icon, key: ValueKey(icon))),
+      iconSize: iconSize,
+      tooltip: label,
+      color: color ?? Colors.white,
+      disabledColor: Colors.white.withValues(alpha: .36),
+      style: IconButton.styleFrom(
+        fixedSize: Size.square(size),
+        padding: EdgeInsets.zero,
+      ),
+    );
+  }
 
   Widget _textButton(
     String text,

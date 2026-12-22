@@ -15,6 +15,7 @@ import '../modules/idj_account_dialog.dart';
 import '../settings/source_account_view.dart';
 import '../settings/settings_page.dart';
 import '../theme/motion.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../../cast/cast_controller.dart';
@@ -937,6 +938,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         style: IconButton.styleFrom(
           fixedSize: Size.square(size),
           overlayColor: Colors.transparent,
+          backgroundColor: _session.store.candyLayout ? V3.circleButton : null,
+          shape: _session.store.candyLayout
+              ? const CircleBorder(side: BorderSide(color: V3.glassCardBorder))
+              : null,
         ),
       ),
     ),
