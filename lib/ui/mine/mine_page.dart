@@ -128,6 +128,11 @@ class MinePage extends StatelessWidget {
       onTap: () => _openAudiobook(context),
     ),
     _Entry(
+      icon: Icons.music_note_rounded,
+      title: '听歌',
+      onTap: () => _openMusic(context),
+    ),
+    _Entry(
       icon: Icons.account_tree_outlined,
       title: '分组优化',
       onTap: () => _openSourceManager(context),
@@ -151,11 +156,6 @@ class MinePage extends StatelessWidget {
       icon: Icons.terminal,
       title: 'PY 沙箱',
       onTap: () => _openPySandbox(context),
-    ),
-    _Entry(
-      icon: Icons.music_note_rounded,
-      title: '听歌',
-      onTap: () => _openMusic(context),
     ),
     if (store.canDownload)
       _Entry(
@@ -266,6 +266,12 @@ class MinePage extends StatelessWidget {
         onTap: () => _openAudiobook(context),
       ),
       _TelevisionEntry(
+        icon: Icons.music_note_rounded,
+        title: '听歌',
+        subtitle: '搜索歌曲、落雪音源与我的歌单',
+        onTap: () => _openMusic(context),
+      ),
+      _TelevisionEntry(
         icon: Icons.account_tree_outlined,
         title: '分组优化',
         subtitle: '分组、开关与站源校验',
@@ -294,12 +300,6 @@ class MinePage extends StatelessWidget {
         title: 'PY 沙箱',
         subtitle: '导入与启用 .py 蜘蛛源',
         onTap: () => _openPySandbox(context),
-      ),
-      _TelevisionEntry(
-        icon: Icons.music_note_rounded,
-        title: '听歌',
-        subtitle: '搜索歌曲、落雪音源与我的歌单',
-        onTap: () => _openMusic(context),
       ),
       if (store.canDownload)
         _TelevisionEntry(
