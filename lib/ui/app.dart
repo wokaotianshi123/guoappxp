@@ -294,7 +294,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         : null;
     final seed =
         systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
-    final pureBlack = store?.pureBlack ?? false;
+    final pureBlack = store?.pureBlack ?? true;
     final glassDock = store?.glassDock ?? true;
     if ((seed, television, pureBlack, glassDock) != _themeKey) {
       _themeKey = (seed, television, pureBlack, glassDock);
@@ -329,7 +329,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: _themes.$1,
       darkTheme: _themes.$2,
-      themeMode: AppTheme.mode(store?.themeMode ?? 'system'),
+      themeMode: AppTheme.mode(store?.themeMode ?? 'dark'),
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.systemBars(Theme.of(context).brightness),
         child: Focus(
