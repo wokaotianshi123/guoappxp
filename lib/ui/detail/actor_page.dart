@@ -4,6 +4,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/motion/motion_widgets.dart';
 import 'detail_page.dart';
 
 /// 演员主页：头像 / 简介 / 合作演员 / 参演作品。
@@ -74,80 +75,123 @@ class _ActorPageState extends State<ActorPage> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final profile = _profile;
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.actor.name)),
-      body: switch (profile) {
-        null when _loading => const Center(
-          child: CircularProgressIndicator(),
-        ),
-        null => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.person_off_outlined,
-                    size: 44, color: colors.onSurfaceVariant),
-                const SizedBox(height: 12),
-                Text(
-                  _error ?? '暂时没有演员信息',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: colors.onSurfaceVariant),
+    final headerActor = _headerActor(profile);
+    final slivers = <Widget>[
+      SliverToBoxAdapter(
+        child: _header(context, headerActor, colors),
+      ),
+    ];
+    if (profile == null) {
+      slivers.add(
+        _loading
+            ? const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _load,
-                  child: const Text('重试'),
+              )
+            : SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.person_off_outlined,
+                            size: 44, color: colors.onSurfaceVariant),
+                        const SizedBox(height: 12),
+                        Text(
+                          _error ?? '暂时没有演员信息',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: _load,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ],
+              ),
+      );
+    } else {
+      if (profile.related.isNotEmpty) {
+        slivers.add(
+          SliverToBoxAdapter(
+            child: _related(context, profile.related, colors),
+          ),
+        );
+      }
+      slivers.add(
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          sliver: SliverGrid(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => _work(profile.works[index], colors),
+              childCount: profile.works.length,
+            ),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 18,
+              childAspectRatio: 0.58,
             ),
           ),
         ),
-        _ => CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: _header(profile.person, colors),
+      );
+      if (profile.works.isEmpty) {
+        slivers.add(
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: Text('暂无参演作品')),
             ),
-            if (profile.related.isNotEmpty)
-              SliverToBoxAdapter(
-                child: _related(profile.related, colors),
-              ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-              sliver: SliverGrid(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => _work(profile.works[index], colors),
-                  childCount: profile.works.length,
-                ),
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 18,
-                  childAspectRatio: 0.58,
-                ),
-              ),
-            ),
-            if (profile.works.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 48),
-                  child: Center(child: Text('暂无参演作品')),
-                ),
-              ),
-          ],
-        ),
-      },
+          ),
+        );
+      }
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(headerActor.name.isEmpty ? '演员' : headerActor.name),
+      ),
+      body: CustomScrollView(slivers: slivers),
     );
   }
 
-  Widget _header(ActorInfo actor, ColorScheme colors) {
+  ActorInfo _headerActor(ActorProfile? profile) {
+    final base = widget.actor;
+    final person = profile?.person;
+    if (person == null) return base;
+    return ActorInfo(
+      id: person.id.isNotEmpty ? person.id : base.id,
+      name: person.name.isNotEmpty ? person.name : base.name,
+      avatar: person.avatar.isNotEmpty ? person.avatar : base.avatar,
+      role: person.role.isNotEmpty ? person.role : base.role,
+      intro: person.intro.isNotEmpty ? person.intro : base.intro,
+      source: person.source.isNotEmpty ? person.source : base.source,
+    );
+  }
+
+  Widget _header(
+    BuildContext context,
+    ActorInfo actor,
+    ColorScheme colors,
+  ) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _avatar(actor, 56),
+          _avatar(context, actor, 56),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
@@ -185,7 +229,11 @@ class _ActorPageState extends State<ActorPage> {
     );
   }
 
-  Widget _related(List<ActorInfo> related, ColorScheme colors) {
+  Widget _related(
+    BuildContext context,
+    List<ActorInfo> related,
+    ColorScheme colors,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -215,7 +263,7 @@ class _ActorPageState extends State<ActorPage> {
                   onTap: () => _openActor(actor),
                   child: Column(
                     children: [
-                      _avatar(actor, 52),
+                      _avatar(context, actor, 52),
                       const SizedBox(height: 6),
                       Text(
                         actor.name,
@@ -258,17 +306,28 @@ class _ActorPageState extends State<ActorPage> {
     );
   }
 
-  Widget _avatar(ActorInfo actor, double size) {
+  Widget _avatar(BuildContext context, ActorInfo actor, double size) {
     final url = actor.avatar;
+    final decode = (size * MediaQuery.of(context).devicePixelRatio).round();
     return ClipOval(
       child: SizedBox(
         width: size,
         height: size,
         child: url.startsWith('http')
-            ? Image.network(
-                url,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _placeholder(actor),
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  _placeholder(actor),
+                  Image.network(
+                    url,
+                    fit: BoxFit.cover,
+                    cacheWidth: decode,
+                    cacheHeight: decode,
+                    filterQuality: FilterQuality.low,
+                    frameBuilder: fadeInFrameBuilder,
+                    errorBuilder: (_, _, _) => _placeholder(actor),
+                  ),
+                ],
               )
             : _placeholder(actor),
       ),

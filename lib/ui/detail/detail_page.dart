@@ -2018,6 +2018,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _castList(List<ActorInfo> cast) {
+    final avatarDecode = (54 * MediaQuery.of(context).devicePixelRatio).round();
     return SizedBox(
       height: 88,
       child: ListView.separated(
@@ -2044,10 +2045,21 @@ class _DetailPageState extends State<DetailPage> {
                       width: 54,
                       height: 54,
                       child: actor.avatar.startsWith('http')
-                          ? Image.network(
-                              actor.avatar,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => _actorInitial(actor),
+                          ? Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                _actorInitial(actor),
+                                Image.network(
+                                  actor.avatar,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: avatarDecode,
+                                  cacheHeight: avatarDecode,
+                                  filterQuality: FilterQuality.low,
+                                  frameBuilder: fadeInFrameBuilder,
+                                  errorBuilder: (_, _, _) =>
+                                      _actorInitial(actor),
+                                ),
+                              ],
                             )
                           : _actorInitial(actor),
                     ),
