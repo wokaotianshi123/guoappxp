@@ -47,7 +47,7 @@ class AppearanceSettings extends StatelessWidget {
             SettingsTile(
               title: '布局',
               subtitle:
-                  homeLayouts[store.homeLayout] ?? homeLayouts['xiaoguo']!,
+                  homeLayouts[store.homeLayout] ?? homeLayouts['tangguo']!,
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,
@@ -66,7 +66,7 @@ class AppearanceSettings extends StatelessWidget {
             const Divider(indent: 16, endIndent: 16),
             SettingsTile(
               title: '主题模式',
-              subtitle: themeModes[store.themeMode] ?? themeModes['system']!,
+              subtitle: themeModes[store.themeMode] ?? themeModes['dark']!,
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,
