@@ -9,8 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fakes.dart';
 
 /// 「我的」页的入口顺序与管理员标识是这次改动的核心诉求：
-/// 自上而下必须是 直播 → 听书 → 分组优化 → 自定义模块 → 自定义XBPQ →
-/// JS 沙箱 → PY 沙箱 → 听歌 → 下载 → 设置，且不再出现「管理员」字样。
+/// 自上而下必须是 直播 → 听书 → 听歌 → 分组优化 → 自定义模块 → 自定义XBPQ →
+/// JS 沙箱 → PY 沙箱 → 下载 → 设置，且不再出现「管理员」字样。
 /// 最近观看已经并进追剧页，这里不再有海报区。
 void main() {
   Future<void> pumpMine(WidgetTester tester, {required FormFactor form}) async {
@@ -49,12 +49,12 @@ void main() {
   const expected = [
     '直播',
     '听书',
+    '听歌',
     '分组优化',
     '自定义模块',
     '自定义XBPQ',
     'JS 沙箱',
     'PY 沙箱',
-    '听歌',
     '下载',
     '设置',
   ];
