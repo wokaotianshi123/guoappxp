@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -12,6 +13,7 @@ import '../history/history_page.dart';
 import '../shell/app_shell.dart';
 import '../v3/v3_controls.dart';
 import '../v3/v3_tokens.dart';
+import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import 'source_actions.dart';
@@ -257,79 +259,82 @@ class _CandyHomeState extends State<CandyHome> {
               ],
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
-                child: Row(
-                  children: [
-                    Builder(
-                      builder: (anchor) => V3Pressable(
-                        focusRadius: 999,
-                        onTap: () => pickSource(anchor, _store),
-                        child: V3Glass(
-                          radius: 999,
-                          blur: 0,
-                          color: V3.circleButton,
-                          borderColor: V3.glassCardBorder,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 120),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(11, 8, 6, 8),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.public_rounded,
-                                    size: 16,
-                                    color: Colors.white,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      source.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white,
+          if (form != FormFactor.television)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
+                  child: Row(
+                    children: [
+                      Builder(
+                        builder: (anchor) => V3Pressable(
+                          focusRadius: 999,
+                          onTap: () => pickSource(anchor, _store),
+                          child: V3Glass(
+                            radius: 999,
+                            blur: 0,
+                            color: V3.circleButton,
+                            borderColor: V3.glassCardBorder,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 120),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(11, 8, 6, 8),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.public_rounded,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        source.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  Icon(
-                                    Icons.expand_more_rounded,
-                                    size: 18,
-                                    color: Colors.white.withValues(alpha: 0.6),
-                                  ),
-                                ],
+                                    Icon(
+                                      Icons.expand_more_rounded,
+                                      size: 18,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.6,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    const Spacer(),
-                    V3CircleButton(
-                      icon: Icons.refresh_rounded,
-                      tooltip: '刷新',
-                      onTap: () => unawaited(explore.refresh()),
-                    ),
-                    const SizedBox(width: 6),
-                    V3CircleButton(
-                      icon: Icons.search_rounded,
-                      tooltip: '搜索',
-                      onTap: () => openSearch(context, _store, source),
-                    ),
-                  ],
+                      const Spacer(),
+                      V3CircleButton(
+                        icon: Icons.refresh_rounded,
+                        tooltip: '刷新',
+                        onTap: () => unawaited(explore.refresh()),
+                      ),
+                      const SizedBox(width: 6),
+                      V3CircleButton(
+                        icon: Icons.search_rounded,
+                        tooltip: '搜索',
+                        onTap: () => openSearch(context, _store, source),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -426,12 +431,16 @@ class _CandyHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final screenHeight = MediaQuery.sizeOf(context).height;
-    final height = switch (form) {
-      FormFactor.phone => (screenHeight * 0.62).clamp(460.0, 600.0),
-      FormFactor.pad || FormFactor.television => screenHeight / 3,
-      FormFactor.window => (screenHeight * 0.58).clamp(440.0, 640.0),
-    };
+    final size = MediaQuery.sizeOf(context);
+    final screenHeight = size.height;
+    final wide = form != FormFactor.phone && size.width >= 840;
+    final height = wide
+        ? (screenHeight * 0.5).clamp(340.0, 600.0)
+        : switch (form) {
+            FormFactor.phone => (screenHeight * 0.62).clamp(460.0, 600.0),
+            FormFactor.pad || FormFactor.television => screenHeight / 3,
+            FormFactor.window => (screenHeight * 0.58).clamp(440.0, 640.0),
+          };
     final card = items.isEmpty
         ? DecoratedBox(
             decoration: const BoxDecoration(
@@ -504,11 +513,18 @@ class _CandyHero extends StatelessWidget {
                   controller: pager,
                   itemCount: items.length,
                   onPageChanged: onPageChanged,
-                  itemBuilder: (context, i) => _CandyHeroPage(
-                    drama: items[i],
-                    inset: inset,
-                    onTap: () => onOpen(items[i]),
-                  ),
+                  itemBuilder: (context, i) => wide
+                      ? _CandyHeroWide(
+                          drama: items[i],
+                          inset: inset,
+                          height: height,
+                          onTap: () => onOpen(items[i]),
+                        )
+                      : _CandyHeroPage(
+                          drama: items[i],
+                          inset: inset,
+                          onTap: () => onOpen(items[i]),
+                        ),
                 ),
               ),
               if (items.length > 1)
@@ -674,6 +690,167 @@ class _CandyHeroPage extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// 宽屏（电视 / 桌面 / 横屏平板）Hero：模糊氛围底 + 左侧完整竖版海报 +
+/// 右侧标题简介，海报不再被横向裁掉。
+class _CandyHeroWide extends StatelessWidget {
+  const _CandyHeroWide({
+    required this.drama,
+    required this.inset,
+    required this.height,
+    required this.onTap,
+  });
+  final Drama drama;
+  final double inset;
+  final double height;
+  final VoidCallback onTap;
+
+  String get _meta => [
+    if (drama.category.isNotEmpty)
+      drama.category
+    else if (drama.tags.isNotEmpty)
+      drama.tags.first,
+    if (drama.score.isNotEmpty) '★ ${drama.score}',
+    if (drama.episodes > 0) '共 ${drama.episodes} 集',
+    if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
+      drama.releaseLabel,
+  ].join('  ·  ');
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final posterHeight = math.max(180.0, height - 50);
+    final base = width >= 1280 ? 40.0 : 32.0;
+    final titleSize = drama.title.length > 22
+        ? base - 10
+        : drama.title.length > 16
+        ? base - 6
+        : base;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CoverBackdrop(
+          drama: drama,
+          sigma: 42,
+          opacity: 0.55,
+          overlay: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xCC17120F),
+              Color(0x9917120F),
+              Color(0xE617120F),
+              V3.bgPrimary,
+            ],
+            stops: [0, 0.45, 0.82, 1],
+          ),
+        ),
+        Positioned.fill(
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              splashColor: Colors.transparent,
+              highlightColor: Colors.white.withValues(alpha: 0.03),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, 16, inset, 34),
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(V3.radiusPoster),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x99000000),
+                      blurRadius: 28,
+                      offset: Offset(0, 12),
+                    ),
+                  ],
+                ),
+                child: SizedBox(
+                  height: posterHeight,
+                  child: AspectRatio(
+                    aspectRatio: 2 / 3,
+                    child: DramaCover(
+                      drama: drama,
+                      radius: V3.radiusPoster,
+                      details: false,
+                      exploreBlur: true,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(width: width >= 1280 ? 40 : 28),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      drama.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: titleSize,
+                        height: 1.15,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.5,
+                        color: Colors.white,
+                        shadows: const [
+                          Shadow(color: Color(0x99000000), blurRadius: 18),
+                        ],
+                      ),
+                    ),
+                    if (_meta.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _meta,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.3,
+                          color: Color(0xE6FFFFFF),
+                          shadows: [
+                            Shadow(color: Color(0x80000000), blurRadius: 12),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (drama.description.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Text(
+                          drama.description,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            height: 1.5,
+                            color: Colors.white.withValues(alpha: 0.88),
+                            shadows: const [
+                              Shadow(color: Color(0x80000000), blurRadius: 12),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _CandyCategoryRow extends StatelessWidget {
