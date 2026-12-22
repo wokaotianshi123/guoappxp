@@ -653,9 +653,14 @@ async function person(id) {
   const cached = celebrityCache[cid];
   if (cached && Date.now() - cached.updated < 15 * 60 * 1000) return cached.data;
 
-  const home = await fetchCelebrityJson("reading/user/celebrity/homepage/v1/", {
-    encrypted_celebrity_id: cid
-  });
+  const [home, worksData] = await Promise.all([
+    fetchCelebrityJson("reading/user/celebrity/homepage/v1/", {
+      encrypted_celebrity_id: cid
+    }),
+    fetchCelebrityJson("reading/user/celebrity/works/v1/", {
+      encrypted_celebrity_ids: cid, offset: "0", count: "200", req_scene: "0"
+    }).catch(function () { return {}; })
+  ]);
   const info = home.celebrity_info || {};
   const actor = castFrom({
     celebrity_id: cid,
@@ -666,9 +671,6 @@ async function person(id) {
   if (!actor) return empty;
 
   const related = castRows(info.related_celebrities);
-  const worksData = await fetchCelebrityJson("reading/user/celebrity/works/v1/", {
-    encrypted_celebrity_ids: cid, offset: "0", count: "200", req_scene: "0"
-  });
   const bucket = (worksData.works || {})[cid] || {};
   const works = [];
   const seen = {};
