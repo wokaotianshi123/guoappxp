@@ -169,7 +169,10 @@ class _CandyHomeState extends State<CandyHome> {
         110.0,
       ),
       FormFactor.pad => (screenWidth / 7.2).clamp(132.0, 152.0),
-      FormFactor.television => 300.0,
+      // 电视模式也可能运行在手机 / 高 DPI 设备上：按可用宽度排 5 张左右，
+      // 同时保留大屏电视上的 300 上限，避免继续观看和分类横滑带只剩一两张。
+      FormFactor.television => ((screenWidth - inset * 2 - V3.cardGap * 4) / 5.2)
+          .clamp(120.0, 300.0),
       FormFactor.window => (screenWidth / 9.6).clamp(138.0, 164.0),
     };
     final heroItems = _heroItems;
@@ -435,13 +438,14 @@ class _CandyHero extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final screenHeight = size.height;
     final wide = form != FormFactor.phone && size.width >= 840;
-    final height = wide
-        ? (screenHeight * 0.5).clamp(340.0, 600.0)
-        : switch (form) {
-            FormFactor.phone => (screenHeight * 0.62).clamp(460.0, 600.0),
-            FormFactor.pad || FormFactor.television => screenHeight / 3,
-            FormFactor.window => (screenHeight * 0.58).clamp(440.0, 640.0),
-          };
+    final height = switch (form) {
+      // 电视端推荐横幅全屏铺满，顶部导航浮在横幅上。
+      FormFactor.television => screenHeight,
+      _ when wide => (screenHeight * 0.5).clamp(340.0, 600.0),
+      FormFactor.phone => (screenHeight * 0.62).clamp(460.0, 600.0),
+      FormFactor.pad => screenHeight / 3,
+      FormFactor.window => (screenHeight * 0.58).clamp(440.0, 640.0),
+    };
     final palette = V3Colors.of(context);
     final card = items.isEmpty
         ? DecoratedBox(
