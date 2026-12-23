@@ -307,9 +307,8 @@ class _AppShellState extends State<AppShell> {
 
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
-      // 各端都可以在 设置 › 外观 › 显示推荐页 里隐藏「推荐」：电视端默认隐藏
-      // （整屏视频流用遥控器不好操作，还会一进首页就抢解码器和网络），
-      // 手机 / 平板 / 桌面端默认显示。
+      // 各端都可以在 设置 › 外观 › 显示推荐页 里显示「推荐」：默认隐藏
+      // （整屏视频流用遥控器不好操作，还会一进首页就抢解码器和网络）。
       if (tab != AppTab.recommend || _recommendVisible) tab,
   ];
 

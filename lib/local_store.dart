@@ -764,11 +764,11 @@ class LocalStore extends ChangeNotifier {
   /// 可以在 设置 › 外观 里打开。非电视模式不受这个开关影响。
   bool get televisionRecommend => _flag('televisionRecommend', false);
 
-  /// 手机 / 平板 / 桌面端导航是否显示「推荐」标签，默认显示。
+  /// 手机 / 平板 / 桌面端导航是否显示「推荐」标签。
   ///
-  /// 和电视端的 [televisionRecommend] 分开存储：电视默认隐藏，其余端默认
-  /// 显示，都在 设置 › 外观 › 显示推荐页 里切换。
-  bool get recommendTab => _flag('recommendTab', true);
+  /// 与电视端的 [televisionRecommend] 一样默认隐藏，避免一进首页就抢解码器
+  /// 与网络；需要的人在 设置 › 外观 › 显示推荐页 里打开。
+  bool get recommendTab => _flag('recommendTab', false);
 
   /// 「全部源」搜索偏好：默认关闭，打开后搜索页并发查所有已开启的站源。
   bool get searchAllSources => _flag('searchAllSources', false);
