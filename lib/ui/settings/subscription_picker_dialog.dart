@@ -154,6 +154,16 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     });
   }
 
+  bool _isToggleKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    final key = event.logicalKey;
+    return key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.gameButtonA;
+  }
+
   /// 焦点是否还落在本弹层的某个节点上。
   ///
   /// 弹层重建（例如全选后列表项变化）时，原节点可能已被移除，此时
@@ -186,9 +196,13 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
   /// 为什么不用默认几何遍历：弹层里条目高度不一致、又混着按钮，几何遍历
   /// 会从最后一条直接跳到「取消」，用户看不到中间项。
   KeyEventResult _onListKey(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent) return KeyEventResult.ignored;
     final index = _itemNodes.indexWhere((item) => identical(item, node));
     if (index < 0) return KeyEventResult.ignored;
+    if (_isToggleKey(event)) {
+      _toggle(index);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowDown:
         if (index + 1 < _itemNodes.length) {
@@ -395,6 +409,10 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     return Focus(
       focusNode: _allNode,
       onKeyEvent: (node, event) {
+        if (_isToggleKey(event)) {
+          _toggleAll();
+          return KeyEventResult.handled;
+        }
         if (event is KeyUpEvent) return KeyEventResult.ignored;
         switch (event.logicalKey) {
           case LogicalKeyboardKey.arrowDown:
@@ -414,6 +432,7 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
         }
       },
       child: InkWell(
+        canRequestFocus: false,
         onTap: _busy ? null : _toggleAll,
         borderRadius: BorderRadius.circular(12),
         child: Container(
@@ -426,10 +445,12 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: Row(
             children: [
-              Checkbox(
-                value: _allSelected,
-                tristate: false,
-                onChanged: _busy ? null : (_) => _toggleAll(),
+              ExcludeFocus(
+                child: Checkbox(
+                  value: _allSelected,
+                  tristate: false,
+                  onChanged: _busy ? null : (_) => _toggleAll(),
+                ),
               ),
               const SizedBox(width: 4),
               Expanded(
@@ -452,6 +473,10 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     return Focus(
       focusNode: _updatesNode,
       onKeyEvent: (node, event) {
+        if (_isToggleKey(event)) {
+          _selectUpdates();
+          return KeyEventResult.handled;
+        }
         if (event is KeyUpEvent) return KeyEventResult.ignored;
         switch (event.logicalKey) {
           case LogicalKeyboardKey.arrowDown:
@@ -474,6 +499,7 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
       },
       child: InkWell(
         key: const ValueKey('subscription-updates'),
+        canRequestFocus: false,
         onTap: _busy ? null : _selectUpdates,
         borderRadius: BorderRadius.circular(12),
         child: Container(
@@ -555,6 +581,7 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
             focusNode: node,
             onKeyEvent: (n, event) => _onListKey(n, event),
             child: InkWell(
+              canRequestFocus: false,
               onTap: _busy ? null : () => _toggle(index),
               borderRadius: BorderRadius.circular(12),
               child: Container(
@@ -567,9 +594,11 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Row(
                   children: [
-                    Checkbox(
-                      value: checked,
-                      onChanged: _busy ? null : (_) => _toggle(index),
+                    ExcludeFocus(
+                      child: Checkbox(
+                        value: checked,
+                        onChanged: _busy ? null : (_) => _toggle(index),
+                      ),
                     ),
                     const SizedBox(width: 4),
                     Expanded(

@@ -9,6 +9,7 @@ import '../../music/music_player.dart';
 import '../../music/music_search.dart';
 import '../../music/music_store.dart';
 import '../app_scope.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
 import 'music_actions.dart';
 import 'music_catalog_page.dart';
@@ -830,6 +831,7 @@ class _MusicMiniBar extends StatelessWidget {
               children: [
                 LinearProgressIndicator(value: value),
                 InkWell(
+                  canRequestFocus: false,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const MusicPlayerPage(),
@@ -873,19 +875,25 @@ class _MusicMiniBar extends StatelessWidget {
                             ],
                           ),
                         ),
-                        IconButton(
-                          tooltip: session.playing ? '暂停' : '播放',
-                          onPressed: () => unawaited(session.toggle()),
-                          icon: Icon(
-                            session.playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
+                        FocusRing(
+                          radius: 999,
+                          child: IconButton(
+                            tooltip: session.playing ? '暂停' : '播放',
+                            onPressed: () => unawaited(session.toggle()),
+                            icon: Icon(
+                              session.playing
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                            ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: '停止听歌',
-                          onPressed: () => unawaited(session.stop()),
-                          icon: const Icon(Icons.close_rounded),
+                        FocusRing(
+                          radius: 999,
+                          child: IconButton(
+                            tooltip: '停止听歌',
+                            onPressed: () => unawaited(session.stop()),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
                         ),
                       ],
                     ),

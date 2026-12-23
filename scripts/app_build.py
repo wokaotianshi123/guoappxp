@@ -43,7 +43,24 @@ class AppBuild:
 
     @property
     def linker_flags(self):
-        return '-s -w'
+        flags = ['-s', '-w']
+        module_update_server = os.environ.get('MODULE_UPDATE_URL', '').strip()
+        if module_update_server:
+            flags += [
+                '-X',
+                'duanjuapp/native/core.nativeModuleUpdateServer='
+                + module_update_server,
+            ]
+        module_update_public_key = os.environ.get(
+            'MODULE_UPDATE_PUBLIC_KEY', ''
+        ).strip()
+        if module_update_public_key:
+            flags += [
+                '-X',
+                'duanjuapp/native/core.nativeModuleUpdatePublicKey='
+                + module_update_public_key,
+            ]
+        return ' '.join(flags)
 
     @property
     def webserver_linker_flags(self):

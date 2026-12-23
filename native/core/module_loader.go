@@ -61,6 +61,7 @@ var moduleIgnoredCapabilities = map[string]bool{
 	"homefeed":   true,
 	"calendar":   true,
 	"skippreset": true,
+	"reviews":    true,
 }
 
 var moduleCapabilityTypes = map[string][]reflect.Type{

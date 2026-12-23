@@ -182,6 +182,7 @@ abstract class AppRepository {
 
   Future<List<SourceModule>> modules() async => const [];
   Future<ModuleStore> moduleIndex() async => throw AppFailure('当前环境不支持模块商店');
+  Future<String> updateBundledModules() async => '';
 
   /// 读取在线仓库配置（仓库名 + index.json 地址列表与当前启用项）。
   Future<ModuleRepositories> moduleRepositories() async =>
@@ -1408,6 +1409,16 @@ class NativeRepository extends AppRepository {
       for (final row in result['items'] as List? ?? const [])
         SourceModule.fromJson(Map<String, dynamic>.from(row as Map)),
     ];
+  }
+
+  @override
+  Future<String> updateBundledModules() async {
+    final result = await _call({'action': 'updateBundledModules'});
+    if (result['updated'] == true) {
+      _installSources(result['sources']);
+      return result['version'] as String? ?? '';
+    }
+    return '';
   }
 
   @override

@@ -102,6 +102,7 @@ class _AppBootstrapState extends State<AppBootstrap>
   LocalStore? store;
   Object? error;
   late AppDevice device = widget.device;
+  Timer? _moduleUpdateTimer;
 
   @override
   void initState() {
@@ -113,6 +114,7 @@ class _AppBootstrapState extends State<AppBootstrap>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _moduleUpdateTimer?.cancel();
     store?.dispose();
     super.dispose();
   }
@@ -180,9 +182,29 @@ class _AppBootstrapState extends State<AppBootstrap>
         // 沙箱站源是在 LocalStore 打开之后才挂上的，唤醒一次让源栏重排。
         local.sourcesChanged();
       });
+      _startModuleUpdates();
     } catch (failure) {
       if (mounted) setState(() => error = failure);
     }
+  }
+
+  void _startModuleUpdates() {
+    if (_moduleUpdateTimer != null) return;
+    Future<void> check() async {
+      final current = store;
+      if (current == null || current.locked || !current.hongguoAutoUpdate) {
+        return;
+      }
+      try {
+        await repository.updateBundledModules();
+      } catch (_) {}
+    }
+
+    unawaited(check());
+    _moduleUpdateTimer = Timer.periodic(
+      const Duration(hours: 6),
+      (_) => unawaited(check()),
+    );
   }
 
   /// 两个沙箱互不依赖，并行挂载。

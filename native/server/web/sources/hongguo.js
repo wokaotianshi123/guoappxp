@@ -7,7 +7,7 @@
 const meta = {
   id: "hongguo",
   name: "官方免费短剧",
-  version: "1.1.0-dev.26",
+  version: "1.1.0-dev.27",
   description: "官方首发短剧源，包含海量都市爽文、战神回归、现代甜宠等优质短剧",
   author: "社区开发者",
   type: "video",
@@ -296,6 +296,12 @@ function signGorgon(rawQuery, bodyStr, nowMs) {
 }
 
 // 官方 App API 获取短剧详情及分集列表
+function canRotateAppGuest() {
+  return !globalThis.__hongguoAccountActive &&
+    typeof HongguoApp !== 'undefined' &&
+    typeof HongguoApp.resetGuestSession === 'function';
+}
+
 async function fetchAppDetail(seriesId) {
   const id = String(seriesId || '');
   if (!/^\d{10,}$/.test(id)) return null;
@@ -303,7 +309,24 @@ async function fetchAppDetail(seriesId) {
   const cached = detailCache.get(id) || globalThis.__hongguoFeedDetails?.get(id);
   if (cached && Date.now() - cached.updated < 15 * 60 * 1000 &&
       Array.isArray(cached.data?.video_list) && cached.data.video_list.length >= Number(cached.data.episode_cnt || 1)) return cached.data;
-  const data = await HongguoApp.fetchAppDetailRaw(id);
+  let data = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      data = await HongguoApp.fetchAppDetailRaw(id);
+    } catch (error) {
+      if (attempt < 2 && canRotateAppGuest() && error?.code !== 'CANCELLED') {
+        HongguoApp.resetGuestSession();
+        continue;
+      }
+      throw error;
+    }
+    if (data && Array.isArray(data.video_list) && data.video_list.length) break;
+    if (attempt < 2 && canRotateAppGuest()) {
+      HongguoApp.resetGuestSession();
+      continue;
+    }
+    break;
+  }
   if (!data || !Array.isArray(data.video_list) || !data.video_list.length) {
     throw Object.assign(new Error('官方接口暂未返回可用分集，请重试'), { code: 'MISSING_EPISODE' });
   }
@@ -880,7 +903,10 @@ async function detail(id) {
   let cast = [];
 
   // 1. 优先调用官方 App API 获取权威分集数据与精准 vid
-  const appData = await fetchAppDetail(cleanId);
+  let appData = null;
+  try {
+    appData = await fetchAppDetail(cleanId);
+  } catch (_) {}
   if (appData) {
     title = cleanText(appData.series_title || appData.series_name || appData.title);
     cover = cleanCoverUrl(appData.series_cover || appData.cover || "");
@@ -2480,7 +2506,8 @@ Public License instead of this License.  But first, please read
     }
     let lastCode = 'NO_STREAM';
     let mediaFailure = 'MEDIA_REJECTED';
-    for (let attempt = 0; attempt < 2 && !globalThis.__hongguoCancelled && Date.now() < deadline; attempt++) {
+    let guestRotations = 0;
+    for (let attempt = 0; attempt < 3 && !globalThis.__hongguoCancelled && Date.now() < deadline; attempt++) {
       try {
         const model = await HongguoApp.fetchAppPlayUrl(vid, { deadline, refreshModel: attempt > 0 || Boolean(avoidedUrl), includeFallback: lastCode === 'MEDIA_REJECTED' });
         const variants = model.variants || [model];
@@ -2510,6 +2537,12 @@ Public License instead of this License.  But first, please read
         lastCode = 'MEDIA_REJECTED';
       } catch (error) {
         lastCode = error.code || 'MODEL_FAILED';
+        if (['EMPTY_RESPONSE', 'MISSING_MODEL', 'INVALID_RESPONSE', 'RESPONSE_NOT_UTF8'].includes(lastCode) &&
+            guestRotations < 2 && canRotateAppGuest()) {
+          guestRotations++;
+          try { HongguoApp.resetGuestSession(); } catch (_) {}
+          continue;
+        }
         if (error.routesExhausted || ['BUSINESS_REJECTED', 'SECURITY_BLOCKED', 'MISSING_MODEL', 'EMPTY_RESPONSE', 'RESPONSE_NOT_UTF8', 'HTTP_403', 'HTTP_429'].includes(lastCode)) break;
       }
     }

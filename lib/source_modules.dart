@@ -291,6 +291,7 @@ const moduleIgnoredCapabilityNames = {
   'homefeed',
   'calendar',
   'skippreset',
+  'reviews',
 };
 
 const moduleCapabilityNames = {

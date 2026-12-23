@@ -670,6 +670,14 @@ class SettingsSection extends StatelessWidget {
             value: version.isEmpty ? '版本未知' : '版本 $version',
           ),
           UpdateCheckTile(currentVersion: version),
+          SwitchTile(
+            title: '红果模块自动更新',
+            subtitle: '启动时和每 6 小时检查内置红果站源新版，静默热更新，失败保留旧版',
+            value: store.hongguoAutoUpdate,
+            onChanged: (value) =>
+                saveSetting(context, () => store.setHongguoAutoUpdate(value)),
+          ),
+          const _HongguoUpdateTile(),
         ],
       ),
       for (final links in _links)
@@ -823,6 +831,42 @@ class _RenderingTileState extends State<_RenderingTile> {
     subtitle: '改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备',
     value: _compatible ?? false,
     onChanged: _compatible == null ? null : _switch,
+  );
+}
+
+class _HongguoUpdateTile extends StatefulWidget {
+  const _HongguoUpdateTile();
+
+  @override
+  State<_HongguoUpdateTile> createState() => _HongguoUpdateTileState();
+}
+
+class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
+  var _busy = false;
+
+  Future<void> _check() async {
+    setState(() => _busy = true);
+    String message;
+    try {
+      final version = await AppScope.of(context).repository
+          .updateBundledModules();
+      message = version.isEmpty ? '红果模块已是最新，或检查失败已保留当前版本' : '红果模块已更新到 $version';
+    } catch (failure) {
+      message = '红果模块检查失败：$failure';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    title: '检查红果模块更新',
+    value: _busy ? '检查中' : null,
+    onTap: _busy ? null : _check,
   );
 }
 

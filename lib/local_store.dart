@@ -784,6 +784,7 @@ class LocalStore extends ChangeNotifier {
     _ => _flag('blurCoversOnLaunch', false) ? 'all' : 'off',
   };
   bool get blurAllCovers => _flag('blurAllCovers', true);
+  bool get hongguoAutoUpdate => _flag('hongguoAutoUpdate', true);
   bool get autoExport => _flag('exportAfterDownload', false);
   bool get deleteAfterAutoExport => _flag('deleteAfterAutoExport', false);
   bool get deleteAfterManualExport => _flag('deleteAfterManualExport', false);
@@ -1109,6 +1110,8 @@ class LocalStore extends ChangeNotifier {
       ? _setting('blurCoversLaunch', value)
       : Future.value();
   Future<void> setBlurAllCovers(bool value) => _setting('blurAllCovers', value);
+  Future<void> setHongguoAutoUpdate(bool value) =>
+      _setting('hongguoAutoUpdate', value);
   Future<void> setAutoExport(bool value) =>
       _setting('exportAfterDownload', value);
   Future<void> setDeleteAfterAutoExport(bool value) =>

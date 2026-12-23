@@ -488,6 +488,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.prepareModules(ctx, input.Files, input.URLs)
 	case "installModule":
 		return engine.installModule(input.Token)
+	case "updateBundledModules":
+		return engine.updateBundledModules(ctx)
 	case "uninstallModule":
 		return engine.uninstallModule(input.Source)
 	// uninstallModules：批量卸载。resetModules 在此基础上再把内置模块恢复回来。

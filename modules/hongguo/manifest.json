@@ -1,0 +1,263 @@
+{
+  "id": "hongguo",
+  "name": "红果",
+  "version": "1.0.16",
+  "description": "短剧 · 漫剧 · AI 剧 · 听书",
+  "runtime": "js",
+  "api": 1,
+  "adult": false,
+  "hosts": [
+    "hongguoduanju.com",
+    "www.hongguoduanju.com",
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-sinfonlinea.fqnovel.com",
+    "log.snssdk.com",
+    "vas-lf-x.snssdk.com"
+  ],
+  "capabilities": [
+    "search",
+    "suggestions",
+    "recommendations",
+    "danmaku",
+    "devices",
+    "rankings",
+    "seasons",
+    "cover",
+    "metadata",
+    "catalogState",
+    "account",
+    "reviews"
+  ],
+  "aliases": [
+    "hongguoduanju.com",
+    "www.hongguoduanju.com"
+  ],
+  "baseUrl": "https://hongguoduanju.com",
+  "continuousFeed": true,
+  "rankings": [
+    {
+      "id": "hongguo-rank:all:ranklist_hot_sc",
+      "name": "推荐榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_hot_play_sc",
+      "name": "热播榜",
+      "description": "基于红果内观看/互动等综合热度排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_prestige",
+      "name": "臻果榜",
+      "description": "根据红果已开分的所有剧集评分排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_subscribe",
+      "name": "预约榜",
+      "description": "基于红果预约/播放等综合期待值排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_new_rank_sc",
+      "name": "新剧榜",
+      "description": "红果上架5天内的剧集热度排名",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_hot_search_sc",
+      "name": "热搜榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_chase_update",
+      "name": "追更榜",
+      "description": "基于红果近七天追更人数排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_must_watch",
+      "name": "必看榜",
+      "description": "2025年后的剧集回溯新版最高热度值排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:all:ranklist_followed",
+      "name": "收藏榜",
+      "description": "基于红果累计收藏人数进行排序",
+      "group": "all",
+      "groupName": "全部"
+    },
+    {
+      "id": "hongguo-rank:human:human_hot_sc",
+      "name": "推荐榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:human:human_hot_play",
+      "name": "热播榜",
+      "description": "基于红果内观看/互动等综合热度排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:human:human_new_rank",
+      "name": "新剧榜",
+      "description": "红果上架5天内的剧集热度排名",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:human:human_subscribe",
+      "name": "预约榜",
+      "description": "基于红果预约/播放等综合期待值排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:human:human_hot_search",
+      "name": "热搜榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:human:human_must_watch",
+      "name": "必看榜",
+      "description": "2025年后的剧集回溯新版最高热度值排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:human:human_followed",
+      "name": "收藏榜",
+      "description": "基于红果累计收藏人数进行排序",
+      "group": "human",
+      "groupName": "真人剧"
+    },
+    {
+      "id": "hongguo-rank:comic_series_rank:comic_series_hot_rank",
+      "name": "推荐榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "comic_series_rank",
+      "groupName": "漫剧"
+    },
+    {
+      "id": "hongguo-rank:comic_series_rank:comic_series_hot_play",
+      "name": "热播榜",
+      "description": "基于红果内观看/互动等综合热度排序",
+      "group": "comic_series_rank",
+      "groupName": "漫剧"
+    },
+    {
+      "id": "hongguo-rank:comic_series_rank:comic_series_new_rank",
+      "name": "新剧榜",
+      "description": "红果上架5天内的剧集热度排名",
+      "group": "comic_series_rank",
+      "groupName": "漫剧"
+    },
+    {
+      "id": "hongguo-rank:comic_series_rank:comic_series_subscribe",
+      "name": "预约榜",
+      "description": "基于红果预约/播放等综合期待值排序",
+      "group": "comic_series_rank",
+      "groupName": "漫剧"
+    },
+    {
+      "id": "hongguo-rank:comic_series_rank:comic_series_hot_search",
+      "name": "热搜榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "comic_series_rank",
+      "groupName": "漫剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_hot_sc",
+      "name": "推荐榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_hot_play",
+      "name": "热播榜",
+      "description": "基于红果内观看/互动等综合热度排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_new_rank",
+      "name": "新剧榜",
+      "description": "红果上架5天内的剧集热度排名",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_subscribe",
+      "name": "预约榜",
+      "description": "基于红果预约/播放等综合期待值排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_hot_search",
+      "name": "热搜榜",
+      "description": "基于红果观看/互动以及个人兴趣排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_must_watch",
+      "name": "必看榜",
+      "description": "2025年后的剧集回溯新版最高热度值排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-rank:ai_playlet:ai_playlet_followed",
+      "name": "收藏榜",
+      "description": "基于红果累计收藏人数进行排序",
+      "group": "ai_playlet",
+      "groupName": "AI剧"
+    },
+    {
+      "id": "hongguo-hot",
+      "name": "总热播榜",
+      "description": "红果观看、互动等综合热度；每日更新。",
+      "group": "legacy",
+      "groupName": "热播"
+    },
+    {
+      "id": "hongguo-real",
+      "name": "真人剧榜",
+      "description": "红果真人剧热播榜；每日更新。",
+      "group": "legacy",
+      "groupName": "热播"
+    },
+    {
+      "id": "hongguo-comic",
+      "name": "漫剧榜",
+      "description": "红果漫剧热播榜；每日更新。",
+      "group": "legacy",
+      "groupName": "热播"
+    },
+    {
+      "id": "hongguo-ai",
+      "name": "AI剧榜",
+      "description": "红果 AI 剧热播榜；每日更新。",
+      "group": "legacy",
+      "groupName": "热播"
+    }
+  ]
+}
