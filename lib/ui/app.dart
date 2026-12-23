@@ -223,8 +223,13 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   }
 
   KeyEventResult _escape(KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.escape) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final backspace = key == LogicalKeyboardKey.backspace;
+    if (key != LogicalKeyboardKey.escape && !backspace) {
+      return KeyEventResult.ignored;
+    }
+    if (backspace && focusedTextField() != null) {
       return KeyEventResult.ignored;
     }
     final context =
