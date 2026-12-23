@@ -545,52 +545,102 @@ class _AppShellState extends State<AppShell> {
               ),
             ),
             FormFactor.pad || FormFactor.window => _wide(pages),
-            FormFactor.television => Scaffold(
-              body: SafeArea(
-                child: Column(
-                  children: [
-                    if (!covered)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          televisionInset,
-                          27,
-                          televisionInset,
-                          8,
-                        ),
-                        child: Focus(
-                          focusNode: _header,
-                          canRequestFocus: false,
-                          skipTraversal: true,
-                          onFocusChange: (focused) =>
-                              setState(() => _headerFocused = focused),
-                          onKeyEvent: (_, event) {
-                            final entry = switch (_tab) {
-                              AppTab.follow => _followEntry,
-                              AppTab.mine => _mineEntry,
-                              AppTab.explore || AppTab.recommend => null,
-                            };
-                            if (event is KeyUpEvent ||
-                                event.logicalKey !=
-                                    LogicalKeyboardKey.arrowDown ||
-                                entry?.context == null) {
-                              return KeyEventResult.ignored;
-                            }
-                            revealFocus(entry!);
-                            return KeyEventResult.handled;
-                          },
-                          child: _televisionHeader(),
-                        ),
-                      ),
-                    Expanded(child: pages),
-                  ],
-                ),
-              ),
-            ),
+            FormFactor.television => _televisionShell(pages, covered),
           },
         ),
       ),
     );
   }
+
+  /// 电视端发现页使用糖果首页时，把顶部导航叠在推荐横幅上，让横幅从屏幕
+  /// 最上方铺满；其他标签仍由顶部导航单独占一行。
+  Widget _televisionShell(Widget pages, bool covered) {
+    final overlay = _tab == AppTab.explore && widget.store.candyLayout;
+    final header = covered ? null : _televisionTopBar();
+    if (!overlay) {
+      return Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (header != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    televisionInset,
+                    27,
+                    televisionInset,
+                    8,
+                  ),
+                  child: header,
+                ),
+              Expanded(child: pages),
+            ],
+          ),
+        ),
+      );
+    }
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          SafeArea(top: false, bottom: false, child: pages),
+          if (header != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x99000000),
+                      Color(0x33000000),
+                      Color(0x00000000),
+                    ],
+                    stops: [0, 0.55, 1],
+                  ),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      televisionInset,
+                      27,
+                      televisionInset,
+                      22,
+                    ),
+                    child: header,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _televisionTopBar() => Focus(
+    focusNode: _header,
+    canRequestFocus: false,
+    skipTraversal: true,
+    onFocusChange: (focused) => setState(() => _headerFocused = focused),
+    onKeyEvent: (_, event) {
+      final entry = switch (_tab) {
+        AppTab.follow => _followEntry,
+        AppTab.mine => _mineEntry,
+        AppTab.explore || AppTab.recommend => null,
+      };
+      if (event is KeyUpEvent ||
+          event.logicalKey != LogicalKeyboardKey.arrowDown ||
+          entry?.context == null) {
+        return KeyEventResult.ignored;
+      }
+      revealFocus(entry!);
+      return KeyEventResult.handled;
+    },
+    child: _televisionHeader(),
+  );
 
   Widget _badged(AppTab tab, Widget icon) => tab == AppTab.mine
       ? _DownloadBadge(downloads: _downloads!, child: icon)
