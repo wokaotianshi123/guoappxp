@@ -52,6 +52,7 @@ const _backupFlags = {
   'deleteAfterManualExport',
   'televisionKeyboard',
   'televisionRecommend',
+  'recommendTab',
   'searchAllSources',
   'historyTab',
   'exploreBanner',
@@ -408,6 +409,8 @@ class LocalStore extends ChangeNotifier {
       '|${glassDock ? 1 : 0}'
       '|$homeLayout'
       '|${historyTab ? 1 : 0}'
+      '|${televisionRecommend ? 1 : 0}'
+      '|${recommendTab ? 1 : 0}'
       '|${sideBarExpanded ? 1 : 0}'
       '|$source'
       '|${SourceSite.values.map((site) => site.id).join(",")}';
@@ -761,6 +764,12 @@ class LocalStore extends ChangeNotifier {
   /// 可以在 设置 › 外观 里打开。非电视模式不受这个开关影响。
   bool get televisionRecommend => _flag('televisionRecommend', false);
 
+  /// 手机 / 平板 / 桌面端导航是否显示「推荐」标签，默认显示。
+  ///
+  /// 和电视端的 [televisionRecommend] 分开存储：电视默认隐藏，其余端默认
+  /// 显示，都在 设置 › 外观 › 显示推荐页 里切换。
+  bool get recommendTab => _flag('recommendTab', true);
+
   /// 「全部源」搜索偏好：默认关闭，打开后搜索页并发查所有已开启的站源。
   bool get searchAllSources => _flag('searchAllSources', false);
   bool get historyTab => _flag('historyTab', true);
@@ -823,10 +832,9 @@ class LocalStore extends ChangeNotifier {
 
   List<String> get recentSearches {
     if (locked) return const [];
-    return _list(_userSettings['recentSearches'])
-        .whereType<String>()
-        .take(20)
-        .toList();
+    return _list(
+      _userSettings['recentSearches'],
+    ).whereType<String>().take(20).toList();
   }
 
   // ---- 按剧独立记忆的跳过片头片尾（#344，从 guoappxpx 移植）----
@@ -1088,6 +1096,7 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setTelevisionRecommend(bool value) =>
       _setting('televisionRecommend', value);
+  Future<void> setRecommendTab(bool value) => _setting('recommendTab', value);
   Future<void> setSearchAllSources(bool value) =>
       _setting('searchAllSources', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
@@ -1794,6 +1803,7 @@ class LocalStore extends ChangeNotifier {
       'deleteAfterManualExport': deleteAfterManualExport,
       'televisionKeyboard': televisionKeyboard,
       'televisionRecommend': televisionRecommend,
+      'recommendTab': recommendTab,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
       'sourceLayout': _map(_settings['sourceLayout']),
@@ -2243,8 +2253,9 @@ class LocalStore extends ChangeNotifier {
         if (_configurationError == null) throw StateError('请从设置中恢复备份');
         final data = validateBackup(content);
         final originalAdmin = await _originalAdmin();
-        final backupAdmin = _readProfiles(data['profiles'])
-            .firstWhere((profile) => profile.admin);
+        final backupAdmin = _readProfiles(
+          data['profiles'],
+        ).firstWhere((profile) => profile.admin);
         final verifier = originalAdmin?.protected == true
             ? originalAdmin!
             : backupAdmin;

@@ -38,6 +38,8 @@ class AppearanceSettings extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final systemColorAvailable = AppScope.of(context).systemColorAvailable;
+    final television = AppScope.of(context).television;
+    final factor = AppScope.formFactorOf(context);
     final following = systemColorAvailable && store.followSystemColor;
     return Column(
       spacing: 12,
@@ -177,7 +179,7 @@ class AppearanceSettings extends StatelessWidget {
                   saveSetting(context, () => store.setExploreBanner(value)),
             ),
             const Divider(indent: 16, endIndent: 16),
-            if (!AppScope.of(context).television) ...[
+            if (!television) ...[
               SwitchTile(
                 title: '在主页显示模糊封面按钮',
                 subtitle: '发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复',
@@ -225,17 +227,27 @@ class AppearanceSettings extends StatelessWidget {
                       }
                     : null,
               ),
+              const Divider(indent: 16, endIndent: 16),
             ],
-            if (AppScope.of(context).television) ...[
-              SwitchTile(
-                title: '显示推荐页',
-                subtitle: '在顶部导航里加上「推荐」；关闭后只剩发现、追剧和我的',
-                value: store.televisionRecommend,
-                onChanged: (value) => saveSetting(
-                  context,
-                  () => store.setTelevisionRecommend(value),
-                ),
+            SwitchTile(
+              title: '显示推荐页',
+              subtitle: switch (factor) {
+                FormFactor.phone => '在底部导航里显示「推荐」；关闭后只剩发现、追剧和我的',
+                FormFactor.pad ||
+                FormFactor.window => '在侧边栏里显示「推荐」；关闭后只剩发现、追剧和我的',
+                FormFactor.television => '在顶部导航里加上「推荐」；关闭后只剩发现、追剧和我的',
+              },
+              value: television
+                  ? store.televisionRecommend
+                  : store.recommendTab,
+              onChanged: (value) => saveSetting(
+                context,
+                () => television
+                    ? store.setTelevisionRecommend(value)
+                    : store.setRecommendTab(value),
               ),
+            ),
+            if (television) ...[
               const Divider(indent: 16, endIndent: 16),
               SwitchTile(
                 title: '搜索用字母键盘',

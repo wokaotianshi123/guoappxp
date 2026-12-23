@@ -307,14 +307,15 @@ class _AppShellState extends State<AppShell> {
 
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
-      // 电视端默认不显示「推荐」：整屏视频流用遥控器不好操作，还会一进首页
-      // 就抢解码器和网络。想要的人在 设置 › 外观 › 显示推荐页 里打开。
+      // 各端都可以在 设置 › 外观 › 显示推荐页 里隐藏「推荐」：电视端默认隐藏
+      // （整屏视频流用遥控器不好操作，还会一进首页就抢解码器和网络），
+      // 手机 / 平板 / 桌面端默认显示。
       if (tab != AppTab.recommend || _recommendVisible) tab,
   ];
 
-  /// 非电视模式（手机 / 平板 / 窗口）始终保留推荐标签。
-  bool get _recommendVisible =>
-      !AppScope.of(context).television || widget.store.televisionRecommend;
+  bool get _recommendVisible => AppScope.of(context).television
+      ? widget.store.televisionRecommend
+      : widget.store.recommendTab;
 
   void _select(AppTab tab) {
     _barsShown.value = true;
@@ -451,13 +452,13 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final television = AppScope.of(context).television;
     final tabs = _tabs;
-    // 标签可能被隐藏（电视端关掉「显示推荐页」）：先把当前标签挪回第一个，
+    // 标签可能被隐藏（关掉「显示推荐页」）：先把当前标签挪回第一个，
     // 否则这一帧的 IndexedStack 会指向一个没有挂载的空占位，整页空白。
     // 焦点当时停在被藏掉的那个胶囊上时也要接回来，不然焦点会落到根节点。
     if (!tabs.contains(_tab)) {
       final dropped = _tab == AppTab.recommend;
       _tab = tabs.first;
-      if (dropped && television) {
+      if (dropped) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _tabFocus[tabs.first.index].requestFocus();
         });
