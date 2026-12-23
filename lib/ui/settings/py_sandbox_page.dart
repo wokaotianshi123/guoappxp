@@ -110,10 +110,18 @@ class _PySandboxPageState extends State<PySandboxPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('卸载 py 源'),
-        content: Text('确定卸载「${meta.name}」吗？\n本机的 ${meta.fileName} 会被移除，相关观看记录仍保留。'),
+        content: Text(
+          '确定卸载「${meta.name}」吗？\n本机的 ${meta.fileName} 会被移除，相关观看记录仍保留。',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('卸载')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('卸载'),
+          ),
         ],
       ),
     );
@@ -130,9 +138,7 @@ class _PySandboxPageState extends State<PySandboxPage> {
   /// 导入入口收进一个弹层：移动端正文放三个等宽按钮会把「导入文件」
   /// 挤成两行，脚本名也只剩两三个字一行。这里与 JS 沙箱保持一致。
   Future<void> _import() async {
-    final before = {
-      for (final source in _service.sources) source.sourceId,
-    };
+    final before = {for (final source in _service.sources) source.sourceId};
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -180,12 +186,7 @@ class _PySandboxPageState extends State<PySandboxPage> {
         if (!before.contains(source.sourceId)) source.sourceId,
     ];
     if (added.isEmpty) return;
-    await chooseImportGroup(
-      context,
-      widget.store,
-      added,
-      title: '导入后设置分组',
-    );
+    await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
   }
 
   Future<void> _importFile() => _run(() async {
@@ -213,12 +214,13 @@ class _PySandboxPageState extends State<PySandboxPage> {
     final text = utf8.decode(bytes, allowMalformed: true);
     if (lower.endsWith('.json')) {
       // 本地订阅同样先列出条目让用户挑，与网址导入一致。
-      final fetch = _service.fetchLocalSubscription(text, configPath: file.path);
+      final fetch = await _service.fetchLocalSubscription(
+        text,
+        configPath: file.path,
+      );
       if (fetch.candidates.isEmpty) {
         _toast(
-          fetch.error.isNotEmpty
-              ? '导入失败：${fetch.error}'
-              : '这个配置里没有可导入的脚本',
+          fetch.error.isNotEmpty ? '导入失败：${fetch.error}' : '这个配置里没有可导入的脚本',
         );
         return;
       }
@@ -249,7 +251,9 @@ class _PySandboxPageState extends State<PySandboxPage> {
       return;
     }
     final meta = result.meta!;
-    final validation = await PyBridge.validate(_service.scriptOf(meta.id) ?? '');
+    final validation = await PyBridge.validate(
+      _service.scriptOf(meta.id) ?? '',
+    );
     _refresh();
     if (validation != null && !validation.ok) {
       _toast('已导入但不完整：${validation.error}');
@@ -268,11 +272,7 @@ class _PySandboxPageState extends State<PySandboxPage> {
     final fetch = await _runValue(() => _service.fetchSubscription(url));
     if (!mounted || fetch == null) return;
     if (fetch.candidates.isEmpty) {
-      _toast(
-        fetch.error.isNotEmpty
-            ? '导入失败：${fetch.error}'
-            : '这个地址里没有可导入的脚本',
-      );
+      _toast(fetch.error.isNotEmpty ? '导入失败：${fetch.error}' : '这个地址里没有可导入的脚本');
       return;
     }
     if (!fetch.fromSubscription) {
@@ -318,7 +318,10 @@ class _PySandboxPageState extends State<PySandboxPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(controller: _name, decoration: const InputDecoration(labelText: '文件名（如 demo.py）')),
+              TextField(
+                controller: _name,
+                decoration: const InputDecoration(labelText: '文件名（如 demo.py）'),
+              ),
               const SizedBox(height: 12),
               TextField(
                 controller: _source,
@@ -330,12 +333,15 @@ class _PySandboxPageState extends State<PySandboxPage> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.pop(
-              context,
-              (name: _name.text.trim(), source: _source.text),
-            ),
+            onPressed: () => Navigator.pop(context, (
+              name: _name.text.trim(),
+              source: _source.text,
+            )),
             child: const Text('导入'),
           ),
         ],
@@ -374,9 +380,7 @@ class _PySandboxPageState extends State<PySandboxPage> {
   });
 
   Future<void> _importZipWithGroup() async {
-    final before = {
-      for (final source in _service.sources) source.sourceId,
-    };
+    final before = {for (final source in _service.sources) source.sourceId};
     await _importZip();
     await _chooseGroupForNew(before);
   }
@@ -411,8 +415,14 @@ class _PySandboxPageState extends State<PySandboxPage> {
         title: const Text('清空全部 py 源'),
         content: const Text('将删除本机所有已导入的 .py 源，此操作不可撤销。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('清空')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('清空'),
+          ),
         ],
       ),
     );
@@ -491,7 +501,12 @@ class _PySandboxPageState extends State<PySandboxPage> {
           width: double.infinity,
           color: Theme.of(context).colorScheme.errorContainer,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Text(status.notReadyMessage, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+          child: Text(
+            status.notReadyMessage,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onErrorContainer,
+            ),
+          ),
         );
       },
     );
@@ -580,7 +595,9 @@ class _PySourceCard extends StatelessWidget {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    active ? Icons.play_circle_fill_rounded : Icons.terminal_rounded,
+                    active
+                        ? Icons.play_circle_fill_rounded
+                        : Icons.terminal_rounded,
                     size: 22,
                     color: active
                         ? colors.onPrimaryContainer
@@ -596,7 +613,9 @@ class _PySourceCard extends StatelessWidget {
                         meta.name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontSize: 16,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -637,7 +656,10 @@ class _PySourceCard extends StatelessWidget {
                 else
                   TextButton.icon(
                     onPressed: onActivate,
-                    icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                    icon: const Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 18,
+                    ),
                     label: const Text('启用'),
                   ),
                 const Spacer(),

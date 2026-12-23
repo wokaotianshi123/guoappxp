@@ -47,16 +47,39 @@ class SubscriptionPickerDialog extends StatefulWidget {
       _SubscriptionPickerDialogState();
 }
 
+List<SubscriptionCandidate> _orderCandidates(
+  List<SubscriptionCandidate> source,
+) {
+  final indexed = <({int index, SubscriptionCandidate candidate})>[
+    for (var i = 0; i < source.length; i++) (index: i, candidate: source[i]),
+  ];
+  indexed.sort((a, b) {
+    final order = (b.candidate.hasUpdate ? 1 : 0).compareTo(
+      a.candidate.hasUpdate ? 1 : 0,
+    );
+    return order != 0 ? order : a.index.compareTo(b.index);
+  });
+  return [for (final item in indexed) item.candidate];
+}
+
 class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
+  late final List<SubscriptionCandidate> _ordered = _orderCandidates(
+    widget.candidates,
+  );
+  late final List<int> _updateIndices = [
+    for (var index = 0; index < _ordered.length; index++)
+      if (_ordered[index].hasUpdate) index,
+  ];
   late final Set<int> _selected = {
-    for (var index = 0; index < widget.candidates.length; index++) index,
+    for (var index = 0; index < _ordered.length; index++) index,
   };
 
-  /// 每条一个焦点节点，全选 / 取消 / 导入各一个。
+  /// 每条一个焦点节点，全选 / 导入更新源 / 取消 / 导入各一个。
   late final List<FocusNode> _itemNodes = [
-    for (var index = 0; index < widget.candidates.length; index++) FocusNode(),
+    for (var index = 0; index < _ordered.length; index++) FocusNode(),
   ];
   final _allNode = FocusNode(debugLabel: 'subscription-all');
+  final _updatesNode = FocusNode(debugLabel: 'subscription-updates');
   final _cancelNode = FocusNode(debugLabel: 'subscription-cancel');
   final _confirmNode = FocusNode(debugLabel: 'subscription-confirm');
   final _listScope = FocusNode(debugLabel: 'subscription-list');
@@ -68,8 +91,12 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
   /// 用户点了取消：后续条目不再开始，当前这一条跑完就收尾。
   bool _cancelled = false;
 
-  bool get _allSelected => _selected.length == widget.candidates.length;
+  bool get _allSelected => _selected.length == _ordered.length;
   bool get _noneSelected => _selected.isEmpty;
+  bool get _onlyUpdatesSelected =>
+      _updateIndices.isNotEmpty &&
+      _selected.length == _updateIndices.length &&
+      _updateIndices.every(_selected.contains);
 
   @override
   void initState() {
@@ -91,6 +118,7 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
       node.dispose();
     }
     _allNode.dispose();
+    _updatesNode.dispose();
     _cancelNode.dispose();
     _confirmNode.dispose();
     _listScope.dispose();
@@ -112,10 +140,17 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
       } else {
         _selected
           ..clear()
-          ..addAll(
-            List<int>.generate(widget.candidates.length, (index) => index),
-          );
+          ..addAll(List<int>.generate(_ordered.length, (index) => index));
       }
+    });
+  }
+
+  void _selectUpdates() {
+    if (_busy || _updateIndices.isEmpty) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(_updateIndices);
     });
   }
 
@@ -127,6 +162,7 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     final primary = FocusManager.instance.primaryFocus;
     if (primary == null) return false;
     if (identical(primary, _allNode) ||
+        identical(primary, _updatesNode) ||
         identical(primary, _cancelNode) ||
         identical(primary, _confirmNode)) {
       return true;
@@ -164,6 +200,8 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
       case LogicalKeyboardKey.arrowUp:
         if (index > 0) {
           revealFocus(_itemNodes[index - 1]);
+        } else if (_updateIndices.isNotEmpty) {
+          revealFocus(_updatesNode);
         } else {
           revealFocus(_allNode);
         }
@@ -182,8 +220,8 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
   Future<void> _confirm() async {
     if (_busy || _noneSelected || widget.onImport == null) return;
     final chosen = [
-      for (var index = 0; index < widget.candidates.length; index++)
-        if (_selected.contains(index)) widget.candidates[index],
+      for (var index = 0; index < _ordered.length; index++)
+        if (_selected.contains(index)) _ordered[index],
     ];
     setState(() {
       _busy = true;
@@ -199,14 +237,10 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     // 焦点停在会被禁用的「导入」上，TV 遥控器会失去落点。
     revealFocus(_cancelNode);
     try {
-      final report = await widget.onImport!(
-        chosen,
-        (progress) {
-          if (!mounted) return;
-          setState(() => _progress = progress);
-        },
-        () => _cancelled,
-      );
+      final report = await widget.onImport!(chosen, (progress) {
+        if (!mounted) return;
+        setState(() => _progress = progress);
+      }, () => _cancelled);
       if (!mounted) return;
       if (report.failed.isEmpty) {
         Navigator.pop(context, report);
@@ -271,7 +305,11 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
         title: Row(
           children: [
             Expanded(
-              child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             if (progress != null)
               Padding(
@@ -305,6 +343,10 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
                   ),
                 ),
               _allRow(theme, colors),
+              if (_updateIndices.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                _updatesRow(theme, colors),
+              ],
               const SizedBox(height: 4),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 320),
@@ -356,7 +398,9 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
         if (event is KeyUpEvent) return KeyEventResult.ignored;
         switch (event.logicalKey) {
           case LogicalKeyboardKey.arrowDown:
-            if (_itemNodes.isNotEmpty) {
+            if (_updateIndices.isNotEmpty) {
+              revealFocus(_updatesNode);
+            } else if (_itemNodes.isNotEmpty) {
               revealFocus(_itemNodes.first);
             } else {
               revealFocus(_confirmNode);
@@ -391,8 +435,8 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
               Expanded(
                 child: Text(
                   _allSelected
-                      ? '全选（共 ${widget.candidates.length} 个）'
-                      : '全选（已选 ${_selected.length} / ${widget.candidates.length}）',
+                      ? '全选（共 ${_ordered.length} 个）'
+                      : '全选（已选 ${_selected.length} / ${_ordered.length}）',
                   style: theme.textTheme.bodyMedium,
                 ),
               ),
@@ -403,8 +447,75 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     );
   }
 
+  Widget _updatesRow(ThemeData theme, ColorScheme colors) {
+    final focused = _updatesNode.hasPrimaryFocus;
+    return Focus(
+      focusNode: _updatesNode,
+      onKeyEvent: (node, event) {
+        if (event is KeyUpEvent) return KeyEventResult.ignored;
+        switch (event.logicalKey) {
+          case LogicalKeyboardKey.arrowDown:
+            if (_itemNodes.isNotEmpty) {
+              revealFocus(_itemNodes.first);
+            } else {
+              revealFocus(_confirmNode);
+            }
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowUp:
+          case LogicalKeyboardKey.arrowLeft:
+            revealFocus(_allNode);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowRight:
+            revealFocus(_confirmNode);
+            return KeyEventResult.handled;
+          default:
+            return KeyEventResult.ignored;
+        }
+      },
+      child: InkWell(
+        key: const ValueKey('subscription-updates'),
+        onTap: _busy ? null : _selectUpdates,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: focused
+                ? Border.all(color: colors.primary, width: 2)
+                : null,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            children: [
+              Icon(
+                Icons.update_rounded,
+                size: 20,
+                color: _onlyUpdatesSelected ? colors.primary : colors.outline,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '导入更新源（${_updateIndices.length} 个）',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: _onlyUpdatesSelected ? colors.primary : null,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                '仅勾选，不立即导入',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _itemList(ThemeData theme, ColorScheme colors) {
-    if (widget.candidates.isEmpty) {
+    if (_ordered.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 24),
         child: Text('订阅里没有可导入的条目'),
@@ -426,12 +537,20 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
       },
       child: ListView.builder(
         shrinkWrap: true,
-        itemCount: widget.candidates.length,
+        itemCount: _ordered.length,
         itemBuilder: (context, index) {
-          final candidate = widget.candidates[index];
+          final candidate = _ordered[index];
           final node = _itemNodes[index];
           final checked = _selected.contains(index);
           final focused = node.hasPrimaryFocus;
+          final showVersion =
+              candidate.version.isNotEmpty || candidate.installed;
+          final subtitle = [
+            if (showVersion) candidate.versionLabel,
+            candidate.subtitle,
+            if (candidate.hasUpdate && candidate.installedVersion.isNotEmpty)
+              '当前 v${candidate.installedVersion}',
+          ].join(' · ');
           return Focus(
             focusNode: node,
             onKeyEvent: (n, event) => _onListKey(n, event),
@@ -445,10 +564,7 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
                       ? Border.all(color: colors.primary, width: 2)
                       : null,
                 ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 2,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Row(
                   children: [
                     Checkbox(
@@ -461,16 +577,24 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            candidate.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  candidate.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              if (showVersion || candidate.hasUpdate)
+                                _statusChip(candidate, theme, colors),
+                            ],
                           ),
                           Text(
-                            candidate.subtitle,
+                            subtitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
@@ -486,6 +610,37 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _statusChip(
+    SubscriptionCandidate candidate,
+    ThemeData theme,
+    ColorScheme colors,
+  ) {
+    final (
+      String label,
+      Color background,
+      Color foreground,
+    ) = candidate.hasUpdate
+        ? ('有更新', colors.primaryContainer, colors.onPrimaryContainer)
+        : candidate.installed
+        ? ('已是最新', colors.surfaceContainerHighest, colors.onSurfaceVariant)
+        : ('未安装', colors.surfaceContainerHighest, colors.onSurfaceVariant);
+    return Container(
+      margin: const EdgeInsets.only(left: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: foreground,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }

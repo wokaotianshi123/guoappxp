@@ -1,14 +1,12 @@
 import 'dart:convert';
 
+import '../subscription_models.dart';
+
 /// 一个已导入的 JS 数据源（CatPawOpen / CatVodOpen 规范）。
 ///
 /// 与 thlredguo 的同名类一致，只是把「版本比较」保留下来：内置源升级、
 /// 用户导入同名源时，靠它判断该不该覆盖。
 class JsSourceMeta {
-  static final _versionPattern = RegExp(
-    r'^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
-  );
-
   /// 从源码里读 `version: "x.y.z"`，用于和已安装版本比较。
   static String scriptVersion(String script) =>
       RegExp(
@@ -16,42 +14,8 @@ class JsSourceMeta {
       ).firstMatch(script)?.group(1) ??
       '';
 
-  static bool isVersionNewer(String candidate, String baseline) {
-    if (candidate.length > 128 || baseline.length > 128) return false;
-    final a = _versionPattern.firstMatch(candidate);
-    final b = _versionPattern.firstMatch(baseline);
-    if (a == null || b == null) return false;
-    for (var index = 1; index <= 3; index++) {
-      final order = int.parse(
-        a.group(index)!,
-      ).compareTo(int.parse(b.group(index)!));
-      if (order != 0) return order > 0;
-    }
-    final ap = a.group(4);
-    final bp = b.group(4);
-    if (ap == null || bp == null) return ap == null && bp != null;
-    final ai = ap.split('.');
-    final bi = bp.split('.');
-    for (var index = 0; index < ai.length && index < bi.length; index++) {
-      final left = ai[index];
-      final right = bi[index];
-      if (left == right) continue;
-      final an = RegExp(r'^\d+$').hasMatch(left);
-      final bn = RegExp(r'^\d+$').hasMatch(right);
-      if (an != bn) return !an;
-      if (an) {
-        final digitsA = left.replaceFirst(RegExp(r'^0+'), '');
-        final digitsB = right.replaceFirst(RegExp(r'^0+'), '');
-        final order = digitsA.length == digitsB.length
-            ? digitsA.compareTo(digitsB)
-            : digitsA.length.compareTo(digitsB.length);
-        if (order != 0) return order > 0;
-      } else {
-        return left.compareTo(right) > 0;
-      }
-    }
-    return ai.length > bi.length;
-  }
+  static bool isVersionNewer(String candidate, String baseline) =>
+      isNewerVersion(candidate, baseline);
 
   final String id;
   final String name;
@@ -132,8 +96,7 @@ const jsSourcePrefix = 'js:';
 
 String jsSourceIdOf(String id) => '$jsSourcePrefix$id';
 bool isJsSourceId(String id) => id.startsWith(jsSourcePrefix);
-String jsSourceScriptId(String sourceId) =>
-    sourceId.startsWith(jsSourcePrefix)
+String jsSourceScriptId(String sourceId) => sourceId.startsWith(jsSourcePrefix)
     ? sourceId.substring(jsSourcePrefix.length)
     : sourceId;
 
@@ -154,7 +117,9 @@ JsSourceMeta? parseJsSourceMeta(String script, String fileName) {
     if (name.isEmpty) return null;
 
     final version =
-        RegExp(r'''version:\s*["']([^"']+)["']''').firstMatch(script)?.group(1) ??
+        RegExp(
+          r'''version:\s*["']([^"']+)["']''',
+        ).firstMatch(script)?.group(1) ??
         '1.0.0';
     final description =
         RegExp(
@@ -162,7 +127,9 @@ JsSourceMeta? parseJsSourceMeta(String script, String fileName) {
         ).firstMatch(script)?.group(1) ??
         '';
     final author =
-        RegExp(r'''author:\s*["']([^"']+)["']''').firstMatch(script)?.group(1) ??
+        RegExp(
+          r'''author:\s*["']([^"']+)["']''',
+        ).firstMatch(script)?.group(1) ??
         '';
 
     final features = <String>[];
@@ -218,11 +185,8 @@ class JsImportResult {
 }
 
 /// 把 JSON 编码后的 meta 放进诊断日志用。
-String jsMetaSummary(JsSourceMeta meta) => jsonEncode({
-  'id': meta.id,
-  'name': meta.name,
-  'version': meta.version,
-});
+String jsMetaSummary(JsSourceMeta meta) =>
+    jsonEncode({'id': meta.id, 'name': meta.name, 'version': meta.version});
 
 /// 从 zip 批量导入脚本源的结果。
 class JsZipImportResult {

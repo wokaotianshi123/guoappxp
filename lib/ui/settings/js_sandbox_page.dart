@@ -193,9 +193,7 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
   /// 本地文件既可以是单个 .js 脚本，也可以是导出的订阅包（zip，含配置
   /// 与脚本）或订阅 JSON；网址既可以是脚本直链，也可以是订阅 JSON。
   Future<void> _import() async {
-    final before = {
-      for (final source in _service.sources) source.sourceId,
-    };
+    final before = {for (final source in _service.sources) source.sourceId};
     final action = await showDialog<String>(
       context: context,
       builder: (context) => const _ImportDialog(),
@@ -217,12 +215,7 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
         if (!before.contains(source.sourceId)) source.sourceId,
     ];
     if (added.isEmpty) return;
-    await chooseImportGroup(
-      context,
-      widget.store,
-      added,
-      title: '导入后设置分组',
-    );
+    await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
   }
 
   /// 导出：先勾选要打包的脚本源，再存成一个订阅包
@@ -302,15 +295,13 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
         return;
       }
       // 本地订阅同样先列出条目让用户挑，与网址导入一致。
-      final fetch = _service.fetchLocalSubscription(
+      final fetch = await _service.fetchLocalSubscription(
         text,
         configPath: file.path,
       );
       if (fetch.candidates.isEmpty) {
         _toast(
-          fetch.error.isNotEmpty
-              ? '导入失败：${fetch.error}'
-              : '这个配置里没有可导入的脚本',
+          fetch.error.isNotEmpty ? '导入失败：${fetch.error}' : '这个配置里没有可导入的脚本',
         );
         return;
       }
@@ -354,9 +345,7 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
   ].join('，');
 
   Future<void> _pasteImport() async {
-    final before = {
-      for (final source in _service.sources) source.sourceId,
-    };
+    final before = {for (final source in _service.sources) source.sourceId};
     final preset = _service.sources.isEmpty
         ? 'custom_source.js'
         : '${_service.sources.first.id}_copy.js';
@@ -434,11 +423,7 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
     final fetch = await _runValue(() => _service.fetchSubscription(url));
     if (!mounted || fetch == null) return;
     if (fetch.candidates.isEmpty) {
-      _toast(
-        fetch.error.isNotEmpty
-            ? '导入失败：${fetch.error}'
-            : '这个地址里没有可导入的脚本',
-      );
+      _toast(fetch.error.isNotEmpty ? '导入失败：${fetch.error}' : '这个地址里没有可导入的脚本');
       return;
     }
     // 直链没有选择余地，直接导入。
@@ -1145,10 +1130,7 @@ class _SourceCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     FocusRing(
                       radius: 20,
-                      child: Switch(
-                        value: enabled,
-                        onChanged: onToggle,
-                      ),
+                      child: Switch(value: enabled, onChanged: onToggle),
                     ),
                   ],
                 ),

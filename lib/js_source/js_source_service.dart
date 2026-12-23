@@ -10,7 +10,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../github_accel.dart';
-import '../subscription_models.dart';
+import '../subscription_models.dart'
+    show
+        SubscriptionCandidate,
+        SubscriptionFetch,
+        SubscriptionImportReport,
+        SubscriptionProgress,
+        isNewerVersion;
 import 'hgx_source_package.dart';
 import 'js_source_models.dart';
 import 'js_source_presets.dart';
@@ -38,6 +44,7 @@ class JsSourceService extends ChangeNotifier {
   Directory? _directory;
   List<JsSourceMeta> _sources = const [];
   final Map<String, String> _scripts = {};
+  final Map<String, ({Uint8List bytes, String fileName})> _probeCache = {};
   String _activeSourceId = '';
   JsSigningProfile? _signing;
   bool _initialized = false;
@@ -271,10 +278,7 @@ class JsSourceService extends ChangeNotifier {
           ? 'remote_source.js'
           : downloaded.uri.pathSegments.last;
       if (!fileName.toLowerCase().endsWith('.js')) fileName = '$fileName.js';
-      final script = utf8.decode(
-        downloaded.bytes,
-        allowMalformed: true,
-      );
+      final script = utf8.decode(downloaded.bytes, allowMalformed: true);
       return await import(script, fileName);
     } on FormatException catch (error) {
       if (error.message == '文件过大') {
@@ -402,7 +406,9 @@ class JsSourceService extends ChangeNotifier {
       rows.add({'name': entry.name, 'url': '.\\$unique'});
     }
     // 用 JsonEncoder 输出，反斜杠会被正确转义成 `\\`，其它客户端也能读。
-    final config = const JsonEncoder.withIndent('  ').convert({'sources': rows});
+    final config = const JsonEncoder.withIndent(
+      '  ',
+    ).convert({'sources': rows});
     archive.add(ArchiveFile.string(subscriptionFileName, config));
     return ZipEncoder().encodeBytes(archive);
   }
@@ -505,15 +511,16 @@ class JsSourceService extends ChangeNotifier {
   static ({String key, String text})? _findSubscriptionConfig(
     Map<String, ArchiveFile> files,
   ) {
-    final keys = [
-      for (final key in files.keys)
-        if (key.endsWith('.json')) key,
-    ]..sort((a, b) {
-        final aPreferred = p.posix.basename(a) == subscriptionFileName;
-        final bPreferred = p.posix.basename(b) == subscriptionFileName;
-        if (aPreferred != bPreferred) return aPreferred ? -1 : 1;
-        return a.compareTo(b);
-      });
+    final keys =
+        [
+          for (final key in files.keys)
+            if (key.endsWith('.json')) key,
+        ]..sort((a, b) {
+          final aPreferred = p.posix.basename(a) == subscriptionFileName;
+          final bPreferred = p.posix.basename(b) == subscriptionFileName;
+          if (aPreferred != bPreferred) return aPreferred ? -1 : 1;
+          return a.compareTo(b);
+        });
     for (final key in keys) {
       String text;
       try {
@@ -550,12 +557,95 @@ class JsSourceService extends ChangeNotifier {
     }
     final base = p.posix.basename(key);
     for (final entry in files.entries) {
-      if (entry.key.endsWith('.js') &&
-          p.posix.basename(entry.key) == base) {
+      if (entry.key.endsWith('.js') && p.posix.basename(entry.key) == base) {
         return (key: entry.key, file: entry.value);
       }
     }
     return null;
+  }
+
+  Future<List<SubscriptionCandidate>> _probeCandidates(
+    List<SubscriptionCandidate> candidates,
+  ) async {
+    if (candidates.isEmpty) return candidates;
+    const concurrency = 5;
+    final result = List<SubscriptionCandidate>.of(candidates);
+    for (var start = 0; start < result.length; start += concurrency) {
+      final end = (start + concurrency).clamp(0, result.length);
+      final probed = await Future.wait([
+        for (var index = start; index < end; index++)
+          _probeCandidate(result[index]),
+      ]);
+      for (var index = start; index < end; index++) {
+        result[index] = probed[index - start];
+      }
+    }
+    return result;
+  }
+
+  Future<SubscriptionCandidate> _probeCandidate(
+    SubscriptionCandidate candidate,
+  ) async {
+    final key = candidate.localPath.isNotEmpty
+        ? candidate.localPath
+        : candidate.url;
+    var loaded = _probeCache[key];
+    try {
+      if (loaded == null) {
+        if (candidate.localPath.isNotEmpty) {
+          final file = File(candidate.localPath);
+          if (await file.exists()) {
+            final bytes = await file.readAsBytes();
+            if (bytes.length <= 4 * 1024 * 1024) {
+              loaded = (
+                bytes: bytes,
+                fileName: p.basename(candidate.localPath),
+              );
+            }
+          }
+        } else {
+          final downloaded = await _download(
+            candidate.url,
+            4 * 1024 * 1024,
+            timeout: const Duration(seconds: 8),
+            maxAttempts: 2,
+          );
+          var name = downloaded.uri.pathSegments.isEmpty
+              ? 'remote_source.js'
+              : downloaded.uri.pathSegments.last;
+          if (!name.toLowerCase().endsWith('.js')) name = '$name.js';
+          loaded = (bytes: downloaded.bytes, fileName: name);
+        }
+      }
+      if (loaded == null) return candidate;
+      _probeCache[key] = loaded;
+      final script = normalizeJsScript(
+        utf8.decode(loaded.bytes, allowMalformed: true),
+      );
+      final meta = parseJsSourceMeta(script, loaded.fileName);
+      final installed = meta == null ? null : sourceById(meta.id);
+      final version = (meta?.version ?? JsSourceMeta.scriptVersion(script))
+          .trim();
+      final installedVersion = installed?.version.trim() ?? '';
+      var hasUpdate = false;
+      if (installed != null) {
+        if (version.isNotEmpty &&
+            installedVersion.isNotEmpty &&
+            isNewerVersion(installedVersion, version)) {
+          hasUpdate = false;
+        } else {
+          hasUpdate = script.trim() != (_scripts[installed.id]?.trim() ?? '');
+        }
+      }
+      return candidate.copyWith(
+        version: version,
+        installedVersion: installedVersion,
+        installed: installed != null,
+        hasUpdate: hasUpdate,
+      );
+    } catch (_) {
+      return candidate;
+    }
   }
 
   /// 只解析订阅，不导入：给「选择要装哪些」的弹层用。
@@ -602,14 +692,14 @@ class JsSourceService extends ChangeNotifier {
       );
     }
     return SubscriptionFetch(
-      candidates: [
+      candidates: await _probeCandidates([
         for (final entry in entries)
           SubscriptionCandidate(
             name: entry.name,
             url: entry.url,
             detail: _candidateDetail(entry.url, downloaded.uri),
           ),
-      ],
+      ]),
       fromSubscription: true,
     );
   }
@@ -629,10 +719,10 @@ class JsSourceService extends ChangeNotifier {
   ///
   /// 相对地址会解析成绝对路径（和配置同目录），并校验不越界；越界的条目标
   /// 记在 [SubscriptionFetch.error] 里，不阻断其它条目。
-  SubscriptionFetch fetchLocalSubscription(
+  Future<SubscriptionFetch> fetchLocalSubscription(
     String text, {
     String? configPath,
-  }) {
+  }) async {
     final entries = parseLocalSubscription(text);
     if (entries.isEmpty) {
       return const SubscriptionFetch.failed('不是可识别的订阅配置（需要 sources 或 url）');
@@ -680,7 +770,7 @@ class JsSourceService extends ChangeNotifier {
       );
     }
     return SubscriptionFetch(
-      candidates: candidates,
+      candidates: await _probeCandidates(candidates),
       fromSubscription: true,
       notice: skipped.isEmpty ? '' : skipped.join('；'),
     );
@@ -731,7 +821,13 @@ class JsSourceService extends ChangeNotifier {
             p.basename(candidate.localPath),
           );
         } else {
-          result = await importFromUrl(candidate.url);
+          final cached = _probeCache.remove(candidate.url);
+          result = cached == null
+              ? await importFromUrl(candidate.url)
+              : await import(
+                  utf8.decode(cached.bytes, allowMalformed: true),
+                  cached.fileName,
+                );
         }
         if (result.success) {
           imported.add(result.meta!.name);
@@ -1019,7 +1115,10 @@ class JsSourceService extends ChangeNotifier {
   }
 
   static final _jsonString = RegExp(r'"((?:[^"\\]|\\.)*)"');
-  static final _scriptSuffix = RegExp(r'\.js(?:[?#].*)?$', caseSensitive: false);
+  static final _scriptSuffix = RegExp(
+    r'\.js(?:[?#].*)?$',
+    caseSensitive: false,
+  );
 
   /// 把 `.js` 字符串里的单个反斜杠补成 `\\`；成对的 `\\` 与 `\"`、`\/`
   /// 原样保留，保证修复后的 JSON 仍能按原意解开。
@@ -1082,15 +1181,24 @@ class JsSourceService extends ChangeNotifier {
   ///
   /// 返回值带上**重定向后的最终地址**：订阅里的相对地址要按它解析，短链
   /// （`…/sub` → `…/config/list.json`）跳转后目录才对得上。
-  Future<({Uint8List bytes, Uri uri})> _download(String url, int limit) async {
+  Future<({Uint8List bytes, Uri uri})> _download(
+    String url,
+    int limit, {
+    Duration timeout = const Duration(seconds: 15),
+    int maxAttempts = 99,
+  }) async {
     final candidates = githubAccelCandidateUrls(url);
     if (candidates.isEmpty) {
       throw const FormatException('只支持 http / https 地址');
     }
     Object? lastError;
-    for (final candidate in candidates) {
+    for (final candidate in candidates.take(maxAttempts)) {
       try {
-        final downloaded = await _downloadOnce(candidate, limit);
+        final downloaded = await _downloadOnce(
+          candidate,
+          limit,
+          timeout: timeout,
+        );
         githubAccelRememberSuccess(candidate);
         return downloaded;
       } on FormatException catch (error) {
@@ -1106,21 +1214,20 @@ class JsSourceService extends ChangeNotifier {
 
   Future<({Uint8List bytes, Uri uri})> _downloadOnce(
     String url,
-    int limit,
-  ) async {
+    int limit, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     final uri = Uri.parse(url);
     if (!{'http', 'https'}.contains(uri.scheme) ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty) {
       throw const FormatException('只支持 http / https 地址');
     }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final client = HttpClient()..connectionTimeout = timeout;
     try {
       final request = await client.getUrl(uri);
       request.headers.set('User-Agent', 'Mozilla/5.0 (guoapp js sandbox)');
-      final response = await request.close().timeout(
-        const Duration(seconds: 15),
-      );
+      final response = await request.close().timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException('HTTP ${response.statusCode}', uri: uri);
       }
@@ -1129,7 +1236,7 @@ class JsSourceService extends ChangeNotifier {
         effective = effective.resolveUri(redirect.location);
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 15))) {
+      await for (final chunk in response.timeout(timeout)) {
         if (bytes.length + chunk.length > limit) {
           throw const FormatException('文件过大');
         }

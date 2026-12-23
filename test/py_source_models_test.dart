@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:duanju_app/py_source/py_source_models.dart';
+import 'package:duanju_app/subscription_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// py 源显示名解析：优先脚本里的 `getName()`，读不到才退回文件名。
@@ -32,7 +33,9 @@ class Spider:
 
     test('单引号与同行 return', () {
       expect(
-        pyNameFromScript("class Spider:\n    def getName(self):\n        return '单引号'\n"),
+        pyNameFromScript(
+          "class Spider:\n    def getName(self):\n        return '单引号'\n",
+        ),
         '单引号',
       );
       expect(
@@ -43,15 +46,22 @@ class Spider:
 
     test('self.name 与裸 name 属性', () {
       expect(
-        pyNameFromScript('class Spider:\n    def __init__(self):\n        self.name = "属性名"\n'),
+        pyNameFromScript(
+          'class Spider:\n    def __init__(self):\n        self.name = "属性名"\n',
+        ),
         '属性名',
       );
-      expect(pyNameFromScript('name = "裸名字"\nclass Spider:\n    pass\n'), '裸名字');
+      expect(
+        pyNameFromScript('name = "裸名字"\nclass Spider:\n    pass\n'),
+        '裸名字',
+      );
     });
 
     test('meta 字典写法', () {
       expect(
-        pyNameFromScript('meta = {"name": "字典名", "id": "x"}\nclass Spider:\n    pass\n'),
+        pyNameFromScript(
+          'meta = {"name": "字典名", "id": "x"}\nclass Spider:\n    pass\n',
+        ),
         '字典名',
       );
       // 单引号、大写键、跨行字典都得吃得下。
@@ -100,14 +110,18 @@ class Spider:
 
     test('返回变量时不硬猜', () {
       expect(
-        pyNameFromScript('class Spider:\n    def getName(self):\n        return self._title\n'),
+        pyNameFromScript(
+          'class Spider:\n    def getName(self):\n        return self._title\n',
+        ),
         '',
       );
     });
 
     test('完全没有名字信息时返回空串', () {
       expect(
-        pyNameFromScript('class Spider:\n    def homeContent(self, f=False):\n        return {}\n'),
+        pyNameFromScript(
+          'class Spider:\n    def homeContent(self, f=False):\n        return {}\n',
+        ),
         '',
       );
     });
@@ -117,7 +131,8 @@ class Spider:
     test('脚本有名字时用脚本的', () {
       final result = pyMetaFromFileName(
         'hongguoxian.py',
-        script: 'class Spider:\n    def getName(self):\n        return "红果短剧"\n',
+        script:
+            'class Spider:\n    def getName(self):\n        return "红果短剧"\n',
       );
       expect(result.meta!.name, '红果短剧');
       // 标识仍然来自文件名，保持稳定。
@@ -182,6 +197,33 @@ class Spider:
     test('内置央视源已登记进 pubspec 的 assets', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
       expect(pubspec.contains('assets/py/cctv.py'), isTrue);
+    });
+  });
+
+  group('脚本版本与更新判断', () {
+    test('读取常见版本号写法', () {
+      expect(pyVersionFromScript('VERSION = "1.2.3"'), '1.2.3');
+      expect(pyVersionFromScript('__version__ = "v2.0.1"'), '2.0.1');
+      expect(pyVersionFromScript("meta = {'version': '3.4.0'}"), '3.4.0');
+      expect(pyVersionFromScript('app-version = "1.0.0"'), isEmpty);
+      expect(pyVersionFromScript('protocol_version = "HTTP/1.1"'), isEmpty);
+    });
+
+    test('已解析版本随元信息带出', () {
+      final result = pyMetaFromFileName(
+        'demo.py',
+        script: 'VERSION = "1.0.0"\nclass Spider:\n    pass\n',
+      );
+      expect(result.meta!.version, '1.0.0');
+    });
+
+    test('语义化版本比较', () {
+      expect(isNewerVersion('1.2.4', '1.2.3'), isTrue);
+      expect(isNewerVersion('1.3.0', '1.2.9'), isTrue);
+      expect(isNewerVersion('1.2.3', '1.2.3'), isFalse);
+      expect(isNewerVersion('1.2.2', '1.2.3'), isFalse);
+      expect(isNewerVersion('1.2.3-beta.2', '1.2.3-beta.1'), isTrue);
+      expect(isNewerVersion('未标注', '1.0.0'), isFalse);
     });
   });
 }

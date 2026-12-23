@@ -11,6 +11,10 @@ class SubscriptionCandidate {
     required this.url,
     this.localPath = '',
     this.detail = '',
+    this.version = '',
+    this.installedVersion = '',
+    this.installed = false,
+    this.hasUpdate = false,
   });
 
   /// 清单里写的显示名，可能为空（裸地址写法）。
@@ -25,6 +29,34 @@ class SubscriptionCandidate {
   /// 列表里显示的第二行，通常是地址或文件名。
   final String detail;
 
+  /// 待导入脚本里解析出的版本号，空串表示脚本未标注版本。
+  final String version;
+
+  /// 已安装同源脚本的版本号，未安装时为空串。
+  final String installedVersion;
+
+  /// 本机是否已安装同源脚本。
+  final bool installed;
+
+  /// 相对已安装版本是否有更新（版本更高，或版本相同但内容不同）。
+  final bool hasUpdate;
+
+  SubscriptionCandidate copyWith({
+    String? version,
+    String? installedVersion,
+    bool? installed,
+    bool? hasUpdate,
+  }) => SubscriptionCandidate(
+    name: name,
+    url: url,
+    localPath: localPath,
+    detail: detail,
+    version: version ?? this.version,
+    installedVersion: installedVersion ?? this.installedVersion,
+    installed: installed ?? this.installed,
+    hasUpdate: hasUpdate ?? this.hasUpdate,
+  );
+
   /// 列表标题：没有名字时退回地址末段。
   String get label {
     if (name.trim().isNotEmpty) return name.trim();
@@ -37,6 +69,53 @@ class SubscriptionCandidate {
     if (detail.trim().isNotEmpty) return detail.trim();
     return localPath.isNotEmpty ? localPath : url;
   }
+
+  String get versionLabel {
+    final text = version.trim();
+    if (text.isEmpty) return '版本未标注';
+    return text.startsWith('v') || text.startsWith('V') ? text : 'v$text';
+  }
+}
+
+final _versionPattern = RegExp(
+  r'^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
+);
+
+bool isNewerVersion(String candidate, String baseline) {
+  if (candidate.length > 128 || baseline.length > 128) return false;
+  final a = _versionPattern.firstMatch(candidate);
+  final b = _versionPattern.firstMatch(baseline);
+  if (a == null || b == null) return false;
+  for (var index = 1; index <= 3; index++) {
+    final order = int.parse(
+      a.group(index)!,
+    ).compareTo(int.parse(b.group(index)!));
+    if (order != 0) return order > 0;
+  }
+  final ap = a.group(4);
+  final bp = b.group(4);
+  if (ap == null || bp == null) return ap == null && bp != null;
+  final ai = ap.split('.');
+  final bi = bp.split('.');
+  for (var index = 0; index < ai.length && index < bi.length; index++) {
+    final left = ai[index];
+    final right = bi[index];
+    if (left == right) continue;
+    final an = RegExp(r'^\d+$').hasMatch(left);
+    final bn = RegExp(r'^\d+$').hasMatch(right);
+    if (an != bn) return !an;
+    if (an) {
+      final digitsA = left.replaceFirst(RegExp(r'^0+'), '');
+      final digitsB = right.replaceFirst(RegExp(r'^0+'), '');
+      final order = digitsA.length == digitsB.length
+          ? digitsA.compareTo(digitsB)
+          : digitsA.length.compareTo(digitsB.length);
+      if (order != 0) return order > 0;
+    } else {
+      return left.compareTo(right) > 0;
+    }
+  }
+  return ai.length > bi.length;
 }
 
 /// 一次导入进度。

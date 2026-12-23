@@ -9,11 +9,13 @@ class PySourceMeta {
     required this.name,
     this.description = '',
     this.fileName = '',
+    this.version = '',
   });
 
   final String id;
   final String name;
   final String description;
+  final String version;
 
   /// 脚本在本地目录里的文件名（`demo.py`）。
   final String fileName;
@@ -27,8 +29,7 @@ const pySourcePrefix = 'py:';
 
 String pySourceIdOf(String id) => '$pySourcePrefix$id';
 bool isPySourceId(String id) => id.startsWith(pySourcePrefix);
-String pySourceScriptId(String sourceId) =>
-    sourceId.startsWith(pySourcePrefix)
+String pySourceScriptId(String sourceId) => sourceId.startsWith(pySourcePrefix)
     ? sourceId.substring(pySourcePrefix.length)
     : sourceId;
 
@@ -122,6 +123,27 @@ String pyNameFromScript(String script) {
   return '';
 }
 
+String pyVersionFromScript(String script) {
+  if (script.isEmpty) return '';
+  for (final pattern in const [
+    r'''(?<![\w-])(?:__version__|VERSION|version)\s*=\s*(['"])(v?\d{1,9}(?:\.\d{1,9}){1,3}(?:-[0-9A-Za-z.-]+)?)\1''',
+    r'''(['"])version\1\s*:\s*(['"])(v?\d{1,9}(?:\.\d{1,9}){1,3}(?:-[0-9A-Za-z.-]+)?)\2''',
+  ]) {
+    final match = RegExp(
+      pattern,
+      multiLine: true,
+      caseSensitive: false,
+    ).firstMatch(script);
+    if (match == null) continue;
+    final value =
+        (match.groupCount >= 3 ? match.group(3) : match.group(2)) ?? '';
+    if (value.isNotEmpty) {
+      return value.replaceFirst(RegExp(r'^[vV]'), '').trim();
+    }
+  }
+  return '';
+}
+
 /// 收尾清理：去空白，并丢掉明显被截断的值。
 ///
 /// 正则用的是非贪婪 + 反向引用，遇到 `"带转义\"引号"` 这种内嵌转义引号的
@@ -139,9 +161,10 @@ String _methodBody(String script, int start) {
   // 把首字符换成换行，避免当前行自己被 `^` 匹配到。长度不变，索引仍然有效。
   final probe = rest.isEmpty ? '\n' : '\n${rest.substring(1)}';
   // 只用行内空白，不用 `\s*`：后者会吞掉换行，让 `^` 提前匹配到空行。
-  final next = RegExp(r'^[ \t]*(?:def|class)\s+', multiLine: true).firstMatch(
-    probe,
-  );
+  final next = RegExp(
+    r'^[ \t]*(?:def|class)\s+',
+    multiLine: true,
+  ).firstMatch(probe);
   if (next == null) return rest;
   return rest.substring(0, next.start);
 }
@@ -186,6 +209,7 @@ PySourceMetaResult pyMetaFromFileName(String fileName, {String script = ''}) {
       id: pyIdFromFileName(name),
       name: fromScript.isNotEmpty ? fromScript : pyNameFromFileName(name),
       fileName: name,
+      version: pyVersionFromScript(script),
     ),
   );
 }
