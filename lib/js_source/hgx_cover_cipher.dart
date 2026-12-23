@@ -5,9 +5,9 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 
 import '../core_bridge.dart';
+import '../portable_data.dart';
 
 /// HGhubX 源包声明的加密封面（`manifest.media.imageDecrypt`）。
 ///
@@ -78,9 +78,9 @@ class HgxSealedImage {
     required List<int> iv,
     String referer = '',
   }) {
-    String enc(List<int> bytes) =>
-        base64Url.encode(bytes).replaceAll('=', '');
-    final sealed = '$scheme$_algorithm.${enc(key)}.${enc(iv)}.${enc(utf8.encode(url))}';
+    String enc(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
+    final sealed =
+        '$scheme$_algorithm.${enc(key)}.${enc(iv)}.${enc(utf8.encode(url))}';
     if (referer.isEmpty) return sealed;
     return '$sealed.${enc(utf8.encode(referer))}';
   }
@@ -120,7 +120,10 @@ abstract final class HgxCoverCache {
     return tracked;
   }
 
-  static Future<String> _load(HgxSealedImage image, {bool force = false}) async {
+  static Future<String> _load(
+    HgxSealedImage image, {
+    bool force = false,
+  }) async {
     final directory = await _cacheDirectory();
     // 文件名带上密钥：源包升级换了 key/iv 时不会继续吐旧图。
     final digest = sha256
@@ -136,10 +139,7 @@ abstract final class HgxCoverCache {
       unawaited(_touch(target));
       return target.path;
     }
-    final bytes = await _download(
-      image.url,
-      referer: image.referer,
-    ).timeout(
+    final bytes = await _download(image.url, referer: image.referer).timeout(
       const Duration(seconds: 25),
       onTimeout: () => throw AppFailure('封面下载超时，请重试'),
     );
@@ -174,7 +174,7 @@ abstract final class HgxCoverCache {
     if (override != null) return override;
     final cached = _directory;
     if (cached != null) return cached;
-    final root = await getApplicationCacheDirectory();
+    final root = Directory(await appCacheDirectory());
     final directory = Directory(path.join(root.path, 'hgx-covers'));
     _directory = directory;
     return directory;
@@ -183,7 +183,8 @@ abstract final class HgxCoverCache {
   static Future<Uint8List> _download(String url, {String referer = ''}) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.hasScheme) throw AppFailure('封面地址无效');
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12);
     try {
       final request = await client.getUrl(uri);
       request.headers.set(
@@ -332,7 +333,10 @@ abstract final class HgxImageCipher {
         bytes[11] == 0x50) {
       return 'webp';
     }
-    if (bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70) {
+    if (bytes[4] == 0x66 &&
+        bytes[5] == 0x74 &&
+        bytes[6] == 0x79 &&
+        bytes[7] == 0x70) {
       final brand = String.fromCharCodes(bytes.sublist(8, 12));
       if (brand == 'heic' || brand == 'heix' || brand == 'mif1') return 'heic';
     }
@@ -349,7 +353,18 @@ abstract final class HgxImageCipher {
     }
     return inverse;
   }();
-  static const _rcon = <int>[0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36];
+  static const _rcon = <int>[
+    0x01,
+    0x02,
+    0x04,
+    0x08,
+    0x10,
+    0x20,
+    0x40,
+    0x80,
+    0x1B,
+    0x36,
+  ];
 
   static int _rotl8(int value, int shift) =>
       ((value << shift) | (value >> (8 - shift))) & 0xFF;

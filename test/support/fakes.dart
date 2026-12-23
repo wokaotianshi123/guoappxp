@@ -231,6 +231,7 @@ class FakeRepository extends AppRepository {
   Future<CatalogPage> recommendations(
     String source,
     String genre, {
+    int page = 1,
     bool more = false,
     bool force = false,
     String lane = '',

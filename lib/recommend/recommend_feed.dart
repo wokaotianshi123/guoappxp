@@ -50,9 +50,8 @@ class RecommendFeed extends ChangeNotifier {
   bool get loadingMore => _loadingMore;
   bool get hasMore => _hasMore;
   String get error => _error;
-  Drama? get current => _index >= 0 && _index < _items.length
-      ? _items[_index]
-      : null;
+  Drama? get current =>
+      _index >= 0 && _index < _items.length ? _items[_index] : null;
 
   /// 已缓存的详情；没有就返回 null，由 [loadDetail] 去拉。
   DramaDetail? detailOf(String dramaId) => _details[dramaId];
@@ -124,7 +123,7 @@ class RecommendFeed extends ChangeNotifier {
     try {
       final page = advance
           ? await _nextBatch(source, generation)
-          : await _fetch(source, 1, generation);
+          : await _fetch(source, 1, generation, force: true);
       if (_disposed || generation != _generation) return;
       _items = _unique(page.items);
       _page = page.page;
@@ -155,7 +154,7 @@ class RecommendFeed extends ChangeNotifier {
   Future<CatalogPage> _nextBatch(String source, int generation) async {
     var page = _page + 1;
     for (var attempt = 0; attempt < 4; attempt++) {
-      final result = await _fetch(source, page, generation);
+      final result = await _fetch(source, page, generation, force: true);
       if (_disposed || generation != _generation) return result;
       final fresh = [
         for (final drama in result.items)
@@ -174,7 +173,7 @@ class RecommendFeed extends ChangeNotifier {
     }
     // 翻到底 / 连续几页都是老内容：清空去重记录，从头再来一轮。
     _seen.clear();
-    return _fetch(source, 1, generation);
+    return _fetch(source, 1, generation, force: true);
   }
 
   void _remember(Iterable<Drama> items) {
@@ -215,12 +214,14 @@ class RecommendFeed extends ChangeNotifier {
     }
   }
 
-  Future<CatalogPage> _load(String source, int page) {
+  Future<CatalogPage> _load(String source, int page, {bool force = false}) {
     if (!isJsSourceId(source) && SourceSite.byId(source).recommends) {
       return repository.recommendations(
         source,
         _genre,
+        page: page,
         more: page > 1,
+        force: force,
         lane: _lane,
       );
     }
@@ -229,6 +230,7 @@ class RecommendFeed extends ChangeNotifier {
       category: '',
       page: page,
       lane: _lane,
+      force: force,
     );
   }
 
@@ -253,16 +255,21 @@ class RecommendFeed extends ChangeNotifier {
   }
 
   /// 取一页，遇到「被取消」自动重试一次。
-  Future<CatalogPage> _fetch(String source, int page, int generation) async {
+  Future<CatalogPage> _fetch(
+    String source,
+    int page,
+    int generation, {
+    bool force = false,
+  }) async {
     try {
-      return await _load(source, page);
+      return await _load(source, page, force: force);
     } catch (error) {
       if (!_cancelled(error) || _disposed || generation != _generation) {
         rethrow;
       }
       await Future<void>.delayed(const Duration(milliseconds: 300));
       if (_disposed || generation != _generation) rethrow;
-      return _load(source, page);
+      return _load(source, page, force: force);
     }
   }
 

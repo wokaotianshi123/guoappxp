@@ -33,79 +33,85 @@ class _V3PressableState extends State<V3Pressable> {
   bool _focused = false;
 
   @override
-  Widget build(BuildContext context) => Focus(
-    focusNode: widget.focusNode,
-    autofocus: widget.autofocus,
-    onFocusChange: (focused) {
-      widget.onFocusChanged?.call(focused);
-      if (!mounted) return;
-      setState(() => _focused = focused);
-      if (focused) {
-        if (widget.revealOnly) {
-          final box = context.findRenderObject();
-          if (box is RenderBox && box.hasSize) {
-            box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+  Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
+    return Focus(
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
+      onFocusChange: (focused) {
+        widget.onFocusChanged?.call(focused);
+        if (!mounted) return;
+        setState(() => _focused = focused);
+        if (focused) {
+          if (widget.revealOnly) {
+            final box = context.findRenderObject();
+            if (box is RenderBox && box.hasSize) {
+              box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+            }
+          } else {
+            Scrollable.ensureVisible(
+              context,
+              alignment: 0.5,
+              duration: V3.medium,
+              curve: V3.ease,
+            );
           }
-        } else {
-          Scrollable.ensureVisible(
-            context,
-            alignment: 0.5,
-            duration: V3.medium,
-            curve: V3.ease,
-          );
         }
-      }
-    },
-    onKeyEvent: (_, event) {
-      if (event is! KeyDownEvent) return KeyEventResult.ignored;
-      final key = event.logicalKey;
-      if (key == LogicalKeyboardKey.enter ||
-          key == LogicalKeyboardKey.select ||
-          key == LogicalKeyboardKey.gameButtonA ||
-          key == LogicalKeyboardKey.space ||
-          key == LogicalKeyboardKey.numpadEnter) {
-        widget.onTap?.call();
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    },
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
-      child: AnimatedScale(
-        scale: _down ? 0.97 : (_focused ? V3.focusScale : 1),
-        duration: V3.short,
-        curve: V3.ease,
-        child: AnimatedContainer(
+      },
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.select ||
+            key == LogicalKeyboardKey.gameButtonA ||
+            key == LogicalKeyboardKey.space ||
+            key == LogicalKeyboardKey.numpadEnter) {
+          widget.onTap?.call();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        child: AnimatedScale(
+          scale: _down ? 0.97 : (_focused ? V3.focusScale : 1),
           duration: V3.short,
           curve: V3.ease,
-          decoration: ShapeDecoration(
-            shape: SquircleBorder(
-              radius: widget.focusRadius,
-              side: _focused
-                  ? const BorderSide(color: Colors.white, width: V3.focusStroke)
-                  : BorderSide.none,
-            ),
-            shadows: _focused
-                ? [
-                    BoxShadow(
-                      color: Colors.white.withValues(
-                        alpha: V3.focusGlowAlpha * 0.55,
+          child: AnimatedContainer(
+            duration: V3.short,
+            curve: V3.ease,
+            decoration: ShapeDecoration(
+              shape: SquircleBorder(
+                radius: widget.focusRadius,
+                side: _focused
+                    ? BorderSide(
+                        color: palette.focusRing,
+                        width: V3.focusStroke,
+                      )
+                    : BorderSide.none,
+              ),
+              shadows: _focused
+                  ? [
+                      BoxShadow(
+                        color: palette.focusRing.withValues(
+                          alpha: V3.focusGlowAlpha * 0.55,
+                        ),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
                       ),
-                      blurRadius: 22,
-                      offset: const Offset(0, 8),
-                    ),
-                  ]
-                : null,
+                    ]
+                  : null,
+            ),
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// 顶部圆形玻璃图标钮：黑 40% 圆底 + 白细描边 + 白图标。

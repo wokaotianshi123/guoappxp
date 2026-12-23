@@ -114,13 +114,18 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (_touch || _fullscreen) return;
     if (_wide) {
       final size = MediaQuery.sizeOf(context);
-      final aspect = wideTargetAspect(_playback.aspectRatio, _playback.videoFit);
+      final aspect = wideTargetAspect(
+        _playback.aspectRatio,
+        _playback.videoFit,
+      );
       if (aspect >= 1) {
-        unawaited(WideWindow.instance.sync(
-          aspectRatio: aspect,
-          clientSize: size,
-          devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-        ));
+        unawaited(
+          WideWindow.instance.sync(
+            aspectRatio: aspect,
+            clientSize: size,
+            devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+          ),
+        );
       }
     } else {
       unawaited(WideWindow.instance.restore());
@@ -219,6 +224,20 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       if (down) unawaited(_toggleFullscreen());
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.mediaTrackNext ||
+        key == LogicalKeyboardKey.mediaTrackPrevious ||
+        key == LogicalKeyboardKey.pageDown ||
+        key == LogicalKeyboardKey.pageUp) {
+      if (down) {
+        _episode(
+          key == LogicalKeyboardKey.mediaTrackNext ||
+                  key == LogicalKeyboardKey.pageDown
+              ? 1
+              : -1,
+        );
+      }
+      return KeyEventResult.handled;
+    }
     if (!_focus.hasPrimaryFocus) return KeyEventResult.ignored;
     switch (key) {
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
@@ -238,10 +257,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (repeat) _volume(_playback.changeVolume(-5));
       case LogicalKeyboardKey.keyM:
         if (down) _volume(_playback.toggleMute());
-      case LogicalKeyboardKey.mediaTrackNext || LogicalKeyboardKey.pageDown:
-        if (down) _episode(1);
-      case LogicalKeyboardKey.mediaTrackPrevious || LogicalKeyboardKey.pageUp:
-        if (down) _episode(-1);
       default:
         return KeyEventResult.ignored;
     }

@@ -1,8 +1,13 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../local_store.dart';
+import '../../portable_data.dart';
 import '../app_scope.dart';
 import '../users/password_dialog.dart';
 import '../widgets/focus_ring.dart';
@@ -23,6 +28,8 @@ class _DataCardState extends State<DataCard> {
   int? _cacheBytes;
   bool _clearing = false;
   bool _loaded = false;
+  String _cachePath = '';
+  String _savedCacheDirectory = '';
 
   @override
   void didChangeDependencies() {
@@ -33,23 +40,85 @@ class _DataCardState extends State<DataCard> {
   }
 
   Future<void> _measure() async {
-    final bytes = await AppScope.of(
-      context,
-    ).repository.cacheBytes().catchError((Object _) => -1);
-    if (mounted) setState(() => _cacheBytes = bytes);
+    final saved =
+        widget.store.preferences.getString(cacheDirectorySetting)?.trim() ?? '';
+    final repository = AppScope.of(context).repository;
+    final path = await appCacheDirectory().catchError((Object _) => '');
+    final bytes = await repository.cacheBytes().catchError((Object _) => -1);
+    if (mounted) {
+      setState(() {
+        _cacheBytes = bytes;
+        _cachePath = path;
+        _savedCacheDirectory = saved;
+      });
+    }
   }
+
+  void _toast(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _clearCache() async {
     setState(() => _clearing = true);
     final messenger = ScaffoldMessenger.of(context);
     await saveSetting(context, () async {
       await AppScope.of(context).repository.clearCache();
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
       messenger.showSnackBar(const SnackBar(content: Text('缓存已清理')));
     });
     if (!mounted) return;
     setState(() => _clearing = false);
     widget.onCleared();
     await _measure();
+  }
+
+  Future<void> _pickCacheDirectory() async {
+    final target0 = await FilePicker.getDirectoryPath(dialogTitle: '选择缓存目录');
+    if (target0 == null || !mounted) return;
+    final target = p.normalize(p.absolute(target0));
+    final repository = AppScope.of(context).repository;
+    final support = (await getApplicationSupportDirectory()).path;
+    final downloads = await repository.downloadDirectory().catchError(
+      (Object _) => '',
+    );
+    bool covers(String root) =>
+        root.isNotEmpty && (p.equals(target, root) || p.isWithin(target, root));
+    if (!mounted) return;
+    if (covers(support) || covers(downloads)) {
+      _toast('不能选择包含应用数据或下载内容的目录');
+      return;
+    }
+    try {
+      final probe = File(
+        p.join(
+          target,
+          '.guoapp-write-${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
+      await probe.writeAsString('', flush: true);
+      await probe.delete();
+    } on FileSystemException {
+      if (mounted) _toast('此目录无法写入，请换一个目录');
+      return;
+    }
+    if (!mounted) return;
+    await saveSetting(context, () async {
+      await widget.store.preferences.setString(cacheDirectorySetting, target);
+    });
+    if (!mounted) return;
+    setState(() => _savedCacheDirectory = target);
+    _toast('缓存目录已更改，重启应用后生效；旧缓存可在「清理缓存」中释放');
+  }
+
+  Future<void> _resetCacheDirectory() async {
+    await saveSetting(context, () async {
+      await widget.store.preferences.remove(cacheDirectorySetting);
+    });
+    if (!mounted) return;
+    setState(() => _savedCacheDirectory = '');
+    _toast('已恢复默认缓存目录，重启应用后生效');
   }
 
   Future<void> _deleteAll() async {
@@ -158,8 +227,41 @@ class _DataCardState extends State<DataCard> {
   Widget build(BuildContext context) {
     final admin = widget.store.profile.admin;
     final bytes = _cacheBytes;
+    final pending =
+        _savedCacheDirectory.isNotEmpty && _savedCacheDirectory != _cachePath;
     return SettingsCard(
       children: [
+        if (desktopPlatform && _cachePath.isNotEmpty)
+          SettingsTile(
+            title: '缓存目录',
+            subtitle: pending
+                ? '$_cachePath\n已改为 $_savedCacheDirectory，重启应用后生效'
+                : _cachePath,
+            trailing: FocusRing(
+              radius: 999,
+              child: IconButton(
+                tooltip: '复制路径',
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: _cachePath)),
+                icon: const Icon(Icons.copy_rounded),
+              ),
+            ),
+          ),
+        if (desktopPlatform) ...[
+          SettingsTile(
+            title: '更改缓存目录',
+            subtitle: '海报、目录和榜单缓存改存到这里，重启应用后生效',
+            enabled: !_clearing,
+            onTap: _pickCacheDirectory,
+          ),
+          if (_savedCacheDirectory.isNotEmpty)
+            SettingsTile(
+              title: '恢复默认缓存目录',
+              subtitle: pending ? '重启应用后生效' : '正在使用自定义目录',
+              enabled: !_clearing,
+              onTap: _resetCacheDirectory,
+            ),
+        ],
         SettingsTile(
           title: '清理缓存',
           subtitle: [

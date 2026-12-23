@@ -4,11 +4,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../portable_data.dart';
 import '../../source_account.dart';
 import '../../source_management.dart';
 import '../../source_modules.dart';
@@ -167,8 +167,9 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _show(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -251,7 +252,7 @@ class _ModulesPageState extends State<ModulesPage>
           throw AppFailure('${file.name} 过大或无法读取');
         }
         location = path.join(
-          (await getApplicationCacheDirectory()).path,
+          await appCacheDirectory(),
           'module-picked-${DateTime.now().microsecondsSinceEpoch}.zip',
         );
         await File(location).writeAsBytes(await file.readAsBytes());
@@ -1457,8 +1458,9 @@ class _RepositoriesDialogState extends State<_RepositoriesDialog> {
   }
 
   void _showHint(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   bool get _valid {

@@ -98,6 +98,13 @@ class _CandyHomeState extends State<CandyHome> {
     });
   }
 
+  Future<void> _refresh() async {
+    await _explore.refresh();
+    final feeds = _feeds.values.toSet().toList();
+    await Future.wait([for (final feed in feeds) feed.reload(force: true)]);
+    if (mounted) setState(() {});
+  }
+
   void _scheduleHero([Duration delay = const Duration(seconds: 5)]) {
     _heroTimer?.cancel();
     _heroTimer = Timer(delay, () {
@@ -172,22 +179,16 @@ class _CandyHomeState extends State<CandyHome> {
         if (entry.drama.source == source.id) entry,
     ].take(12).toList();
     final genres = _genres.take(12).toList();
+    final palette = V3Colors.of(context);
     return Scaffold(
-      backgroundColor: V3.bgPrimary,
+      backgroundColor: palette.bgPrimary,
       body: Stack(
         fit: StackFit.expand,
         children: [
           RefreshIndicator(
-            color: Colors.white,
-            backgroundColor: V3.bgCard,
-            onRefresh: () async {
-              await explore.refresh();
-              for (final f in _feeds.values) {
-                if (!f.loading && f.items.isEmpty) {
-                  unawaited(f.reload(force: true));
-                }
-              }
-            },
+            color: palette.textPrimary,
+            backgroundColor: palette.bgCard,
+            onRefresh: _refresh,
             child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -322,7 +323,7 @@ class _CandyHomeState extends State<CandyHome> {
                       V3CircleButton(
                         icon: Icons.refresh_rounded,
                         tooltip: '刷新',
-                        onTap: () => unawaited(explore.refresh()),
+                        onTap: () => unawaited(_refresh()),
                       ),
                       const SizedBox(width: 6),
                       V3CircleButton(
@@ -441,18 +442,21 @@ class _CandyHero extends StatelessWidget {
             FormFactor.pad || FormFactor.television => screenHeight / 3,
             FormFactor.window => (screenHeight * 0.58).clamp(440.0, 640.0),
           };
+    final palette = V3Colors.of(context);
     final card = items.isEmpty
         ? DecoratedBox(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [V3.ambientWarm, V3.bgSecondary],
+                colors: [palette.ambientWarm, palette.bgSecondary],
               ),
             ),
             child: loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: Colors.white),
+                ? Center(
+                    child: CircularProgressIndicator(
+                      color: palette.textSecondary,
+                    ),
                   )
                 : Center(
                     child: Padding(
@@ -465,16 +469,16 @@ class _CandyHero extends StatelessWidget {
                                 ? Icons.movie_filter_outlined
                                 : Icons.cloud_off_rounded,
                             size: 44,
-                            color: Colors.white.withValues(alpha: 0.72),
+                            color: palette.textTertiary,
                           ),
                           const SizedBox(height: 16),
                           Text(
                             error.isEmpty ? '这里还没有剧' : '暂时无法加载',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w600,
-                              color: Colors.white,
+                              color: palette.textPrimary,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -486,7 +490,9 @@ class _CandyHero extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 14,
                               height: 1.45,
-                              color: Colors.white.withValues(alpha: 0.78),
+                              color: palette.textSecondary.withValues(
+                                alpha: 0.78,
+                              ),
                             ),
                           ),
                           if (onRetry != null) ...[
@@ -591,105 +597,111 @@ class _CandyHeroPage extends StatelessWidget {
   ].join('  ·  ');
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      DramaCover(drama: drama, radius: 0, details: false, exploreBlur: true),
-      const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0x5917120F),
-              Color(0x0017120F),
-              Color(0xA617120F),
-              V3.bgPrimary,
-            ],
-            stops: [0, 0.34, 0.7, 1],
-          ),
-        ),
-      ),
-      Positioned.fill(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            splashColor: Colors.transparent,
-            highlightColor: Colors.white.withValues(alpha: 0.03),
-          ),
-        ),
-      ),
-      Positioned(
-        left: 28,
-        right: 28,
-        bottom: 42,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              drama.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: drama.title.length > 22
-                    ? 19
-                    : drama.title.length > 16
-                    ? 21
-                    : drama.title.length > 11
-                    ? 24
-                    : 29,
-                height: 1.18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-                color: Colors.white,
-                shadows: const [
-                  Shadow(color: Color(0x99000000), blurRadius: 18),
-                ],
-              ),
+  Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        DramaCover(drama: drama, radius: 0, details: false, exploreBlur: true),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                const Color(0x5917120F),
+                const Color(0x0017120F),
+                const Color(0xA617120F),
+                if (!palette.isDark) const Color(0xFF17120F),
+                palette.bgPrimary,
+              ],
+              stops: palette.isDark
+                  ? const [0, 0.34, 0.7, 1]
+                  : const [0, 0.34, 0.72, 0.94, 1],
             ),
-            if (_meta.isNotEmpty) ...[
-              const SizedBox(height: 7),
+          ),
+        ),
+        Positioned.fill(
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              splashColor: Colors.transparent,
+              highlightColor: Colors.white.withValues(alpha: 0.03),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 28,
+          right: 28,
+          bottom: 42,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               Text(
-                _meta,
-                maxLines: 1,
+                drama.title,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
+                style: TextStyle(
+                  fontSize: drama.title.length > 22
+                      ? 19
+                      : drama.title.length > 16
+                      ? 21
+                      : drama.title.length > 11
+                      ? 24
+                      : 29,
+                  height: 1.18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
                   color: Colors.white,
-                  shadows: [Shadow(color: Color(0x80000000), blurRadius: 12)],
+                  shadows: const [
+                    Shadow(color: Color(0x99000000), blurRadius: 18),
+                  ],
                 ),
               ),
-            ],
-            if (drama.description.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(
-                  drama.description,
-                  maxLines: 2,
+              if (_meta.isNotEmpty) ...[
+                const SizedBox(height: 7),
+                Text(
+                  _meta,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.45,
-                    color: Colors.white.withValues(alpha: 0.92),
-                    shadows: const [
-                      Shadow(color: Color(0x80000000), blurRadius: 12),
-                    ],
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
+                    color: Colors.white,
+                    shadows: [Shadow(color: Color(0x80000000), blurRadius: 12)],
                   ),
                 ),
-              ),
+              ],
+              if (drama.description.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    drama.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.45,
+                      color: Colors.white.withValues(alpha: 0.92),
+                      shadows: const [
+                        Shadow(color: Color(0x80000000), blurRadius: 12),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// 宽屏（电视 / 桌面 / 横屏平板）Hero：模糊氛围底 + 左侧完整竖版海报 +
@@ -719,6 +731,7 @@ class _CandyHeroWide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final posterHeight = math.max(180.0, height - 50);
     final base = width >= 1280 ? 40.0 : 32.0;
@@ -734,16 +747,19 @@ class _CandyHeroWide extends StatelessWidget {
           drama: drama,
           sigma: 42,
           opacity: 0.55,
-          overlay: const LinearGradient(
+          overlay: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Color(0xCC17120F),
-              Color(0x9917120F),
-              Color(0xE617120F),
-              V3.bgPrimary,
+              const Color(0xCC17120F),
+              const Color(0x9917120F),
+              const Color(0xE617120F),
+              if (!palette.isDark) const Color(0xFF17120F),
+              palette.bgPrimary,
             ],
-            stops: [0, 0.45, 0.82, 1],
+            stops: palette.isDark
+                ? const [0, 0.45, 0.82, 1]
+                : const [0, 0.45, 0.82, 0.95, 1],
           ),
         ),
         Positioned.fill(
@@ -864,40 +880,43 @@ class _CandyCategoryRow extends StatelessWidget {
   final ValueChanged<CatalogCategory> onTap;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: V3.chipRowHeight,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.only(right: inset),
-      itemCount: tabs.length,
-      separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
-      itemBuilder: (context, i) => V3Pressable(
-        focusRadius: 999,
-        onTap: () => onTap(tabs[i]),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: V3.circleButton,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: V3.glassCardBorder),
-          ),
-          child: Container(
-            height: V3.chipHeight,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
-            child: Text(
-              tabs[i].name,
-              maxLines: 1,
-              style: const TextStyle(
-                fontSize: V3.fontChip,
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
+  Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
+    return SizedBox(
+      height: V3.chipRowHeight,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.only(right: inset),
+        itemCount: tabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
+        itemBuilder: (context, i) => V3Pressable(
+          focusRadius: 999,
+          onTap: () => onTap(tabs[i]),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.chipBackground,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: palette.chipBorder),
+            ),
+            child: Container(
+              height: V3.chipHeight,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
+              child: Text(
+                tabs[i].name,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: V3.fontChip,
+                  fontWeight: FontWeight.w600,
+                  color: palette.chipForeground,
+                ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _CandyRail extends StatelessWidget {
@@ -952,13 +971,14 @@ class _CandyRailHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
     final text = Text(
       title,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: V3.fontRailTitle,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.3,
-        color: V3.textPrimary,
+        color: palette.textPrimary,
       ),
     );
     return Padding(
@@ -975,10 +995,10 @@ class _CandyRailHeader extends StatelessWidget {
                   children: [
                     text,
                     const SizedBox(width: 2),
-                    const Icon(
+                    Icon(
                       Icons.chevron_right_rounded,
                       size: 20,
-                      color: V3.textTertiary,
+                      color: palette.textTertiary,
                     ),
                   ],
                 ),
@@ -1016,112 +1036,115 @@ class _CandyPosterCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: V3Pressable(
-      onTap: onTap,
-      focusRadius: V3.radiusPoster,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: width,
-            height: width * 1.5,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                DramaCover(
-                  drama: drama,
-                  radius: V3.radiusPoster,
-                  details: false,
-                  exploreBlur: true,
-                ),
-                if (progress != null)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: ClipRRect(
-                      borderRadius: const BorderRadius.vertical(
-                        bottom: Radius.circular(V3.radiusPoster),
-                      ),
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 3.5,
-                        color: Colors.white,
-                        backgroundColor: Colors.white.withValues(alpha: 0.24),
+  Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
+    return SizedBox(
+      width: width,
+      child: V3Pressable(
+        onTap: onTap,
+        focusRadius: V3.radiusPoster,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: width,
+              height: width * 1.5,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DramaCover(
+                    drama: drama,
+                    radius: V3.radiusPoster,
+                    details: false,
+                    exploreBlur: true,
+                  ),
+                  if (progress != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(V3.radiusPoster),
+                        ),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 3.5,
+                          color: Colors.white,
+                          backgroundColor: Colors.white.withValues(alpha: 0.24),
+                        ),
                       ),
                     ),
-                  ),
-                if (drama.score.isNotEmpty)
-                  Positioned(
-                    right: 8,
-                    bottom: 8,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: V3.circleButton,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: V3.glassCardBorder),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
+                  if (drama.score.isNotEmpty)
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: V3.circleButton,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: V3.glassCardBorder),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 12,
-                              color: V3.rating,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              drama.score,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.star_rounded,
+                                size: 12,
+                                color: palette.rating,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 3),
+                              Text(
+                                drama.score,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: V3.coverCaptionGap),
-          Text(
-            drama.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: V3.fontCardTitle,
-              fontWeight: FontWeight.w600,
-              height: V3.cardTitleLineHeight,
-              color: V3.textPrimary,
-            ),
-          ),
-          if (_sub.isNotEmpty) ...[
-            const SizedBox(height: V3.cardTitleSubGap),
-            Text(
-              _sub,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: V3.fontCardSub,
-                height: V3.cardSubLineHeight,
-                color: V3.textTertiary,
+                ],
               ),
             ),
+            const SizedBox(height: V3.coverCaptionGap),
+            Text(
+              drama.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: V3.fontCardTitle,
+                fontWeight: FontWeight.w600,
+                height: V3.cardTitleLineHeight,
+                color: palette.textPrimary,
+              ),
+            ),
+            if (_sub.isNotEmpty) ...[
+              const SizedBox(height: V3.cardTitleSubGap),
+              Text(
+                _sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: V3.fontCardSub,
+                  height: V3.cardSubLineHeight,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _CandyRailLoading extends StatelessWidget {
@@ -1135,33 +1158,36 @@ class _CandyRailLoading extends StatelessWidget {
   final VoidCallback onTitleTap;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _CandyRailHeader(title: title, inset: inset, onTitleTap: onTitleTap),
-      const SizedBox(height: 12),
-      SizedBox(
-        height: 20,
-        child: Row(
-          children: [
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white70,
+  Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _CandyRailHeader(title: title, inset: inset, onTitleTap: onTitleTap),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 20,
+          child: Row(
+            children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: palette.textTertiary,
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              '正在加载$title…',
-              style: const TextStyle(fontSize: 13, color: V3.textTertiary),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Text(
+                '正在加载$title…',
+                style: TextStyle(fontSize: 13, color: palette.textTertiary),
+              ),
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class _CandyRailError extends StatelessWidget {
@@ -1179,49 +1205,55 @@ class _CandyRailError extends StatelessWidget {
   final VoidCallback onTitleTap;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _CandyRailHeader(title: title, inset: inset, onTitleTap: onTitleTap),
-      Padding(
-        padding: EdgeInsets.only(right: inset, top: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '$title加载失败：$message',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: V3.textTertiary),
-              ),
-            ),
-            V3Pressable(
-              focusRadius: 999,
-              onTap: onRetry,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: V3.circleButton,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: V3.glassCardBorder),
+  Widget build(BuildContext context) {
+    final palette = V3Colors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _CandyRailHeader(title: title, inset: inset, onTitleTap: onTitleTap),
+        Padding(
+          padding: EdgeInsets.only(right: inset, top: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$title加载失败：$message',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: palette.textTertiary),
                 ),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  child: Text(
-                    '重试',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
+              ),
+              V3Pressable(
+                focusRadius: 999,
+                onTap: onRetry,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: palette.chipBackground,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: palette.chipBorder),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    child: Text(
+                      '重试',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: palette.chipForeground,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// 分类完整卡片列表：点击首页分类胶囊或横滑带标题进入。
@@ -1265,18 +1297,19 @@ class _CandyCategoryPageState extends State<CandyCategoryPage> {
     final feed = _feed;
     final form = AppScope.formFactorOf(context);
     final inset = form == FormFactor.phone ? 16.0 : V3.pageInset(form);
+    final palette = V3Colors.of(context);
     return Scaffold(
-      backgroundColor: V3.bgPrimary,
+      backgroundColor: palette.bgPrimary,
       appBar: AppBar(
-        backgroundColor: V3.bgPrimary,
-        foregroundColor: Colors.white,
+        backgroundColor: palette.bgPrimary,
+        foregroundColor: palette.textPrimary,
         surfaceTintColor: Colors.transparent,
         title: Text(
           widget.tab.name,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
-            color: Colors.white,
+            color: palette.textPrimary,
           ),
         ),
       ),
@@ -1287,17 +1320,17 @@ class _CandyCategoryPageState extends State<CandyCategoryPage> {
           if (items.isEmpty) {
             return Center(
               child: feed.loading
-                  ? const CircularProgressIndicator(color: Colors.white)
+                  ? CircularProgressIndicator(color: palette.textTertiary)
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       spacing: 12,
                       children: [
                         Text(
                           feed.error.isNotEmpty ? '暂时无法加载' : '这里还没有剧',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
-                            color: Colors.white,
+                            color: palette.textPrimary,
                           ),
                         ),
                         if (feed.error.isNotEmpty)
@@ -1308,17 +1341,17 @@ class _CandyCategoryPageState extends State<CandyCategoryPage> {
                               textAlign: TextAlign.center,
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
-                                color: V3.textTertiary,
+                                color: palette.textTertiary,
                               ),
                             ),
                           ),
                         OutlinedButton(
                           onPressed: () => unawaited(feed.reload(force: true)),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: V3.glassCardBorder),
+                            foregroundColor: palette.textPrimary,
+                            side: BorderSide(color: palette.chipBorder),
                           ),
                           child: const Text('重试'),
                         ),

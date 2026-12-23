@@ -34,7 +34,9 @@ Future<void> main() async {
     // 电视 / 车机的窗口装饰不一定支持 edgeToEdge，设置失败也不该挡住启动。
     try {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      SystemChrome.setSystemUIOverlayStyle(AppTheme.systemBars(Brightness.dark));
+      SystemChrome.setSystemUIOverlayStyle(
+        AppTheme.systemBars(Brightness.dark),
+      );
     } catch (error) {
       DiaryService.add('[App] 设置系统栏失败：$error');
     }
@@ -149,11 +151,12 @@ class _AppBootstrapState extends State<AppBootstrap>
       // 设备探测、两个沙箱挂载。以前是一条串行链，启动耗时基本等于它们之和。
       final preferencesFuture = SharedPreferences.getInstance();
       final supportFuture = getApplicationSupportDirectory();
-      final repositoryFuture = repository.initialize();
       final deviceFuture = _refreshDevice();
       final sandboxesFuture = _attachSandboxes();
 
       final preferences = await preferencesFuture;
+      setCacheDirectoryOverride(preferences.getString(cacheDirectorySetting));
+      final repositoryFuture = repository.initialize();
       final support = await supportFuture;
       // 内核起来之后才能登记 Spider 桥（它要从 repository 拿源列表）。
       await repositoryFuture;

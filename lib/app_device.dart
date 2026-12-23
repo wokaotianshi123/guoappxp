@@ -11,6 +11,7 @@ class AppDevice {
   final bool television;
   final String version;
   static const channel = MethodChannel('duanju/device');
+  static const navigationChannel = MethodChannel('duanju/navigation');
   static var _televisionMode = false;
   static var _phoneMode = false;
   static var _orientation = PlayerOrientation.auto;
@@ -140,6 +141,14 @@ class AppDevice {
           const [DeviceOrientation.portraitUp],
         PlayerOrientation.auto => const [],
       });
+    } catch (_) {}
+  }
+
+  /// 让 Windows 原生标题栏跟随应用内深/浅色主题，而不是系统主题。
+  static Future<void> setTitleBarDark(bool dark) async {
+    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    try {
+      await channel.invokeMethod<void>('setTitleBarDark', {'dark': dark});
     } catch (_) {}
   }
 

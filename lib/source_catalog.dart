@@ -84,9 +84,8 @@ class SourceCatalog {
     bool force = false,
   }) => repository.rankings(board, page: page, force: force);
 
-  Future<CatalogPage> cached(
-    CatalogCategory category,
-  ) => repository.cached(source.id, category: category.id);
+  Future<CatalogPage> cached(CatalogCategory category) =>
+      repository.cached(source.id, category: category.id);
 
   Future<CatalogPage> fetch(
     CatalogCategory category, {
@@ -102,11 +101,13 @@ class SourceCatalog {
   );
 
   Future<CatalogPage> recommendations({
+    int page = 1,
     bool more = false,
     bool force = false,
   }) => repository.recommendations(
     source.id,
     recommendGenre,
+    page: page,
     more: more,
     force: force,
   );
@@ -130,5 +131,4 @@ class SourceCatalog {
       fresh: result.fresh,
     );
   }
-
 }

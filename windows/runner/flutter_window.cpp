@@ -17,6 +17,7 @@ constexpr double kMiniExtent = 480;
 constexpr double kMiniMinExtent = 200;
 constexpr double kMiniMargin = 24;
 constexpr int kBossKeyId = 1;
+constexpr UINT kMouseNavigationMessage = WM_APP + 42;
 
 std::optional<int> IntArgument(const flutter::EncodableMap& args,
                                const char* key) {
@@ -67,6 +68,23 @@ LRESULT CALLBACK DeclineAccessibilityQueries(HWND window, UINT message,
   }
   if (message == WM_NCDESTROY) {
     RemoveWindowSubclass(window, DeclineAccessibilityQueries, 0);
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
+}
+
+LRESULT CALLBACK HandleMouseNavigation(HWND window, UINT message,
+                                       WPARAM wparam, LPARAM lparam,
+                                       UINT_PTR, DWORD_PTR) {
+  if (message == WM_XBUTTONDOWN || message == WM_XBUTTONDBLCLK) {
+    const WORD button = HIWORD(wparam);
+    if (button == XBUTTON1 || button == XBUTTON2) {
+      PostMessage(GetParent(window), kMouseNavigationMessage,
+                  button == XBUTTON1 ? 1 : 2, 0);
+      return TRUE;
+    }
+  }
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(window, HandleMouseNavigation, 1);
   }
   return DefSubclassProc(window, message, wparam, lparam);
 }
@@ -140,6 +158,21 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (call.method_name() == "setTitleBarDark") {
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          const bool* dark = nullptr;
+          if (args) {
+            const auto found = args->find(flutter::EncodableValue("dark"));
+            if (found != args->end()) dark = std::get_if<bool>(&found->second);
+          }
+          if (!dark) {
+            result->Error("bad_args", "dark is required");
+            return;
+          }
+          SetTitleBarDark(*dark);
+          result->Success();
+          return;
+        }
         if (call.method_name() == "windowFrame") {
           result->Success(WindowFrame());
           return;
@@ -181,9 +214,15 @@ bool FlutterWindow::OnCreate() {
       FAILED(taskbar_->HrInit())) {
     taskbar_.Reset();
   }
+  navigation_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "duanju/navigation",
+          &flutter::StandardMethodCodec::GetInstance());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   SetWindowSubclass(flutter_controller_->view()->GetNativeWindow(),
                     DeclineAccessibilityQueries, 0, 0);
+  SetWindowSubclass(flutter_controller_->view()->GetNativeWindow(),
+                    HandleMouseNavigation, 1, 0);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -399,6 +438,7 @@ void FlutterWindow::OnDestroy() {
   UnregisterHotKey(GetHandle(), kBossKeyId);
   media_controls_.reset();
   device_channel_.reset();
+  navigation_channel_.reset();
   taskbar_.Reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -449,6 +489,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       break;
     case MediaControls::kCommandMessage:
       if (media_controls_) media_controls_->HandleCommand(wparam, lparam);
+      return 0;
+    case kMouseNavigationMessage:
+      if (navigation_channel_) {
+        flutter::EncodableMap args;
+        args[flutter::EncodableValue("button")] = flutter::EncodableValue(
+            wparam == 1 ? "back" : "forward");
+        navigation_channel_->InvokeMethod(
+            "mouseButton",
+            std::make_unique<flutter::EncodableValue>(args));
+      }
       return 0;
   }
 

@@ -44,6 +44,7 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> device_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> navigation_channel_;
   std::unique_ptr<MediaControls> media_controls_;
   Microsoft::WRL::ComPtr<ITaskbarList2> taskbar_;
   bool fullscreen_ = false;

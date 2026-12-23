@@ -715,13 +715,14 @@ class _DetailPageState extends State<DetailPage> {
     final touch = form == FormFactor.phone;
     final m = touch ? _phone : _desktop;
     final base = Theme.of(context);
+    final palette = V3Colors.of(context);
     final dark = ThemeData(
-      brightness: Brightness.dark,
+      brightness: base.brightness,
       colorScheme: ColorScheme.fromSeed(
         seedColor: base.colorScheme.primary,
-        brightness: Brightness.dark,
+        brightness: base.brightness,
       ),
-      scaffoldBackgroundColor: V3.bgPrimary,
+      scaffoldBackgroundColor: palette.bgPrimary,
       useMaterial3: true,
     );
     final padding = MediaQuery.paddingOf(context);
@@ -737,7 +738,7 @@ class _DetailPageState extends State<DetailPage> {
     return Theme(
       data: dark,
       child: Scaffold(
-        backgroundColor: V3.bgPrimary,
+        backgroundColor: palette.bgPrimary,
         extendBodyBehindAppBar: true,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
@@ -873,9 +874,9 @@ class _DetailPageState extends State<DetailPage> {
                           onPressed: _ready ? _download : null,
                           style: IconButton.styleFrom(
                             fixedSize: const Size.square(48),
-                            backgroundColor: V3.circleButton,
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: V3.glassCardBorder),
+                            backgroundColor: palette.chipBackground,
+                            foregroundColor: palette.chipForeground,
+                            side: BorderSide(color: palette.chipBorder),
                           ),
                           icon: const Icon(Icons.download_rounded),
                         ),
@@ -898,8 +899,9 @@ class _DetailPageState extends State<DetailPage> {
     if (drama.onlineDate.isNotEmpty) '${drama.onlineDate} 上线',
   ].join('  ·  ');
 
-  Widget? _candyTags(Drama drama, {int limit = 12}) {
+  Widget? _candyTags(Drama drama, {int limit = 12, bool onHero = false}) {
     if (drama.tags.isEmpty) return null;
+    final palette = V3Colors.of(context);
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -907,18 +909,22 @@ class _DetailPageState extends State<DetailPage> {
         for (final tag in drama.tags.take(limit))
           DecoratedBox(
             decoration: BoxDecoration(
-              color: V3.glassCard,
+              color: onHero ? V3Colors.dark.glassCard : palette.glassCard,
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: V3.glassCardBorder),
+              border: Border.all(
+                color: onHero ? V3.glassCardBorder : palette.borderDefault,
+              ),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               child: Text(
                 tag,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: V3.textSecondary,
+                  color: onHero
+                      ? V3Colors.dark.textSecondary
+                      : palette.textSecondary,
                 ),
               ),
             ),
@@ -928,6 +934,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _candyPlayButton(DramaDetails details, {double height = 48}) {
+    final palette = V3Colors.of(context);
     final label = details.watch != null && details.episodes.isNotEmpty
         ? '继续播放 · 第 ${details.episodes[details.resumeIndex].number} 集'
         : '立即播放';
@@ -939,10 +946,10 @@ class _DetailPageState extends State<DetailPage> {
             ? () => _play(details.resumeIndex, resume: true)
             : null,
         style: FilledButton.styleFrom(
-          backgroundColor: V3.pillWhite,
-          foregroundColor: V3.onPillWhite,
-          disabledBackgroundColor: Colors.white24,
-          disabledForegroundColor: Colors.white38,
+          backgroundColor: palette.pillWhite,
+          foregroundColor: palette.onPillWhite,
+          disabledBackgroundColor: palette.pillWhite.withValues(alpha: 0.35),
+          disabledForegroundColor: palette.onPillWhite.withValues(alpha: 0.6),
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 22),
           minimumSize: Size(0, height),
@@ -958,24 +965,28 @@ class _DetailPageState extends State<DetailPage> {
   Widget _candyPhoneHero(DramaDetails details, double height) {
     final drama = details.drama;
     final meta = _candyMeta(drama);
+    final palette = V3Colors.of(context);
     return SizedBox(
       height: height,
       child: Stack(
         fit: StackFit.expand,
         children: [
           DramaCover(drama: drama, radius: 0, details: false),
-          const DecoratedBox(
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color(0x6617120F),
-                  Color(0x0017120F),
-                  Color(0xB317120F),
-                  V3.bgPrimary,
+                  const Color(0x6617120F),
+                  const Color(0x0017120F),
+                  const Color(0xB317120F),
+                  if (!palette.isDark) const Color(0xFF17120F),
+                  palette.bgPrimary,
                 ],
-                stops: [0, 0.32, 0.72, 1],
+                stops: palette.isDark
+                    ? const [0, 0.32, 0.72, 1]
+                    : const [0, 0.32, 0.72, 0.94, 1],
               ),
             ),
           ),
@@ -1026,6 +1037,7 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget _candyWideHero(DramaDetails details, double height, double side) {
     final drama = details.drama;
+    final palette = V3Colors.of(context);
     final padding = MediaQuery.paddingOf(context);
     final width = MediaQuery.sizeOf(context).width;
     final top = padding.top + kToolbarHeight;
@@ -1039,13 +1051,13 @@ class _DetailPageState extends State<DetailPage> {
         : base;
     final meta = _candyMeta(drama);
     final description = drama.description;
-    const descStyle = TextStyle(
+    final descStyle = TextStyle(
       fontSize: 14,
       height: 1.6,
-      color: V3.textSecondary,
+      color: Colors.white.withValues(alpha: 0.86),
     );
     final descLines = compact ? 2 : 3;
-    final tags = _candyTags(drama, limit: compact ? 6 : 12);
+    final tags = _candyTags(drama, limit: compact ? 6 : 12, onHero: true);
     final buttonHeight = compact ? 44.0 : 48.0;
     return SizedBox(
       height: height,
@@ -1056,16 +1068,19 @@ class _DetailPageState extends State<DetailPage> {
             drama: drama,
             sigma: 42,
             opacity: 0.55,
-            overlay: const LinearGradient(
+            overlay: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Color(0xCC17120F),
-                Color(0x9917120F),
-                Color(0xE617120F),
-                V3.bgPrimary,
+                const Color(0xCC17120F),
+                const Color(0x9917120F),
+                const Color(0xE617120F),
+                if (!palette.isDark) const Color(0xFF17120F),
+                palette.bgPrimary,
               ],
-              stops: [0, 0.45, 0.82, 1],
+              stops: palette.isDark
+                  ? const [0, 0.45, 0.82, 1]
+                  : const [0, 0.45, 0.82, 0.95, 1],
             ),
           ),
           Padding(
@@ -1168,7 +1183,7 @@ class _DetailPageState extends State<DetailPage> {
                                               _DescriptionDialog(drama: drama),
                                         ),
                                         style: TextButton.styleFrom(
-                                          foregroundColor: V3.textSecondary,
+                                          foregroundColor: Colors.white70,
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 8,
                                           ),
@@ -1226,15 +1241,16 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget _candyInfo(DramaDetails details, _Metrics m) {
     final drama = details.drama;
+    final palette = V3Colors.of(context);
     final stats = [
       if (drama.onlineDate.isNotEmpty) '${drama.onlineDate} 上线',
       if (drama.views.isNotEmpty && drama.views != '0') '播放 ${drama.views}',
     ].join(' · ');
     final tags = _candyTags(drama);
-    const descStyle = TextStyle(
+    final descStyle = TextStyle(
       fontSize: 14,
       height: 1.6,
-      color: V3.textSecondary,
+      color: palette.textSecondary,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1246,7 +1262,7 @@ class _DetailPageState extends State<DetailPage> {
                 stats,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: V3.textTertiary),
+                style: TextStyle(fontSize: 12, color: palette.textTertiary),
               ),
             ),
             const SizedBox(width: 12),
@@ -1287,7 +1303,7 @@ class _DetailPageState extends State<DetailPage> {
                           onPressed: () =>
                               setState(() => _expanded = !_expanded),
                           style: TextButton.styleFrom(
-                            foregroundColor: V3.textSecondary,
+                            foregroundColor: palette.textSecondary,
                             padding: const EdgeInsets.symmetric(horizontal: 8),
                             minimumSize: const Size(0, 32),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1305,6 +1321,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _candyEpisodeHeader(DramaDetails details, _Metrics m) {
+    final palette = V3Colors.of(context);
     final current = details.currentIndex;
     final summary = [
       '${details.episodes.length} 集',
@@ -1312,13 +1329,13 @@ class _DetailPageState extends State<DetailPage> {
     ].join(' · ');
     return Row(
       children: [
-        const Text(
+        Text(
           '选集',
           style: TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.3,
-            color: Colors.white,
+            color: palette.textPrimary,
           ),
         ),
         const SizedBox(width: 10),
@@ -1327,48 +1344,50 @@ class _DetailPageState extends State<DetailPage> {
             summary,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, color: V3.textTertiary),
+            style: TextStyle(fontSize: 13, color: palette.textTertiary),
           ),
         ),
         if (current != null)
           TextButton(
             onPressed: () => _locate(current),
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            style: TextButton.styleFrom(foregroundColor: palette.textPrimary),
             child: const Text('定位当前'),
           ),
       ],
     );
   }
 
-  Widget _candyRoutes(DramaDetails details, _Metrics m, EpisodeScope scope) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '线路',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
+  Widget _candyRoutes(DramaDetails details, _Metrics m, EpisodeScope scope) {
+    final palette = V3Colors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '线路',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: palette.textPrimary,
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final route in scope.routes)
-                _RouteChip(
-                  label: '${route.name} (${route.entries.length})',
-                  selected: route.name == scope.routeName,
-                  metrics: m,
-                  candy: true,
-                  onPressed: () => _selectRoute(details, route.name),
-                ),
-            ],
-          ),
-        ],
-      );
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final route in scope.routes)
+              _RouteChip(
+                label: '${route.name} (${route.entries.length})',
+                selected: route.name == scope.routeName,
+                metrics: m,
+                candy: true,
+                onPressed: () => _selectRoute(details, route.name),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _widePage(DramaDetails details, {required bool desktop}) {
     final m = desktop ? _desktop : _pad;
@@ -2033,10 +2052,7 @@ class _DetailPageState extends State<DetailPage> {
             child: GestureDetector(
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => ActorPage(
-                    store: widget.store,
-                    actor: actor,
-                  ),
+                  builder: (_) => ActorPage(store: widget.store, actor: actor),
                 ),
               ),
               child: Column(
@@ -2087,7 +2103,10 @@ class _DetailPageState extends State<DetailPage> {
     child: Text(
       actor.name.isEmpty ? '演' : actor.name.substring(0, 1),
       style: const TextStyle(
-          fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        color: Colors.white,
+      ),
     ),
   );
 
@@ -2682,15 +2701,16 @@ class _GroupChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (candy) {
+      final palette = V3Colors.of(context);
       return V3Pressable(
         focusRadius: 999,
         onTap: onPressed,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: selected ? V3.pillWhite : V3.circleButton,
+            color: selected ? palette.pillWhite : palette.chipBackground,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: selected ? Colors.transparent : V3.glassCardBorder,
+              color: selected ? Colors.transparent : palette.chipBorder,
             ),
           ),
           child: Container(
@@ -2702,7 +2722,7 @@ class _GroupChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: metrics.chipText,
                 fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected ? V3.onPillWhite : Colors.white,
+                color: selected ? palette.onPillWhite : palette.chipForeground,
               ),
             ),
           ),
@@ -2766,15 +2786,16 @@ class _RouteChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (candy) {
+      final palette = V3Colors.of(context);
       return V3Pressable(
         focusRadius: 999,
         onTap: onPressed,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: selected ? V3.pillWhite : V3.circleButton,
+            color: selected ? palette.pillWhite : palette.chipBackground,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: selected ? Colors.transparent : V3.glassCardBorder,
+              color: selected ? Colors.transparent : palette.chipBorder,
             ),
           ),
           child: Container(
@@ -2786,7 +2807,7 @@ class _RouteChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: metrics.chipText,
                 fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected ? V3.onPillWhite : Colors.white,
+                color: selected ? palette.onPillWhite : palette.chipForeground,
               ),
             ),
           ),
@@ -2854,6 +2875,7 @@ class _EpisodeCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (candy) {
+      final palette = V3Colors.of(context);
       final radius = BorderRadius.circular(metrics.cellRadius);
       final style = TextStyle(
         fontSize: metrics.cellText,
@@ -2863,10 +2885,10 @@ class _EpisodeCell extends StatelessWidget {
             ? FontWeight.w400
             : FontWeight.w600,
         color: current
-            ? V3.onPillWhite
+            ? palette.onPillWhite
             : watched
-            ? Colors.white54
-            : Colors.white,
+            ? palette.chipMuted
+            : palette.chipForeground,
       );
       return V3Pressable(
         focusRadius: metrics.cellRadius,
@@ -2879,10 +2901,10 @@ class _EpisodeCell extends StatelessWidget {
           excludeSemantics: true,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: current ? V3.pillWhite : V3.circleButton,
+              color: current ? palette.pillWhite : palette.chipBackground,
               borderRadius: radius,
               border: Border.all(
-                color: current ? Colors.transparent : V3.glassCardBorder,
+                color: current ? Colors.transparent : palette.chipBorder,
               ),
             ),
             child: Stack(

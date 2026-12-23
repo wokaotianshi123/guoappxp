@@ -9,6 +9,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
+import 'portable_data.dart';
 import 'danmaku_models.dart';
 import 'background_downloads.dart';
 import 'local_store.dart';
@@ -115,14 +116,18 @@ abstract class AppRepository {
   Future<void> cancelRecommendations() async {}
   Future<Drama?> supplementMetadata(Drama drama) async => null;
   Future<List<DramaSeason>> seasons(Drama drama) async => const [];
+
   /// 演员资料与参演作品，由脚本源的 `person(id)` 提供。
   Future<ActorProfile> person(String source, String id) async =>
       throw AppFailure('当前源不支持演员作品', code: 'person_unsupported');
+
   /// 详情页的演员可以后补：源能在选集之后单独给出 cast 时用它。
   Future<List<ActorInfo>> castOf(Drama drama) async => const [];
+
   /// 源是否声明了演员接口；详情页据此决定是否显示「本剧的演员」。
   bool supportsCast(String source) => false;
   Future<Drama> followCheck(Drama drama) async => (await detail(drama)).drama;
+
   /// [lane] 只用来隔离读取会话，不会发给内核。
   ///
   /// 内核按 `会话名` 串行化同类请求：同一会话来了更新的请求，就会把前一个
@@ -132,6 +137,7 @@ abstract class AppRepository {
   Future<CatalogPage> recommendations(
     String source,
     String genre, {
+    int page = 1,
     bool more = false,
     bool force = false,
     String lane = '',
@@ -318,6 +324,7 @@ abstract class AppRepository {
     String lane = '',
     bool force = false,
   });
+
   /// 分组优化校验站源：只读拉一次目录，即使这个源的显示开关是关着的，
   /// 只要当前用户有该源的权限就必须能校验，不能报「没有操作权限」。
   Future<CatalogPage> probeSource(String source) =>
@@ -506,11 +513,7 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> syncIncognito(String mode, {bool clear = false}) async {
-    await _call({
-      'action': 'setIncognito',
-      'incognito': mode,
-      'clear': clear,
-    });
+    await _call({'action': 'setIncognito', 'incognito': mode, 'clear': clear});
   }
 
   Future<Map<String, dynamic>> _read(
@@ -521,14 +524,11 @@ class NativeRepository extends AppRepository {
     final sequence = ++_readSequence;
     _activeReads[scope] = sequence;
     try {
-      return await _call(
-        {
-          ...input,
-          'session': '$_readOwner:$scope',
-          'sequence': sequence,
-        },
-        ignoreSourceSwitch: ignoreSourceSwitch,
-      );
+      return await _call({
+        ...input,
+        'session': '$_readOwner:$scope',
+        'sequence': sequence,
+      }, ignoreSourceSwitch: ignoreSourceSwitch);
     } finally {
       if (_activeReads[scope] == sequence) _activeReads.remove(scope);
     }
@@ -708,27 +708,31 @@ class NativeRepository extends AppRepository {
   Future<CatalogPage> recommendations(
     String source,
     String genre, {
+    int page = 1,
     bool more = false,
     bool force = false,
     String lane = '',
   }) async {
     final sandbox = jsSandbox;
     if (sandbox != null && sandbox.handles(source)) {
-      return sandbox.recommendations(source, genre, more ? 0 : 1);
+      return sandbox.recommendations(source, genre, page, force: force);
     }
     final py = pySandbox;
     if (py != null && py.handles(source)) {
-      return py.recommendations(source, genre, more ? 0 : 1);
+      return py.recommendations(source, genre, page);
     }
     _authorize(source);
     return CatalogPage.fromJson(
-      await _read('recommendations-$source-$genre${lane.isEmpty ? '' : '-$lane'}', {
-        'action': 'recommendations',
-        'source': source,
-        'category': genre,
-        'command': more ? 'more' : '',
-        'force': force,
-      }),
+      await _read(
+        'recommendations-$source-$genre${lane.isEmpty ? '' : '-$lane'}',
+        {
+          'action': 'recommendations',
+          'source': source,
+          'category': genre,
+          'command': more || page > 1 ? 'more' : '',
+          'force': force,
+        },
+      ),
     );
   }
 
@@ -1180,10 +1184,7 @@ class NativeRepository extends AppRepository {
         'idjAccountAction',
         'idjImportCookies',
       }.contains(action)) {
-        _authorize(
-          input['source'] as String,
-          ignoreSwitch: ignoreSourceSwitch,
-        );
+        _authorize(input['source'] as String, ignoreSwitch: ignoreSourceSwitch);
       }
       if ({
             'cover',
@@ -1549,7 +1550,7 @@ class NativeRepository extends AppRepository {
     final build = await _call({
       'action': 'initialize',
       'directory': directory.path,
-      'cache': (await getApplicationCacheDirectory()).path,
+      'cache': await appCacheDirectory(),
       if (external != null) 'downloads': path.join(external.path, 'downloads'),
     });
     _installSources(build['sources']);
@@ -1640,18 +1641,14 @@ class NativeRepository extends AppRepository {
       return py.catalog(source, '', 1, force: true);
     }
     return CatalogPage.fromJson(
-      await _read(
-        'probe-source-$source',
-        {
-          'action': 'catalog',
-          'source': source,
-          'page': 1,
-          'query': '',
-          'category': '',
-          'force': true,
-        },
-        ignoreSourceSwitch: true,
-      ),
+      await _read('probe-source-$source', {
+        'action': 'catalog',
+        'source': source,
+        'page': 1,
+        'query': '',
+        'category': '',
+        'force': true,
+      }, ignoreSourceSwitch: true),
     );
   }
 
@@ -2180,11 +2177,7 @@ class NativeRepository extends AppRepository {
   Future<Map<String, dynamic>> lxInit({
     required String sourceId,
     required String script,
-  }) => _call({
-    'action': 'lxInit',
-    'lxScriptId': sourceId,
-    'lxScript': script,
-  });
+  }) => _call({'action': 'lxInit', 'lxScriptId': sourceId, 'lxScript': script});
 
   @override
   Future<Object?> lxRequest({

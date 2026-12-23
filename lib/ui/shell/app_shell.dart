@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_device.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
@@ -179,11 +180,71 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_followFocus);
+    AppDevice.navigationChannel.setMethodCallHandler(_mouseNavigation);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(offerRestoredModules(context, widget.store));
       unawaited(_announceModulesMoved());
     });
+  }
+
+  Future<void> _mouseNavigation(MethodCall call) async {
+    if (!mounted || call.method != 'mouseButton') return;
+    final args = call.arguments;
+    if (args is Map && args['button'] == 'back' && _canGoBack) {
+      unawaited(_back());
+    }
+  }
+
+  void _mousePointerDown(PointerDownEvent event) {
+    if (event.buttons & kBackMouseButton == 0 || !_canGoBack) return;
+    unawaited(_back());
+  }
+
+  bool get _canGoBack {
+    final navigator = _navigator;
+    if (navigator != null && navigator.canPop()) return true;
+    if (_tab != AppTab.explore) return true;
+    return AppScope.of(context).television;
+  }
+
+  KeyEventResult _navigationKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.escape &&
+        key != LogicalKeyboardKey.backspace) {
+      return KeyEventResult.ignored;
+    }
+    final editing = focusedTextField();
+    if (key == LogicalKeyboardKey.backspace && editing != null) {
+      return KeyEventResult.ignored;
+    }
+    final BuildContext? context =
+        editing?.context ?? FocusManager.instance.primaryFocus?.context;
+    if (Navigator.maybeOf(
+          context ?? this.context,
+          rootNavigator: true,
+        )?.canPop() ??
+        false) {
+      return KeyEventResult.ignored;
+    }
+    if (context != null) {
+      const intent = DismissIntent();
+      final action = Actions.maybeFind<DismissIntent>(context, intent: intent);
+      if (action != null &&
+          Actions.of(
+            context,
+          ).invokeActionIfEnabled(action, intent, context).$1) {
+        return KeyEventResult.handled;
+      }
+    }
+    if (editing != null) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      return KeyEventResult.handled;
+    }
+    if (!_canGoBack) return KeyEventResult.ignored;
+    unawaited(_back());
+    return KeyEventResult.handled;
   }
 
   /// 模块从「站源 › 模块」搬到「我的 › 自定义模块」后，老用户升级第一次启动
@@ -221,6 +282,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    AppDevice.navigationChannel.setMethodCallHandler(null);
     FocusManager.instance.removeListener(_followFocus);
     for (final node in _tabFocus) {
       node.dispose();
@@ -441,83 +503,92 @@ class _AppShellState extends State<AppShell> {
       child: ShellVisibleTab(tab: _tab, child: stack),
     );
     final covered = _navigator?.canPop() ?? false;
-    return PopScope(
-      canPop:
-          _exitWindow != null &&
-          _tab == AppTab.explore &&
-          !covered &&
-          (!television || _headerFocused),
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _back();
-      },
-      child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone => ShellBars(
-          notifier: _barsShown,
-          child: Scaffold(
-            body: NotificationListener<ScrollNotification>(
-              onNotification: _scrolled,
-              child: pages,
-            ),
-            bottomNavigationBar: covered
-                ? null
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      DockedPlaybackBar(
-                        store: widget.store,
-                        bottomInset: !_barsShown.value,
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _navigationKey,
+      child: Listener(
+        onPointerDown: _mousePointerDown,
+        child: PopScope(
+          canPop:
+              _exitWindow != null &&
+              _tab == AppTab.explore &&
+              !covered &&
+              (!television || _headerFocused),
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _back();
+          },
+          child: switch (AppScope.formFactorOf(context)) {
+            FormFactor.phone => ShellBars(
+              notifier: _barsShown,
+              child: Scaffold(
+                body: NotificationListener<ScrollNotification>(
+                  onNotification: _scrolled,
+                  child: pages,
+                ),
+                bottomNavigationBar: covered
+                    ? null
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          DockedPlaybackBar(
+                            store: widget.store,
+                            bottomInset: !_barsShown.value,
+                          ),
+                          HideOnScroll(
+                            alignment: Alignment.topCenter,
+                            enabled: !mobilePlatform,
+                            child: _dock(tabs),
+                          ),
+                        ],
                       ),
-                      HideOnScroll(
-                        alignment: Alignment.topCenter,
-                        enabled: !mobilePlatform,
-                        child: _dock(tabs),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
-        FormFactor.pad || FormFactor.window => _wide(pages),
-        FormFactor.television => Scaffold(
-          body: SafeArea(
-            child: Column(
-              children: [
-                if (!covered)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      televisionInset,
-                      27,
-                      televisionInset,
-                      8,
-                    ),
-                    child: Focus(
-                      focusNode: _header,
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onFocusChange: (focused) =>
-                          setState(() => _headerFocused = focused),
-                      onKeyEvent: (_, event) {
-                        final entry = switch (_tab) {
-                          AppTab.follow => _followEntry,
-                          AppTab.mine => _mineEntry,
-                          AppTab.explore || AppTab.recommend => null,
-                        };
-                        if (event is KeyUpEvent ||
-                            event.logicalKey != LogicalKeyboardKey.arrowDown ||
-                            entry?.context == null) {
-                          return KeyEventResult.ignored;
-                        }
-                        revealFocus(entry!);
-                        return KeyEventResult.handled;
-                      },
-                      child: _televisionHeader(),
-                    ),
-                  ),
-                Expanded(child: pages),
-              ],
+              ),
             ),
-          ),
+            FormFactor.pad || FormFactor.window => _wide(pages),
+            FormFactor.television => Scaffold(
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    if (!covered)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          televisionInset,
+                          27,
+                          televisionInset,
+                          8,
+                        ),
+                        child: Focus(
+                          focusNode: _header,
+                          canRequestFocus: false,
+                          skipTraversal: true,
+                          onFocusChange: (focused) =>
+                              setState(() => _headerFocused = focused),
+                          onKeyEvent: (_, event) {
+                            final entry = switch (_tab) {
+                              AppTab.follow => _followEntry,
+                              AppTab.mine => _mineEntry,
+                              AppTab.explore || AppTab.recommend => null,
+                            };
+                            if (event is KeyUpEvent ||
+                                event.logicalKey !=
+                                    LogicalKeyboardKey.arrowDown ||
+                                entry?.context == null) {
+                              return KeyEventResult.ignored;
+                            }
+                            revealFocus(entry!);
+                            return KeyEventResult.handled;
+                          },
+                          child: _televisionHeader(),
+                        ),
+                      ),
+                    Expanded(child: pages),
+                  ],
+                ),
+              ),
+            ),
+          },
         ),
-      },
+      ),
     );
   }
 

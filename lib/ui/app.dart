@@ -51,6 +51,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
+  bool? _titleBarDark;
   (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
@@ -126,7 +127,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   };
 
   KeyEventResult _blockKeyboardFocus(KeyEvent event) {
-    if (_television) return KeyEventResult.ignored;
+    if (_television || desktopPlatform) return KeyEventResult.ignored;
     final key = event.logicalKey;
     return key == LogicalKeyboardKey.tab ||
             focusedTextField() == null &&
@@ -159,20 +160,31 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   KeyEventResult _scrollPage(KeyEvent event) {
     final key = event.logicalKey;
     final keyboard = HardwareKeyboard.instance;
+    final page =
+        key == LogicalKeyboardKey.pageUp || key == LogicalKeyboardKey.pageDown;
+    final edge =
+        key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end;
     if (_television ||
         event is KeyUpEvent ||
-        (key != LogicalKeyboardKey.pageUp &&
-            key != LogicalKeyboardKey.pageDown) ||
+        (!page && !edge) ||
         keyboard.isShiftPressed ||
         keyboard.isControlPressed ||
         keyboard.isAltPressed ||
         keyboard.isMetaPressed ||
         keyboardControlsFocused() ||
+        (edge && focusedTextField() != null) ||
         (focusedTextField()?.widget.maxLines ?? 1) != 1) {
       return KeyEventResult.ignored;
     }
     final position = _centerScrollPosition();
     if (position == null) return KeyEventResult.ignored;
+    if (edge) {
+      final target = key == LogicalKeyboardKey.end
+          ? position.maxScrollExtent
+          : position.minScrollExtent;
+      position.moveTo(target, duration: Motion.medium, curve: Motion.standard);
+      return KeyEventResult.handled;
+    }
     final forward =
         (key == LogicalKeyboardKey.pageDown) !=
         (position.axisDirection == AxisDirection.up);
@@ -201,6 +213,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       if (entry.target
           case RenderViewportBase(offset: final ScrollPosition position)
           when position.axis == Axis.vertical &&
+              position.physics is! PageScrollPhysics &&
               position.hasContentDimensions &&
               position.maxScrollExtent > position.minScrollExtent) {
         return position;
@@ -317,6 +330,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => FocusManager.instance.highlightStrategy = television
           ? FocusHighlightStrategy.alwaysTraditional
+          : desktopPlatform
+          ? FocusHighlightStrategy.automatic
           : FocusHighlightStrategy.alwaysTouch,
     );
     return MaterialApp(
@@ -330,65 +345,74 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       theme: _themes.$1,
       darkTheme: _themes.$2,
       themeMode: AppTheme.mode(store?.themeMode ?? 'dark'),
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: AppTheme.systemBars(Theme.of(context).brightness),
-        child: Focus(
-          canRequestFocus: false,
-          skipTraversal: true,
-          onKeyEvent: (_, event) => _escape(event),
-          child: Shortcuts(
-            shortcuts: const {
-              SingleActivator(LogicalKeyboardKey.select, includeRepeats: false):
-                  ActivateIntent(),
-              SingleActivator(
-                LogicalKeyboardKey.gameButtonA,
-                includeRepeats: false,
-              ): ActivateIntent(),
-            },
-            child: AppScope(
-              repository: widget.repository,
-              formFactor: formFactor,
-              systemColorAvailable: _systemColor != null,
-              version: widget.version,
-              backgroundPlayback: _backgroundPlayback,
-              webDavSync: _webDavSync,
-              glassDock: glassDock,
-              child: CoverBlurScope(
-                mode: coverBlur,
-                enabled: !television && (store?.blurCoversButton ?? false),
-                everywhere: store?.blurAllCovers ?? false,
-                onToggle: () => setState(
-                  () => _coverBlur = coverBlur == CoverBlur.off
-                      ? CoverBlur.all
-                      : CoverBlur.off,
-                ),
-                child: Builder(
-                  builder: (context) {
-                    final phone =
-                        AppScope.formFactorOf(context) == FormFactor.phone;
-                    if (phone != _phone) {
-                      _phone = phone;
-                      unawaited(AppDevice.setPhoneMode(phone));
-                    }
-                    return FocusOutlineMotion(
-                      child: FocusOutlineLayer(
-                        child: FocusTraversalGroup(
-                          policy: ReadingOrderTraversalPolicy(
-                            requestFocusCallback: revealFocus,
+      builder: (context, child) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        if (dark != _titleBarDark) {
+          _titleBarDark = dark;
+          unawaited(AppDevice.setTitleBarDark(dark));
+        }
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppTheme.systemBars(Theme.of(context).brightness),
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (_, event) => _escape(event),
+            child: Shortcuts(
+              shortcuts: const {
+                SingleActivator(
+                  LogicalKeyboardKey.select,
+                  includeRepeats: false,
+                ): ActivateIntent(),
+                SingleActivator(
+                  LogicalKeyboardKey.gameButtonA,
+                  includeRepeats: false,
+                ): ActivateIntent(),
+              },
+              child: AppScope(
+                repository: widget.repository,
+                formFactor: formFactor,
+                systemColorAvailable: _systemColor != null,
+                version: widget.version,
+                backgroundPlayback: _backgroundPlayback,
+                webDavSync: _webDavSync,
+                glassDock: glassDock,
+                child: CoverBlurScope(
+                  mode: coverBlur,
+                  enabled: !television && (store?.blurCoversButton ?? false),
+                  everywhere: store?.blurAllCovers ?? false,
+                  onToggle: () => setState(
+                    () => _coverBlur = coverBlur == CoverBlur.off
+                        ? CoverBlur.all
+                        : CoverBlur.off,
+                  ),
+                  child: Builder(
+                    builder: (context) {
+                      final phone =
+                          AppScope.formFactorOf(context) == FormFactor.phone;
+                      if (phone != _phone) {
+                        _phone = phone;
+                        unawaited(AppDevice.setPhoneMode(phone));
+                      }
+                      return FocusOutlineMotion(
+                        child: FocusOutlineLayer(
+                          child: FocusTraversalGroup(
+                            policy: ReadingOrderTraversalPolicy(
+                              requestFocusCallback: revealFocus,
+                            ),
+                            // 隐藏浏览器挂在导航器外层：验证页盖住整屏，
+                            // 落地后自己收起，不影响页面栈。
+                            child: WebVerifyHost(child: child!),
                           ),
-                          // 隐藏浏览器挂在导航器外层：验证页盖住整屏，
-                          // 落地后自己收起，不影响页面栈。
-                          child: WebVerifyHost(child: child!),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
       themeAnimationDuration: glassDock ? Motion.long : Motion.short,
       themeAnimationCurve: Motion.standard,
       home: switch (store) {

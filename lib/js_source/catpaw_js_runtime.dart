@@ -301,9 +301,9 @@ class CatPawJsRuntime {
           'CHALLENGE_REQUIRED',
         );
       }
-      final code = RegExp(r'ACCOUNT_BUSINESS_(-?[0-9]{1,9})')
-          .firstMatch(value.stringResult)
-          ?.group(1);
+      final code = RegExp(
+        r'ACCOUNT_BUSINESS_(-?[0-9]{1,9})',
+      ).firstMatch(value.stringResult)?.group(1);
       if (code != null) {
         if (action == 'creatorFollow' && code == '103012') {
           throw const HongguoAccountFailure(
@@ -746,8 +746,7 @@ globalThis.__native_save_device = function(json) {
   }
 
   /// 演员资料与参演作品：`{person, related, works, total}`。
-  Future<Map<String, dynamic>> person(String id) =>
-      _discovery('person', [id]);
+  Future<Map<String, dynamic>> person(String id) => _discovery('person', [id]);
 
   /// 详情页演员：`{cast:[{id,name,avatar,role,intro}]}`，不挡选集。
   Future<Map<String, dynamic>> cast(String id) => _discovery('cast', [id]);
@@ -779,12 +778,16 @@ globalThis.__native_save_device = function(json) {
   Future<CatPawCategoryResult> discoveryPage(
     String method,
     String key,
-    int page,
-  ) async {
+    int page, {
+    bool force = false,
+  }) async {
     if (!{'rankings', 'recommendations'}.contains(method)) {
       throw ArgumentError.value(method);
     }
-    final result = await _discovery(method, [key, page]);
+    final result = await _discovery(
+      method,
+      force ? [key, page, true] : [key, page],
+    );
     final returnedPage = (result['page'] as num?)?.toInt() ?? page;
     final pageCount = (result['pagecount'] as num?)?.toInt() ?? returnedPage;
     return CatPawCategoryResult(

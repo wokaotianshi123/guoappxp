@@ -29,6 +29,10 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
+// 应用内主题指定的标题栏明暗；未指定时跟随系统。
+static bool g_title_bar_dark_forced = false;
+static bool g_title_bar_dark = false;
+
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 
 // Scale helper to convert logical scaler values to physical using passed in
@@ -272,17 +276,28 @@ void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
 }
 
-void Win32Window::UpdateTheme(HWND const window) {
-  DWORD light_mode;
-  DWORD light_mode_size = sizeof(light_mode);
-  LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
-                               kGetPreferredBrightnessRegValue,
-                               RRF_RT_REG_DWORD, nullptr, &light_mode,
-                               &light_mode_size);
-
-  if (result == ERROR_SUCCESS) {
-    BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
+void Win32Window::SetTitleBarDark(bool dark) {
+  g_title_bar_dark_forced = true;
+  g_title_bar_dark = dark;
+  if (window_handle_) {
+    UpdateTheme(window_handle_);
   }
+}
+
+void Win32Window::UpdateTheme(HWND const window) {
+  BOOL enable_dark_mode = FALSE;
+  if (g_title_bar_dark_forced) {
+    enable_dark_mode = g_title_bar_dark ? TRUE : FALSE;
+  } else {
+    DWORD light_mode;
+    DWORD light_mode_size = sizeof(light_mode);
+    LSTATUS result = RegGetValue(
+        HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
+        kGetPreferredBrightnessRegValue, RRF_RT_REG_DWORD, nullptr,
+        &light_mode, &light_mode_size);
+    if (result != ERROR_SUCCESS) return;
+    enable_dark_mode = light_mode == 0;
+  }
+  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &enable_dark_mode, sizeof(enable_dark_mode));
 }

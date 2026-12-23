@@ -52,6 +52,9 @@ class Win32Window {
   // If true, closing this window will quit the application.
   void SetQuitOnClose(bool quit_on_close);
 
+  // 显式指定标题栏明暗，覆盖系统主题，供应用内深/浅色主题同步。
+  void SetTitleBarDark(bool dark);
+
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 

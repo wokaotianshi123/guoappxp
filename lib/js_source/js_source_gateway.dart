@@ -200,11 +200,12 @@ class JsSourceGateway {
       );
     }
     final runtime = await _runtime(source, 'catalog');
+    final hongguo = _isHongguo(source);
     final result = await runtime.category(
       category,
       page,
-      extend: _isHongguo(source) && page == 1
-          ? const {'initialBatch': 12}
+      extend: (hongguo && page == 1) || force
+          ? {if (hongguo) 'initialBatch': 12, if (force) 'force': true}
           : null,
     );
     return CatalogPage(
@@ -214,20 +215,25 @@ class JsSourceGateway {
     );
   });
 
-  Future<CatalogPage> recommendations(String source, String genre, int page) =>
-      _guard(() async {
-        final runtime = await _runtime(source, 'catalog');
-        final result = await runtime.discoveryPage(
-          'recommendations',
-          genre,
-          page,
-        );
-        return CatalogPage(
-          [for (final vod in result.list) _dramaFromVod(source, vod, genre)],
-          page: result.page,
-          hasMore: result.hasMore,
-        );
-      });
+  Future<CatalogPage> recommendations(
+    String source,
+    String genre,
+    int page, {
+    bool force = false,
+  }) => _guard(() async {
+    final runtime = await _runtime(source, 'catalog');
+    final result = await runtime.discoveryPage(
+      'recommendations',
+      genre,
+      page,
+      force: force,
+    );
+    return CatalogPage(
+      [for (final vod in result.list) _dramaFromVod(source, vod, genre)],
+      page: result.page,
+      hasMore: result.hasMore,
+    );
+  });
 
   Future<List<String>> suggestions(String source, String query) =>
       _guard(() async {
@@ -580,11 +586,7 @@ class JsSourceGateway {
     final seen = <String>{};
     for (final row in raw['works'] is List ? raw['works'] as List : const []) {
       if (row is! Map) continue;
-      final work = _dramaFromVod(
-        source,
-        Map<String, dynamic>.from(row),
-        '',
-      );
+      final work = _dramaFromVod(source, Map<String, dynamic>.from(row), '');
       if (work.sourceId.isEmpty || !seen.add(work.sourceId)) continue;
       works.add(work);
     }

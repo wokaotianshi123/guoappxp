@@ -29,6 +29,7 @@ class ExploreFeed extends ChangeNotifier {
   final _feeds = <String, DramaFeed>{};
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
+  int _recommendRound = 1;
 
   SourceSite? get source => _catalog?.source;
   DramaFeed? get feed => _feed;
@@ -87,6 +88,9 @@ class ExploreFeed extends ChangeNotifier {
     if (catalog.categories.length == 1) {
       unawaited(_loadCategories(catalog, force: true));
     }
+    if (recommending && isJsSourceId(catalog.source.id)) {
+      _recommendRound++;
+    }
     await _feed?.reload(force: true);
   }
 
@@ -105,6 +109,7 @@ class ExploreFeed extends ChangeNotifier {
       SourceSite.byId(id),
       onBoardsChanged: _notify,
     );
+    _recommendRound = 1;
     _select(catalog.recommends ? recommendTab : CatalogCategory.all);
     unawaited(_loadCategories(catalog));
   }
@@ -160,7 +165,7 @@ class ExploreFeed extends ChangeNotifier {
         ? DramaFeed(
             cumulative: true,
             load: (page, force) =>
-                _saved(catalog.recommendations(more: page > 1, force: force)),
+                _saved(_recommendations(catalog, page, force)),
           )
         : board != null
         ? DramaFeed(
@@ -228,6 +233,25 @@ class ExploreFeed extends ChangeNotifier {
       warning: result.warning,
       page: result.page,
     );
+  }
+
+  Future<CatalogPage> _recommendations(
+    SourceCatalog catalog,
+    int page,
+    bool force,
+  ) async {
+    final js = isJsSourceId(catalog.source.id);
+    final target = js && page == 1 ? _recommendRound : page;
+    var result = await catalog.recommendations(
+      page: target,
+      more: target > 1,
+      force: force,
+    );
+    if (js && target > 1 && result.items.isEmpty) {
+      _recommendRound = 1;
+      result = await catalog.recommendations(page: 1, force: true);
+    }
+    return result;
   }
 
   Future<CatalogPage> _saved(Future<CatalogPage> request) async {
