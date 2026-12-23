@@ -2018,6 +2018,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _castList(List<ActorInfo> cast) {
+    final loadAvatar = !mobilePlatform;
     final avatarDecode = (54 * MediaQuery.of(context).devicePixelRatio).round();
     return SizedBox(
       height: 88,
@@ -2044,7 +2045,7 @@ class _DetailPageState extends State<DetailPage> {
                     child: SizedBox(
                       width: 54,
                       height: 54,
-                      child: actor.avatar.startsWith('http')
+                      child: loadAvatar && actor.avatar.startsWith('http')
                           ? Stack(
                               fit: StackFit.expand,
                               children: [
