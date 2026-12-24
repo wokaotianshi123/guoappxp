@@ -178,7 +178,7 @@ class _OutlinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final leader = outline.link.leaderSize;
     if (leader == null || _outlineMoving.value) return;
-    final inset = outline.spread - 1.5;
+    final inset = outline.spread - 2;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         (Offset.zero & leader).inflate(inset),
@@ -186,7 +186,7 @@ class _OutlinePainter extends CustomPainter {
       ),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3
+        ..strokeWidth = 4
         ..color = outline.color,
     );
   }
@@ -437,7 +437,7 @@ class _FocusOutlineState extends State<FocusOutline> {
     return (
       rect: rect,
       radius: math.min((widget.radius + inset) * scale, rect.shortestSide / 2),
-      stroke: 3 * scale,
+      stroke: 4 * scale,
       clip: MatrixUtils.transformRect(
         area.getTransformTo(root),
         Offset.zero & area.size,
@@ -449,9 +449,10 @@ class _FocusOutlineState extends State<FocusOutline> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    _color = AppScope.of(context).television
-        ? colors.onSurface
-        : colors.primary;
+    final television =
+        context.dependOnInheritedWidgetOfExactType<AppScope>()?.television ??
+        false;
+    _color = television ? colors.onSurface : colors.primary;
     final _Outline? outline = widget.visible
         ? (
             link: _link,
@@ -502,7 +503,14 @@ class _FocusRingState extends State<FocusRing> {
       skipTraversal: true,
       onFocusChange: (focused) => setState(() => _focused = focused),
       child: AnimatedScale(
-        scale: visible && AppScope.of(context).television ? widget.scale : 1,
+        scale:
+            visible &&
+                (context
+                        .dependOnInheritedWidgetOfExactType<AppScope>()
+                        ?.television ??
+                    false)
+            ? widget.scale
+            : 1,
         duration: const Duration(milliseconds: 120),
         child: FocusOutline(
           visible: visible,

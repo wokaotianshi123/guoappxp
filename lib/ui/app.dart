@@ -138,14 +138,21 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   }
 
   KeyEventResult _leaveTextField(KeyEvent event) {
-    if (!_television || event is KeyUpEvent) return KeyEventResult.ignored;
-    final focus = FocusManager.instance.primaryFocus;
-    if (focus == null ||
-        focusedTextField() == null ||
-        textFieldKeepsKey(event.logicalKey)) {
+    if ((!_television && !desktopPlatform) || event is KeyUpEvent) {
       return KeyEventResult.ignored;
     }
-    final direction = switch (event.logicalKey) {
+    final focus = FocusManager.instance.primaryFocus;
+    final editing = focusedTextField();
+    if (focus == null || editing == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final vertical =
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown;
+    if (!_television && vertical && editing.widget.maxLines != 1) {
+      return KeyEventResult.ignored;
+    }
+    if (textFieldKeepsKey(key)) return KeyEventResult.ignored;
+    final direction = switch (key) {
       LogicalKeyboardKey.arrowUp => TraversalDirection.up,
       LogicalKeyboardKey.arrowDown => TraversalDirection.down,
       LogicalKeyboardKey.arrowLeft => TraversalDirection.left,

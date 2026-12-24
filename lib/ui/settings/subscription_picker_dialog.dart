@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../subscription_models.dart';
-// 只用它的 `revealFocus`：把焦点移过去并保证滚动到可见位置。
+import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 
 /// 订阅导入的勾选弹层：JS 沙箱与 PY 沙箱共用。
@@ -404,6 +404,49 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
     return _cancelled ? '强制关闭' : '停止导入';
   }
 
+  Color _focusStroke(BuildContext context, ColorScheme colors) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()?.television ??
+          false
+      ? colors.onSurface
+      : colors.primary;
+
+  BoxDecoration _rowDecoration(
+    BuildContext context,
+    ColorScheme colors,
+    bool focused,
+  ) => BoxDecoration(
+    borderRadius: BorderRadius.circular(12),
+    color: focused ? colors.primary.withValues(alpha: .24) : null,
+    border: focused
+        ? Border.all(color: _focusStroke(context, colors), width: 3)
+        : null,
+  );
+
+  Widget _focusedRow({
+    Key? key,
+    required BuildContext context,
+    required ColorScheme colors,
+    required bool focused,
+    required VoidCallback? onTap,
+    required Widget child,
+    EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+  }) => FocusOutline(
+    visible: focusVisible(focused),
+    radius: 12,
+    offset: 1,
+    child: InkWell(
+      key: key,
+      canRequestFocus: false,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        decoration: _rowDecoration(context, colors, focused),
+        padding: padding,
+        child: child,
+      ),
+    ),
+  );
+
   Widget _allRow(ThemeData theme, ColorScheme colors) {
     final focused = _allNode.hasPrimaryFocus;
     return Focus(
@@ -431,38 +474,30 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
             return KeyEventResult.ignored;
         }
       },
-      child: InkWell(
-        canRequestFocus: false,
+      child: _focusedRow(
+        context: context,
+        colors: colors,
+        focused: focused,
         onTap: _busy ? null : _toggleAll,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: focused
-                ? Border.all(color: colors.primary, width: 2)
-                : null,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              ExcludeFocus(
-                child: Checkbox(
-                  value: _allSelected,
-                  tristate: false,
-                  onChanged: _busy ? null : (_) => _toggleAll(),
-                ),
+        child: Row(
+          children: [
+            ExcludeFocus(
+              child: Checkbox(
+                value: _allSelected,
+                tristate: false,
+                onChanged: _busy ? null : (_) => _toggleAll(),
               ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  _allSelected
-                      ? '全选（共 ${_ordered.length} 个）'
-                      : '全选（已选 ${_selected.length} / ${_ordered.length}）',
-                  style: theme.textTheme.bodyMedium,
-                ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                _allSelected
+                    ? '全选（共 ${_ordered.length} 个）'
+                    : '全选（已选 ${_selected.length} / ${_ordered.length}）',
+                style: theme.textTheme.bodyMedium,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -497,44 +532,36 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
             return KeyEventResult.ignored;
         }
       },
-      child: InkWell(
+      child: _focusedRow(
         key: const ValueKey('subscription-updates'),
-        canRequestFocus: false,
+        context: context,
+        colors: colors,
+        focused: focused,
         onTap: _busy ? null : _selectUpdates,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: focused
-                ? Border.all(color: colors.primary, width: 2)
-                : null,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              Icon(
-                Icons.update_rounded,
-                size: 20,
-                color: _onlyUpdatesSelected ? colors.primary : colors.outline,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '导入更新源（${_updateIndices.length} 个）',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: _onlyUpdatesSelected ? colors.primary : null,
-                    fontWeight: FontWeight.w600,
-                  ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.update_rounded,
+              size: 20,
+              color: _onlyUpdatesSelected ? colors.primary : colors.outline,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '导入更新源（${_updateIndices.length} 个）',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: _onlyUpdatesSelected ? colors.primary : null,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              Text(
-                '仅勾选，不立即导入',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+            ),
+            Text(
+              '仅勾选，不立即导入',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -580,61 +607,54 @@ class _SubscriptionPickerDialogState extends State<SubscriptionPickerDialog> {
           return Focus(
             focusNode: node,
             onKeyEvent: (n, event) => _onListKey(n, event),
-            child: InkWell(
-              canRequestFocus: false,
+            child: _focusedRow(
+              context: context,
+              colors: colors,
+              focused: focused,
               onTap: _busy ? null : () => _toggle(index),
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: focused
-                      ? Border.all(color: colors.primary, width: 2)
-                      : null,
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                child: Row(
-                  children: [
-                    ExcludeFocus(
-                      child: Checkbox(
-                        value: checked,
-                        onChanged: _busy ? null : (_) => _toggle(index),
-                      ),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Row(
+                children: [
+                  ExcludeFocus(
+                    child: Checkbox(
+                      value: checked,
+                      onChanged: _busy ? null : (_) => _toggle(index),
                     ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  candidate.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                candidate.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              if (showVersion || candidate.hasUpdate)
-                                _statusChip(candidate, theme, colors),
-                            ],
-                          ),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
                             ),
+                            if (showVersion || candidate.hasUpdate)
+                              _statusChip(candidate, theme, colors),
+                          ],
+                        ),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           );

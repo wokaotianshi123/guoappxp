@@ -77,6 +77,7 @@ abstract final class AppTheme {
       ),
     );
     final titled = theme.copyWith(
+      focusColor: scheme.primary.withValues(alpha: 0.22),
       appBarTheme: theme.appBarTheme.copyWith(
         titleTextStyle: theme.textTheme.titleLarge?.copyWith(
           fontSize: 20,
@@ -109,7 +110,7 @@ abstract final class AppTheme {
     );
     return theme.copyWith(
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      focusColor: colors.primary.withValues(alpha: 0.16),
+      focusColor: colors.primary.withValues(alpha: 0.24),
       iconButtonTheme: IconButtonThemeData(style: button),
       filledButtonTheme: FilledButtonThemeData(style: button),
       outlinedButtonTheme: OutlinedButtonThemeData(style: button),

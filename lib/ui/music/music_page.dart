@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core_bridge.dart';
 import '../../local_store.dart';
@@ -112,8 +113,9 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _loadHotSearches() async {
@@ -476,12 +478,14 @@ class _MusicPlaylistsTab extends StatelessWidget {
     );
     if (!context.mounted) return;
     if (session.error != null) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
       return;
     }
-    await Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
   }
 
   @override
@@ -701,12 +705,14 @@ class MusicPlaylistPage extends StatelessWidget {
     );
     if (!context.mounted) return;
     if (session.error != null) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('播放失败：${session.error}')));
       return;
     }
-    await Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
   }
 
   @override
@@ -764,9 +770,9 @@ class MusicPlaylistPage extends StatelessWidget {
                                 '${songs.length} 首',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
@@ -796,8 +802,75 @@ class MusicPlaylistPage extends StatelessWidget {
   }
 }
 
-class _MusicMiniBar extends StatelessWidget {
+class _MusicMiniBar extends StatefulWidget {
   const _MusicMiniBar();
+
+  @override
+  State<_MusicMiniBar> createState() => _MusicMiniBarState();
+}
+
+class _MusicMiniBarState extends State<_MusicMiniBar> {
+  final _barFocus = FocusNode(debugLabel: 'music-mini-bar');
+  final _playFocus = FocusNode(debugLabel: 'music-mini-play');
+  final _closeFocus = FocusNode(debugLabel: 'music-mini-close');
+
+  @override
+  void dispose() {
+    _barFocus.dispose();
+    _playFocus.dispose();
+    _closeFocus.dispose();
+    super.dispose();
+  }
+
+  void _open() => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => const MusicPlayerPage()));
+
+  bool _pressed(KeyEvent event, LogicalKeyboardKey key) =>
+      event is! KeyUpEvent && event.logicalKey == key;
+
+  bool _activated(KeyEvent event) =>
+      event is KeyDownEvent &&
+      (event.logicalKey == LogicalKeyboardKey.enter ||
+          event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+          event.logicalKey == LogicalKeyboardKey.space ||
+          event.logicalKey == LogicalKeyboardKey.select ||
+          event.logicalKey == LogicalKeyboardKey.gameButtonA);
+
+  KeyEventResult _onBarKey(KeyEvent event) {
+    if (!_barFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (_activated(event)) {
+      _open();
+      return KeyEventResult.handled;
+    }
+    if (_pressed(event, LogicalKeyboardKey.arrowRight)) {
+      revealFocus(_playFocus);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onPlayKey(KeyEvent event) {
+    if (!_playFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (_pressed(event, LogicalKeyboardKey.arrowLeft)) {
+      revealFocus(_barFocus);
+      return KeyEventResult.handled;
+    }
+    if (_pressed(event, LogicalKeyboardKey.arrowRight)) {
+      revealFocus(_closeFocus);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onCloseKey(KeyEvent event) {
+    if (!_closeFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (_pressed(event, LogicalKeyboardKey.arrowLeft)) {
+      revealFocus(_playFocus);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -830,72 +903,93 @@ class _MusicMiniBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 LinearProgressIndicator(value: value),
-                InkWell(
+                Focus(
                   canRequestFocus: false,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const MusicPlayerPage(),
-                    ),
-                  ),
-                  child: SizedBox(
-                    height: 62,
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 12),
-                        MusicArtwork(url: session.cover, size: 44, radius: 10),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                song.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                lyric.isNotEmpty
-                                    ? lyric
-                                    : (song.artists.isEmpty
-                                          ? song.album
-                                          : song.artists),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: lyric.isNotEmpty
-                                      ? colors.primary
-                                      : colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        FocusRing(
-                          radius: 999,
-                          child: IconButton(
-                            tooltip: session.playing ? '暂停' : '播放',
-                            onPressed: () => unawaited(session.toggle()),
-                            icon: Icon(
-                              session.playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
+                  skipTraversal: true,
+                  onKeyEvent: (_, event) => _onBarKey(event),
+                  child: FocusRing(
+                    radius: 12,
+                    offset: -3,
+                    child: InkWell(
+                      focusNode: _barFocus,
+                      onTap: _open,
+                      child: SizedBox(
+                        height: 62,
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 12),
+                            MusicArtwork(
+                              url: session.cover,
+                              size: 44,
+                              radius: 10,
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    song.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    lyric.isNotEmpty
+                                        ? lyric
+                                        : (song.artists.isEmpty
+                                              ? song.album
+                                              : song.artists),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: lyric.isNotEmpty
+                                          ? colors.primary
+                                          : colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Focus(
+                              canRequestFocus: false,
+                              skipTraversal: true,
+                              onKeyEvent: (_, event) => _onPlayKey(event),
+                              child: FocusRing(
+                                radius: 999,
+                                child: IconButton(
+                                  focusNode: _playFocus,
+                                  tooltip: session.playing ? '暂停' : '播放',
+                                  onPressed: () => unawaited(session.toggle()),
+                                  icon: Icon(
+                                    session.playing
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Focus(
+                              canRequestFocus: false,
+                              skipTraversal: true,
+                              onKeyEvent: (_, event) => _onCloseKey(event),
+                              child: FocusRing(
+                                radius: 999,
+                                child: IconButton(
+                                  focusNode: _closeFocus,
+                                  tooltip: '停止听歌',
+                                  onPressed: () => unawaited(session.stop()),
+                                  icon: const Icon(Icons.close_rounded),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        FocusRing(
-                          radius: 999,
-                          child: IconButton(
-                            tooltip: '停止听歌',
-                            onPressed: () => unawaited(session.stop()),
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
