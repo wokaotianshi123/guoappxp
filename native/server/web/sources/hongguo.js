@@ -7,7 +7,7 @@
 const meta = {
   id: "hongguo",
   name: "官方免费短剧",
-  version: "1.1.0-dev.27",
+  version: "1.1.0-dev.28",
   description: "官方首发短剧源，包含海量都市爽文、战神回归、现代甜宠等优质短剧",
   author: "社区开发者",
   type: "video",
@@ -302,13 +302,85 @@ function canRotateAppGuest() {
     typeof HongguoApp.resetGuestSession === 'function';
 }
 
+function episodeCountOf(data) {
+  const info = data && data.series_episode_info;
+  return Number(data?.episode_cnt || info?.episode_cnt || info?.episode_total_cnt || data?.episode_total_cnt || 0) || 0;
+}
+
+function webEpisodeId(value) {
+  const text = String(value || '');
+  return /^v\d+_[A-Za-z0-9_-]{10,}$/.test(text) ? text : '';
+}
+
+async function fetchWebEpisodeIds(seriesId) {
+  const id = String(seriesId || '');
+  if (!/^\d{10,}$/.test(id)) return [];
+  const cache = (globalThis.__hongguoWebEpisodeCache = globalThis.__hongguoWebEpisodeCache || new Map());
+  const cached = cache.get(id);
+  if (cached && Date.now() - cached.updated < 15 * 60 * 1000) return cached.vids;
+  try {
+    const resp = await fetch(BASE_URL + '/detail?series_id=' + encodeURIComponent(id), {
+      headers: { 'User-Agent': USER_AGENT, 'Referer': BASE_URL + '/' },
+      timeoutMs: 10000
+    });
+    const body = resp && (typeof resp.text === 'function' ? await resp.text() : resp.body);
+    const router = parseJsonFromHtml(body);
+    for (const key of Object.keys(router?.loaderData || {})) {
+      const detail = router.loaderData[key]?.seriesDetail || router.loaderData[key]?.videoDetail;
+      if (detail && Array.isArray(detail.vid_list) && detail.vid_list.length) {
+        const vids = detail.vid_list.map(v => webEpisodeId(v)).filter(Boolean);
+        cache.set(id, { vids, updated: Date.now() });
+        return vids;
+      }
+    }
+  } catch (_) {}
+  return [];
+}
+
+async function fetchWebFallbackPlay(seriesId, itemId) {
+  const sid = String(seriesId || '');
+  const vid = webEpisodeId(itemId);
+  if (!/^\d{10,}$/.test(sid) || !vid) return { error: 'MISSING_EPISODE' };
+  try {
+    const resp = await fetch(BASE_URL + '/api/video/protected/fallback-play-info', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': USER_AGENT,
+        'Referer': BASE_URL + '/player/' + sid + '/' + vid
+      },
+      body: JSON.stringify({ item_id: vid, force_refresh: false }),
+      timeoutMs: 12000
+    });
+    const raw = resp && (typeof resp.text === 'function' ? await resp.text() : resp.body);
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch (_) { parsed = safeJsonParse(raw); }
+    const url = String(parsed?.main_url || '');
+    if (resp?.status === 200 && /^https?:\/\//i.test(url)) {
+      const expiresAt = Number(parsed.url_expire) * 1000 || 0;
+      if (expiresAt && expiresAt <= Date.now() + 5000) return { error: 'MEDIA_URL_EXPIRED' };
+      return {
+        parse: 0,
+        url,
+        header: { 'User-Agent': USER_AGENT, 'Referer': BASE_URL + '/' },
+        mediaBytes: Number(parsed.size) || 0,
+        expiresAt: expiresAt > 0 ? Math.min(expiresAt, Date.now() + 300000) : Date.now() + 60000,
+        episodeId: vid
+      };
+    }
+    return { error: parsed?.error ? 'MEDIA_REJECTED' : 'INVALID_RESPONSE' };
+  } catch (error) {
+    return { error: error?.code || 'MEDIA_NETWORK' };
+  }
+}
+
 async function fetchAppDetail(seriesId) {
   const id = String(seriesId || '');
   if (!/^\d{10,}$/.test(id)) return null;
   const detailCache = (globalThis.__hongguoDetailCache = globalThis.__hongguoDetailCache || new Map());
   const cached = detailCache.get(id) || globalThis.__hongguoFeedDetails?.get(id);
-  if (cached && Date.now() - cached.updated < 15 * 60 * 1000 &&
-      Array.isArray(cached.data?.video_list) && cached.data.video_list.length >= Number(cached.data.episode_cnt || 1)) return cached.data;
+  if (cached && cached.web !== true && Date.now() - cached.updated < 15 * 60 * 1000 &&
+      Array.isArray(cached.data?.video_list) && cached.data.video_list.length >= Number(episodeCountOf(cached.data) || 1)) return cached.data;
   let data = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -320,14 +392,18 @@ async function fetchAppDetail(seriesId) {
       }
       throw error;
     }
-    if (data && Array.isArray(data.video_list) && data.video_list.length) break;
+    const chapters = Array.isArray(data?.video_list) ? data.video_list : [];
+    const numeric = chapters.some(item => /^\d{10,}$/.test(String(item?.vid || item?.video_id || '')));
+    const total = episodeCountOf(data);
+    if (numeric && (total === 0 || chapters.length >= total || attempt === 2)) break;
     if (attempt < 2 && canRotateAppGuest()) {
       HongguoApp.resetGuestSession();
       continue;
     }
     break;
   }
-  if (!data || !Array.isArray(data.video_list) || !data.video_list.length) {
+  const chapters = Array.isArray(data?.video_list) ? data.video_list : [];
+  if (!chapters.some(item => /^\d{10,}$/.test(String(item?.vid || item?.video_id || '')))) {
     throw Object.assign(new Error('官方接口暂未返回可用分集，请重试'), { code: 'MISSING_EPISODE' });
   }
   detailCache.set(id, { data, updated: Date.now() });
@@ -911,7 +987,7 @@ async function detail(id) {
     title = cleanText(appData.series_title || appData.series_name || appData.title);
     cover = cleanCoverUrl(appData.series_cover || appData.cover || "");
     desc = cleanText(appData.series_intro || appData.video_desc || appData.intro || appData.desc);
-    epTotalCount = Number(appData.episode_cnt || 0);
+    epTotalCount = episodeCountOf(appData);
     accessibleCount = Number(appData.accessible_episode_cnt || appData.accessible_count || 0);
     tagList = collectSubTitles(appData);
 
@@ -961,19 +1037,18 @@ async function detail(id) {
               if (sCover && !cover) cover = cleanCoverUrl(sCover);
               const sDesc = cleanText(sDetail.series_intro || sDetail.intro || sDetail.abstract || sDetail.desc);
               if (sDesc && !desc) desc = sDesc;
-              accessibleCount = Number(sDetail.accessible_episode_cnt || 0);
+              if (episodeCountOf(sDetail)) {
+                epTotalCount = Math.max(epTotalCount, episodeCountOf(sDetail));
+              }
+              if (sDetail.accessible_episode_cnt) {
+                accessibleCount = Number(sDetail.accessible_episode_cnt) || 0;
+              }
               if (Array.isArray(sDetail.vid_list) && sDetail.vid_list.length > 0) {
                 for (let j = 0; j < sDetail.vid_list.length; j++) {
                   const v = String(sDetail.vid_list[j]);
                   if (v) vidList.push(v);
                 }
                 break;
-              }
-              if (sDetail.episode_cnt || sDetail.episode_total_cnt) {
-                epTotalCount = Number(sDetail.episode_cnt || sDetail.episode_total_cnt) || 0;
-              }
-              if (sDetail.accessible_episode_cnt) {
-                accessibleCount = Number(sDetail.accessible_episode_cnt) || 0;
               }
             }
           }
@@ -1033,6 +1108,8 @@ async function detail(id) {
       const existingData = (cachedEntry && cachedEntry.data) || {};
       const videoListFromVids = vidList.map(function (v) { return { vid: String(v), video_id: String(v) }; });
       detailCache.set(String(cleanId), {
+        web: true,
+        webVids: vidList.slice(),
         data: {
           ...existingData,
           series_id: String(cleanId),
@@ -1048,13 +1125,13 @@ async function detail(id) {
   }
 
   const epUrls = [];
-  if (vidList.length > 0) {
-    for (let i = 0; i < vidList.length; i++) {
-      epUrls.push("第" + (i + 1) + "集$" + BASE_URL + "/player/" + cleanId + "/" + vidList[i]);
-    }
-  } else if (epTotalCount > 0) {
-    for (let i = 0; i < epTotalCount; i++) {
-      epUrls.push("第" + (i + 1) + "集$" + cleanId + "_" + (i + 1));
+  const totalEpisodes = Math.min(500, Math.max(epTotalCount || 0, vidList.length));
+  if (totalEpisodes > 0) {
+    for (let i = 0; i < totalEpisodes; i++) {
+      const exact = i < vidList.length ? vidList[i] : '';
+      epUrls.push("第" + (i + 1) + "集$" + (exact
+        ? BASE_URL + "/player/" + cleanId + "/" + exact
+        : cleanId + "_" + (i + 1)));
     }
   } else if (cleanId) {
     // 关键保底机制：只要具有有效短剧 ID，即便 Web 端网络抖动未解析出分集，至少提供第1集标准播放路由，确保 vod_play_url 恒有效
@@ -2417,13 +2494,20 @@ Public License instead of this License.  But first, please read
     const target = String(id || '').replace(/^hongguo:/, '');
     const flagValues = Array.isArray(flags) ? flags : [];
     const seriesId = String(flagValues.find(value => value && typeof value === 'object' && value.seriesId)?.seriesId || '');
+    const webMatch = /\/player\/(\d{10,})\/(v\d+_[A-Za-z0-9_-]{10,})(?:[/?#]|$)/.exec(target);
+    if (webMatch) {
+      const webResult = await fetchWebFallbackPlay(webMatch[1], webMatch[2]);
+      if (webResult.url) return webResult;
+      return { parse: 0, url: '', header: {}, error: webResult.error || 'MEDIA_REJECTED' };
+    }
     const publicMatch = /\/video\/public\/(\d{10,})\//.exec(target);
     const match = /\/player\/([^/?#]+)\/(\d+)(?:[/?#]|$)/.exec(target) || /^(\d+)_(\d{10,})$/.exec(target)
       || (publicMatch ? ['', /^\d{10,}$/.test(seriesId) ? seriesId : '', publicMatch[1]] : null);
     if (!match) {
       const indexed = /^(\d+)[/_](\d{1,5})$/.exec(target);
       if (!indexed) return existingPlay(flag, id, flags);
-      let detail = await fetchAppDetail(indexed[1]);
+      let detail = null;
+      try { detail = await fetchAppDetail(indexed[1]); } catch (_) {}
       let episode = detail && detail.video_list && detail.video_list[Number(indexed[2]) - 1];
       let exactId = episode && String(episode.vid || episode.video_id || "");
       if (!/^\d+$/.test(exactId || "")) {
@@ -2460,12 +2544,20 @@ Public License instead of this License.  But first, please read
           }
         } catch (_) {}
         if (!/^\d+$/.test(exactId || "")) {
-          detail = await fetchAppDetail(indexed[1]);
+          try { detail = await fetchAppDetail(indexed[1]); } catch (_) {}
           episode = detail && detail.video_list && detail.video_list[Number(indexed[2]) - 1];
           exactId = episode && String(episode.vid || episode.video_id || "");
         }
       }
-      if (!/^\d+$/.test(exactId || "")) return { parse: 0, url: "", header: {}, error: "MISSING_EPISODE" };
+      if (!/^\d+$/.test(exactId || "")) {
+        const webIds = await fetchWebEpisodeIds(indexed[1]);
+        const webId = webIds[Number(indexed[2]) - 1];
+        if (webId) {
+          const webResult = await fetchWebFallbackPlay(indexed[1], webId);
+          if (webResult.url) return webResult;
+        }
+        return { parse: 0, url: "", header: {}, error: "MISSING_EPISODE" };
+      }
       return spider.play(flag, BASE_URL + "/player/" + indexed[1] + "/" + exactId, flags);
     }
     const vid = match[2];
@@ -2544,6 +2636,22 @@ Public License instead of this License.  But first, please read
           continue;
         }
         if (error.routesExhausted || ['BUSINESS_REJECTED', 'SECURITY_BLOCKED', 'MISSING_MODEL', 'EMPTY_RESPONSE', 'RESPONSE_NOT_UTF8', 'HTTP_403', 'HTTP_429'].includes(lastCode)) break;
+      }
+    }
+    if (!globalThis.__hongguoCancelled) {
+      const sid = seriesId || (match[1] && /^\d{10,}$/.test(match[1]) ? match[1] : '');
+      if (sid && /^\d{10,}$/.test(String(vid))) {
+        try {
+          const detailData = await fetchAppDetail(sid);
+          const index = (detailData?.video_list || []).findIndex(item => String(item?.vid || item?.video_id) === String(vid));
+          if (index >= 0) {
+            const webIds = await fetchWebEpisodeIds(sid);
+            if (webIds[index]) {
+              const webResult = await fetchWebFallbackPlay(sid, webIds[index]);
+              if (webResult.url) return webResult;
+            }
+          }
+        } catch (_) {}
       }
     }
     return { parse: 0, url: '', header: {}, error: globalThis.__hongguoCancelled ? 'CANCELLED' : lastCode === 'MEDIA_REJECTED' ? mediaFailure : lastCode, episodeId: vid, danmakuId };
