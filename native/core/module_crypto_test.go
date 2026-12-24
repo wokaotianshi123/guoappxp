@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"encoding/hex"
+	"testing"
+)
 
 func TestPKCS7PadUnpad(t *testing.T) {
 	cases := [][]byte{
@@ -73,5 +76,27 @@ func TestAesCbcRoundTripWithPadding(t *testing.T) {
 	}
 	if string(unpadded) != string(plain) {
 		t.Fatalf("往返不一致: %q != %q", unpadded, plain)
+	}
+}
+
+func TestHongguoAesCbcEncryptDoesNotAddPadding(t *testing.T) {
+	key := []byte("1234567890123456")
+	iv := []byte("6543210987654321")
+	plain := []byte("0123456789abcdef")
+	hongguo := &jsProvider{module: &jsModule{manifest: ModuleManifest{ID: "hongguo"}}}
+	got, err := hongguo.hostAESCBCEncrypt(key, iv, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(got) != "2f00fead3b34d371ddfd6069f54a73fe" {
+		t.Fatalf("红果模块 AES 密文 = %x", got)
+	}
+	other := &jsProvider{module: &jsModule{manifest: ModuleManifest{ID: "other"}}}
+	got, err = other.hostAESCBCEncrypt(key, iv, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(got) != "2f00fead3b34d371ddfd6069f54a73fed510b368d65033eb2fc9633c82faac28" {
+		t.Fatalf("其它模块 AES 密文 = %x", got)
 	}
 }

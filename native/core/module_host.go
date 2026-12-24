@@ -198,14 +198,15 @@ func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 			}
 			return bytesValue(data), nil
 		},
-		// aesCbcEncrypt / aesCbcDecrypt 按 PKCS#7 补齐到块长度。
+		// aesCbcEncrypt / aesCbcDecrypt 默认按 PKCS#7 补齐到块长度（红果模块例外，
+		// 它已在调用前自行补齐，见 hostAESCBCEncrypt）。
 		//
 		// 标准实现（Node 的 createCipheriv、Java 的 Cipher）默认就带填充，商店里的
 		// 模块也是按这个语义写的：明文长度不是 16 的倍数时直接交给它们，由底层补
 		// 填充；解密后再由模块自己去掉尾部填充。早期这里不做填充，cloudfront 这类
 		// 模块会直接报「AES 向量或数据长度无效」。
 		"aesCbcEncrypt": func(key, iv, data goja.Value) (goja.Value, error) {
-			out, err := aesCBCEncryptBytes(bytesOf(key), bytesOf(iv), bytesOf(data))
+			out, err := p.hostAESCBCEncrypt(bytesOf(key), bytesOf(iv), bytesOf(data))
 			if err != nil {
 				return nil, err
 			}
@@ -397,6 +398,21 @@ func moduleCBC(key, iv, data []byte) (cipher.Block, []byte, []byte, error) {
 		return nil, nil, nil, errors.New("AES 向量或数据长度无效")
 	}
 	return block, iv, data, nil
+}
+
+// 红果模块调用前已按 16 字节自行补齐，tang 的新宿主不再重复补块；
+// 这里只对红果模块沿用该语义，其它模块仍按 PKCS#7 自动填充。
+func (p *jsProvider) hostAESCBCEncrypt(key, iv, data []byte) ([]byte, error) {
+	if p.module == nil || p.module.manifest.ID != "hongguo" {
+		return aesCBCEncryptBytes(key, iv, data)
+	}
+	block, vector, plain, err := moduleCBC(key, iv, data)
+	if err != nil {
+		return nil, err
+	}
+	plain = append([]byte(nil), plain...)
+	cipher.NewCBCEncrypter(block, vector).CryptBlocks(plain, plain)
+	return plain, nil
 }
 
 func moduleGCM(key, nonce []byte) (cipher.AEAD, []byte, error) {

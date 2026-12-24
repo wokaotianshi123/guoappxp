@@ -86,24 +86,33 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
   }
 
   Future<void> _register() async {
+    if (!mounted) return;
     if (_error != null) setState(() => _error = null);
-    String error;
-    try {
-      var ready = true;
-      for (final site in widget.sources) {
-        ready =
-            await widget.repository.sourceDevices(site.id, register: true) &&
-            ready;
+    String? error;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        if (!mounted) return;
       }
-      if (ready) {
-        if (mounted) Navigator.pop(context, true);
-        return;
+      try {
+        var ready = true;
+        for (final site in widget.sources) {
+          ready =
+              await widget.repository.sourceDevices(site.id, register: true) &&
+              ready;
+        }
+        if (ready) {
+          if (mounted) Navigator.pop(context, true);
+          return;
+        }
+        error = '设备注册未完成，请重试';
+      } catch (failure) {
+        error = '$failure';
       }
-      error = '设备注册未完成，请重试';
-    } catch (failure) {
-      error = '$failure';
     }
-    if (mounted) setState(() => _error = error);
+    if (mounted) {
+      setState(() => _error = error ?? '设备注册未完成，请重试');
+    }
   }
 
   Future<void> _openProxy() async {

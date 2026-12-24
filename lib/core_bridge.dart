@@ -484,6 +484,8 @@ class NativeRepository extends AppRepository {
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;
   final _activeReads = <String, int>{};
+  final _inflightReads =
+      <String, ({String input, Future<Map<String, dynamic>> future})>{};
 
   void _adminPermission() {
     if (access != null && (access!.locked || !access!.profile.admin)) {
@@ -517,22 +519,42 @@ class NativeRepository extends AppRepository {
     await _call({'action': 'setIncognito', 'incognito': mode, 'clear': clear});
   }
 
+  static String _scopeHash(String value) {
+    var hash = 0x811c9dc5;
+    for (final unit in value.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return '${value.length}-${hash.toRadixString(16).padLeft(8, '0')}';
+  }
+
   Future<Map<String, dynamic>> _read(
     String scope,
     Map<String, dynamic> input, {
     bool ignoreSourceSwitch = false,
-  }) async {
+  }) {
+    final key = jsonEncode(input);
+    final inflight = _inflightReads[scope];
+    if (inflight != null && inflight.input == key) return inflight.future;
     final sequence = ++_readSequence;
     _activeReads[scope] = sequence;
-    try {
-      return await _call({
-        ...input,
-        'session': '$_readOwner:$scope',
-        'sequence': sequence,
-      }, ignoreSourceSwitch: ignoreSourceSwitch);
-    } finally {
-      if (_activeReads[scope] == sequence) _activeReads.remove(scope);
-    }
+    late final Future<Map<String, dynamic>> future;
+    future = () async {
+      try {
+        return await _call({
+          ...input,
+          'session': '$_readOwner:$scope',
+          'sequence': sequence,
+        }, ignoreSourceSwitch: ignoreSourceSwitch);
+      } finally {
+        if (_activeReads[scope] == sequence) _activeReads.remove(scope);
+        if (_inflightReads[scope]?.future == future) {
+          _inflightReads.remove(scope);
+        }
+      }
+    }();
+    _inflightReads[scope] = (input: key, future: future);
+    return future;
   }
 
   Future<void> _cancelReads(String prefix) async {
@@ -725,7 +747,7 @@ class NativeRepository extends AppRepository {
     _authorize(source);
     return CatalogPage.fromJson(
       await _read(
-        'recommendations-$source-$genre${lane.isEmpty ? '' : '-$lane'}',
+        'recommendations-$source-${_scopeHash('$genre\u0000$lane')}-${more || page > 1 ? 'more' : 'first'}',
         {
           'action': 'recommendations',
           'source': source,
@@ -1622,23 +1644,18 @@ class NativeRepository extends AppRepository {
     if (py != null && py.handles(source)) {
       return py.catalog(source, category, page, query: query, force: force);
     }
-    return CatalogPage.fromJson(
-      await _read(
-        switch ((query.isEmpty, lane.isEmpty)) {
-          (false, _) => 'catalog-$source-search',
-          (true, true) => 'catalog-$source',
-          (true, false) => 'catalog-$source-$lane',
-        },
-        {
-          'action': 'catalog',
-          'source': source,
-          'page': page,
-          'query': query,
-          'category': category,
-          'force': force,
-        },
-      ),
+    final result = await _read(
+      'catalog-$source-p$page-${_scopeHash('$lane\u0000$category\u0000$query')}',
+      {
+        'action': 'catalog',
+        'source': source,
+        'page': page,
+        'query': query,
+        'category': category,
+        'force': force,
+      },
     );
+    return CatalogPage.fromJson(result);
   }
 
   @override
