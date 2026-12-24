@@ -134,6 +134,7 @@ func (engine *nativeEngine) clearIncognitoMemory() {
 		}
 		for source := range engine.incognitoSources {
 			delete(engine.categoryOptions, source)
+			delete(engine.categoryVersions, source)
 			delete(engine.providerStates, source)
 		}
 		clear(engine.incognitoSources)

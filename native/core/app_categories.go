@@ -45,15 +45,17 @@ func ValidNativeCategory(source, category string) bool {
 func (engine *nativeEngine) nativeCategories(ctx context.Context, source string, force bool) ([]Category, error) {
 	source = canonicalProviderSource(source)
 	all := []Category{{Name: "全部"}}
+	d := engine.downloader
+	version := engine.categorySourceVersion(source)
 	engine.mu.Lock()
 	cached := append([]Category{}, engine.categoryOptions[source]...)
+	cachedVersion := engine.categoryVersions[source]
 	engine.mu.Unlock()
 	// 只缓存到「全部」也是有效结果（模块就只声明了一条「全部」），
 	// 不必每次进分类页都重新问一遍模块。
-	if len(cached) > 0 && !force {
+	if len(cached) > 0 && !force && (version == "" || cachedVersion == version) {
 		return cached, nil
 	}
-	d := engine.downloader
 	var categories []Category
 	var err error
 	if isCustomMaccmsSource(source) {
@@ -84,8 +86,23 @@ func (engine *nativeEngine) nativeCategories(ctx context.Context, source string,
 	// 模块只给了一条「全部」（商店里 maccmsweb 模板模块的 categories() 就是
 	// [{id:"", name:"全部"}]），过滤后只剩预置项。这不是错误：空分类走全站
 	// 列表本来就是可用状态，不该报「站源暂未返回内容分类」把站源显示成打不开。
-	engine.rememberCategories(source, all)
+	engine.rememberCategories(source, all, version)
 	return all, nil
+}
+
+func (engine *nativeEngine) categorySourceVersion(source string) string {
+	if engine.downloader == nil || !nativeModuleSource(source) {
+		return ""
+	}
+	provider, ok := engine.downloader.provider(source)
+	if !ok {
+		return ""
+	}
+	module, ok := provider.(*jsProvider)
+	if !ok {
+		return ""
+	}
+	return module.module.manifest.Version
 }
 
 // filterDeclaredCategories 去掉与预置「全部」重复、以及自身重复的分类项。
@@ -112,12 +129,24 @@ func filterDeclaredCategories(categories []Category) []Category {
 	return filtered
 }
 
-func (engine *nativeEngine) rememberCategories(source string, all []Category) {
+func (engine *nativeEngine) rememberCategories(
+	source string,
+	all []Category,
+	version string,
+) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 	if engine.categoryOptions == nil {
 		engine.categoryOptions = map[string][]Category{}
 	}
 	engine.categoryOptions[source] = all
+	if version == "" {
+		delete(engine.categoryVersions, source)
+	} else {
+		if engine.categoryVersions == nil {
+			engine.categoryVersions = map[string]string{}
+		}
+		engine.categoryVersions[source] = version
+	}
 	engine.writeCatalogDiskLocked()
 }

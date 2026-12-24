@@ -144,3 +144,96 @@ module.exports = {
 		t.Fatal("候选地址不能为空")
 	}
 }
+
+func TestNativeCategoriesInvalidatesCacheOnModuleVersionChange(t *testing.T) {
+	const source = "cacheversion"
+	dataDir := t.TempDir()
+	moduleDir := filepath.Join(dataDir, "modules", source)
+	if err := os.MkdirAll(moduleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"cacheversion","name":"缓存版本","version":"1.0.0","runtime":"js","api":1,"adult":false}`
+	code := `
+module.exports = {
+  categories() { return [{ id: "fresh", name: "新分类" }]; },
+  catalogPage() { return { items: [], hasMore: false }; },
+  detail() { return { drama: { sourceId: "x", title: "x" }, chapters: [] }; },
+  resolveMedia() { return { url: "https://example.invalid/a.m3u8" }; }
+};`
+	if err := os.WriteFile(filepath.Join(moduleDir, moduleManifest), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleDir, moduleEntry), []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	downloader := &Downloader{cfg: Config{dataDir: dataDir}}
+	downloader.loadModules()
+	t.Cleanup(func() {
+		Unregister(source)
+		loadedModules.Lock()
+		delete(loadedModules.ids, source)
+		loadedModules.Unlock()
+	})
+	engine := &nativeEngine{
+		downloader:     downloader,
+		directory:      dataDir,
+		cacheDirectory: t.TempDir(),
+	}
+	ids := func(items []Category) []string {
+		result := make([]string, 0, len(items))
+		for _, item := range items {
+			result = append(result, item.ID)
+		}
+		return result
+	}
+
+	first, err := engine.nativeCategories(context.Background(), source, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(first); len(got) != 2 || got[0] != "" || got[1] != "fresh" {
+		t.Fatalf("first categories = %v", got)
+	}
+	engine.mu.Lock()
+	version := engine.categoryVersions[source]
+	engine.mu.Unlock()
+	if version != "1.0.0" {
+		t.Fatalf("category version = %q", version)
+	}
+	reloaded := &nativeEngine{
+		downloader:     downloader,
+		directory:      dataDir,
+		cacheDirectory: engine.cacheDirectory,
+	}
+	reloaded.loadCatalogCache()
+	if reloaded.categoryVersions[source] != "1.0.0" {
+		t.Fatalf("persisted category version = %q", reloaded.categoryVersions[source])
+	}
+	if got := ids(reloaded.categoryOptions[source]); len(got) != 2 || got[1] != "fresh" {
+		t.Fatalf("persisted categories = %v", got)
+	}
+	engine.mu.Lock()
+	engine.categoryOptions[source] = []Category{{Name: "全部"}, {ID: "stale", Name: "旧分类"}}
+	engine.categoryVersions[source] = "0.9.0"
+	engine.mu.Unlock()
+
+	refetched, err := engine.nativeCategories(context.Background(), source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(refetched); len(got) != 2 || got[1] != "fresh" {
+		t.Fatalf("stale category cache was reused: %v", got)
+	}
+
+	engine.mu.Lock()
+	engine.categoryOptions[source] = []Category{{Name: "全部"}, {ID: "cached", Name: "缓存分类"}}
+	engine.categoryVersions[source] = "1.0.0"
+	engine.mu.Unlock()
+	cached, err := engine.nativeCategories(context.Background(), source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(cached); len(got) != 2 || got[1] != "cached" {
+		t.Fatalf("matching category cache was not used: %v", got)
+	}
+}

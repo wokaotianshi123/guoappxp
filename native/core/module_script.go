@@ -310,7 +310,10 @@ func (module *jsModule) validCategory(category string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleQuickTimeout)
 	defer cancel()
 	var valid bool
-	return p.call(ctx, "validCategory", &valid, category) == nil && valid
+	if err := p.call(ctx, "validCategory", &valid, category); err != nil {
+		return validCategoryIDShape(category)
+	}
+	return valid
 }
 
 // validCategoryIDShape 只做形态校验：排除缓存键分隔符、反斜杠与控制字符。

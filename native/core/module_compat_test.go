@@ -177,6 +177,30 @@ module.exports = {
 	}
 }
 
+func TestModuleValidCategoryRuntimeErrorFallsBackToShape(t *testing.T) {
+	directory := writeTestModule(t, `{
+		"id": "validcategoryerror", "name": "分类校验异常", "runtime": "js", "api": 1, "adult": false
+	}`, `
+module.exports = {
+  categories() { return [{ id: "27", name: "短剧" }]; },
+  validCategory() { throw new Error("busy"); },
+  catalogPage() { return { items: [], hasMore: false }; },
+  detail() { return { drama: { sourceId: "x", title: "x" }, chapters: [] }; },
+  resolveMedia() { return { url: "https://example.invalid/a.m3u8" }; }
+};`)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = module.provider(&moduleTestHost{state: map[string][]byte{}})
+	if !module.validCategory("27") {
+		t.Fatal("模块分类校验异常时应按分类形态放行")
+	}
+	if module.validCategory("a|b") {
+		t.Fatal("异常兜底仍应拒绝非法分类形态")
+	}
+}
+
 // TestProviderURLCandidatesKeepRaw 锁住候选地址兜底：镜像地址缺失时
 // RehostProviderURL 返回空串，候选列表不能因此变空。
 func TestProviderURLCandidatesKeepRaw(t *testing.T) {

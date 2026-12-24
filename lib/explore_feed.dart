@@ -27,6 +27,8 @@ class ExploreFeed extends ChangeNotifier {
   CatalogCategory _tab = CatalogCategory.all;
   DramaFeed? _feed;
   final _feeds = <String, DramaFeed>{};
+  final _lanes = <String, String>{};
+  int _laneSequence = 0;
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
   int _recommendRound = 1;
@@ -185,10 +187,7 @@ class ExploreFeed extends ChangeNotifier {
 
   String _lane(CatalogCategory tab) {
     if (tab.id == _tab.id) return '';
-    final tabs = this.tabs;
-    final index = tabs.indexWhere((item) => item.id == tab.id);
-    final current = tabs.indexWhere((item) => item.id == _tab.id);
-    return index < current ? 'behind' : 'ahead';
+    return _lanes.putIfAbsent(tab.id, () => 'cat-${_laneSequence++}');
   }
 
   void _feedChanged() {
@@ -279,6 +278,8 @@ class ExploreFeed extends ChangeNotifier {
       feed.dispose();
     }
     _feeds.clear();
+    _lanes.clear();
+    _laneSequence = 0;
     _rankings.clear();
     _feed = null;
   }

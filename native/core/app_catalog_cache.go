@@ -22,13 +22,14 @@ type nativeCatalogState struct {
 }
 
 type nativeCatalogDisk struct {
-	Version         int                                  `json:"version"`
-	Catalogs        map[string][]LibraryDrama            `json:"catalogs"`
-	States          map[string]nativeCatalogState        `json:"states"`
-	Categories      map[string][]Category                `json:"categories,omitempty"`
-	HongguoApp      json.RawMessage                      `json:"hongguoApp,omitempty"`
-	ProviderStates  map[string]json.RawMessage           `json:"providerStates,omitempty"`
-	Recommendations map[string]nativeRecommendationState `json:"recommendations,omitempty"`
+	Version          int                                  `json:"version"`
+	Catalogs         map[string][]LibraryDrama            `json:"catalogs"`
+	States           map[string]nativeCatalogState        `json:"states"`
+	Categories       map[string][]Category                `json:"categories,omitempty"`
+	CategoryVersions map[string]string                    `json:"categoryVersions,omitempty"`
+	HongguoApp       json.RawMessage                      `json:"hongguoApp,omitempty"`
+	ProviderStates   map[string]json.RawMessage           `json:"providerStates,omitempty"`
+	Recommendations  map[string]nativeRecommendationState `json:"recommendations,omitempty"`
 }
 
 func (engine *nativeEngine) commitProviderStateLocked(source string) {
@@ -127,6 +128,7 @@ func (engine *nativeEngine) loadCatalogCache() {
 			engine.catalogStates = disk.States
 		}
 		engine.categoryOptions = disk.Categories
+		engine.categoryVersions = disk.CategoryVersions
 		engine.recommendations = make(map[string]nativeRecommendationState)
 		for key, state := range disk.Recommendations {
 			source, genre, current := strings.Cut(key, "|recommendation:")
@@ -337,6 +339,7 @@ func (engine *nativeEngine) writeCatalogDiskLocked() error {
 	// 无痕站源的目录 / 分类 / 推荐 / 站源状态一律不落盘（#311）。
 	catalogs, states := engine.catalogs, engine.catalogStates
 	categories, recommendations := engine.categoryOptions, engine.recommendations
+	categoryVersions := engine.categoryVersions
 	if len(engine.incognitoSources) > 0 || engine.downloader.incognitoMode() != "off" {
 		catalogs = make(map[string][]LibraryDrama, len(engine.catalogs))
 		for key, value := range engine.catalogs {
@@ -362,8 +365,14 @@ func (engine *nativeEngine) writeCatalogDiskLocked() error {
 				recommendations[key] = value
 			}
 		}
+		categoryVersions = make(map[string]string, len(engine.categoryVersions))
+		for key, value := range engine.categoryVersions {
+			if !engine.skipDiskSourceLocked(key) {
+				categoryVersions[key] = value
+			}
+		}
 	}
-	body, err := json.Marshal(nativeCatalogDisk{Version: 3, Catalogs: catalogs, States: states, Categories: categories, Recommendations: recommendations})
+	body, err := json.Marshal(nativeCatalogDisk{Version: 3, Catalogs: catalogs, States: states, Categories: categories, CategoryVersions: categoryVersions, Recommendations: recommendations})
 	if err == nil && len(body) > nativeCatalogMaxBytes {
 		err = errNativeCatalogLimit
 	}
