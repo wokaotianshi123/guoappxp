@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -42,6 +43,14 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_service.checkUpdates());
+    });
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _script.dispose();
@@ -83,6 +92,36 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Future<void> _checkUpdates() async {
+    await _runValue<int>(() async {
+      final count = await _service.checkUpdates(force: true);
+      if (!mounted) return count;
+      if (count > 0) {
+        _toast('发现 $count 个可更新源');
+      } else if (_service.updateError.isNotEmpty) {
+        _toast('检查更新失败：${_service.updateError}');
+      } else {
+        _toast('没有发现可更新的源');
+      }
+      return count;
+    });
+  }
+
+  Future<void> _updateSource(JsSourceMeta meta) => _run(() async {
+    final result = await _service.applyUpdate(meta.id);
+    if (!result.success) {
+      _toast('更新失败：${result.error}');
+      return;
+    }
+    JsSourceGateway.instance.refreshSources();
+    widget.store.sourcesChanged();
+    _toast(
+      result.version.isEmpty
+          ? '已更新 ${result.name}'
+          : '已更新 ${result.name} 到 ${result.version}',
+    );
+  });
 
   Future<void> _activate(JsSourceMeta meta) => _run(() async {
     final ok = await _service.switchSource(meta.id);
@@ -420,7 +459,13 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
     );
     if (!mounted || url == null || url.isEmpty) return;
     // 第一步：只解析订阅，拿到可勾选的清单。
-    final fetch = await _runValue(() => _service.fetchSubscription(url));
+    final fetch = await _runValue(() async {
+      final fetch = await _service.fetchSubscription(url);
+      if (fetch.fromSubscription) {
+        await _service.rememberSubscription(url);
+      }
+      return fetch;
+    });
     if (!mounted || fetch == null) return;
     if (fetch.candidates.isEmpty) {
       _toast(fetch.error.isNotEmpty ? '导入失败：${fetch.error}' : '这个地址里没有可导入的脚本');
@@ -639,6 +684,8 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 24),
           children: [
+            if (_service.checkingUpdates)
+              const LinearProgressIndicator(minHeight: 2),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text(
@@ -652,10 +699,28 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Text(
-                '已导入脚本（${sources.length}）',
-                style: Theme.of(context).textTheme.titleSmall,
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  Text(
+                    '已导入脚本（${sources.length}）',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: _service.checkingUpdates ? null : _checkUpdates,
+                    icon: _service.checkingUpdates
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cloud_download_outlined),
+                    label: Text(
+                      _service.checkingUpdates ? '检查中' : '检查更新',
+                    ),
+                  ),
+                ],
               ),
             ),
             if (sources.isEmpty)
@@ -675,6 +740,8 @@ class _JsSandboxPageState extends State<JsSandboxPage> {
                         active: meta.id == active,
                         inUse: meta.sourceId == current,
                         enabled: widget.store.sourceEnabled(meta.sourceId),
+                        update: _service.updateOf(meta.id),
+                        onUpdate: () => _updateSource(meta),
                         onToggle: (value) => _toggle(meta, value),
                         onActivate: () => _activate(meta),
                         onExport: () => _exportOne(meta),
@@ -981,6 +1048,8 @@ class _SourceCard extends StatelessWidget {
     required this.active,
     required this.inUse,
     required this.enabled,
+    this.update,
+    this.onUpdate,
     required this.onToggle,
     required this.onActivate,
     required this.onExport,
@@ -997,6 +1066,8 @@ class _SourceCard extends StatelessWidget {
 
   /// 站源显示开关。关掉后脚本还在，只是不出现在站源菜单、搜索和追剧里。
   final bool enabled;
+  final SourceSubscriptionUpdate? update;
+  final VoidCallback? onUpdate;
   final ValueChanged<bool> onToggle;
   final VoidCallback onActivate;
   final VoidCallback onExport;
@@ -1135,6 +1206,14 @@ class _SourceCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (update != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    update!.label,
+                    style: TextStyle(color: colors.primary),
+                  ),
+                ),
               Divider(
                 height: 1,
                 indent: 18,
@@ -1177,6 +1256,15 @@ class _SourceCard extends StatelessWidget {
                         ),
                       ),
                     const Spacer(),
+                    if (update != null)
+                      FocusRing(
+                        radius: 20,
+                        child: FilledButton.tonalIcon(
+                          onPressed: onUpdate,
+                          icon: const Icon(Icons.cloud_download_outlined),
+                          label: const Text('更新'),
+                        ),
+                      ),
                     FocusRing(
                       radius: 20,
                       child: IconButton.filledTonal(

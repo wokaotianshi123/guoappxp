@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -35,7 +36,21 @@ class _PySandboxPageState extends State<PySandboxPage> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    _service.addListener(_onServiceChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_service.checkUpdates());
+    });
+  }
+
+  void _onServiceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _service.removeListener(_onServiceChanged);
     _name.dispose();
     _source.dispose();
     super.dispose();
@@ -73,6 +88,37 @@ class _PySandboxPageState extends State<PySandboxPage> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Future<void> _checkUpdates() async {
+    await _runValue<int>(() async {
+      final count = await _service.checkUpdates(force: true);
+      if (!mounted) return count;
+      if (count > 0) {
+        _toast('发现 $count 个可更新源');
+      } else if (_service.updateError.isNotEmpty) {
+        _toast('检查更新失败：${_service.updateError}');
+      } else {
+        _toast('没有发现可更新的源');
+      }
+      return count;
+    });
+  }
+
+  Future<void> _updateSource(PySourceMeta meta) => _run(() async {
+    final path = _service.pathOf(meta.id) ?? '';
+    final result = await _service.applyUpdate(meta.id);
+    if (!result.success) {
+      _toast('更新失败：${result.error}');
+      return;
+    }
+    if (path.isNotEmpty) await PyBridge.dispose(path);
+    _refresh();
+    _toast(
+      result.version.isEmpty
+          ? '已更新 ${result.name}'
+          : '已更新 ${result.name} 到 ${result.version}',
+    );
+  });
 
   Future<void> _activate(PySourceMeta meta) => _run(() async {
     if (!await _service.switchSource(meta.id)) {
@@ -269,7 +315,13 @@ class _PySandboxPageState extends State<PySandboxPage> {
     );
     if (!mounted || url == null || url.isEmpty) return;
     // 第一步：只解析订阅，拿到可勾选的清单。
-    final fetch = await _runValue(() => _service.fetchSubscription(url));
+    final fetch = await _runValue(() async {
+      final fetch = await _service.fetchSubscription(url);
+      if (fetch.fromSubscription) {
+        await _service.rememberSubscription(url);
+      }
+      return fetch;
+    });
     if (!mounted || fetch == null) return;
     if (fetch.candidates.isEmpty) {
       _toast(fetch.error.isNotEmpty ? '导入失败：${fetch.error}' : '这个地址里没有可导入的脚本');
@@ -484,7 +536,33 @@ class _PySandboxPageState extends State<PySandboxPage> {
       body: Column(
         children: [
           _runtimeBanner(),
-          if (_busy) const LinearProgressIndicator(minHeight: 2),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(
+              children: [
+                Text(
+                  '已导入 py 源（${_service.sources.length}）',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _service.checkingUpdates ? null : _checkUpdates,
+                  icon: _service.checkingUpdates
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_download_outlined),
+                  label: Text(
+                    _service.checkingUpdates ? '检查中' : '检查更新',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_busy || _service.checkingUpdates)
+            const LinearProgressIndicator(minHeight: 2),
           Expanded(child: _list()),
         ],
       ),
@@ -529,6 +607,8 @@ class _PySandboxPageState extends State<PySandboxPage> {
           meta: meta,
           active: active,
           enabled: enabled,
+          update: _service.updateOf(meta.id),
+          onUpdate: () => _updateSource(meta),
           onToggle: (value) => _toggle(meta, value),
           onActivate: () => _activate(meta),
           onExport: () => _exportOne(meta),
@@ -549,6 +629,8 @@ class _PySourceCard extends StatelessWidget {
     required this.meta,
     required this.active,
     required this.enabled,
+    this.update,
+    this.onUpdate,
     required this.onToggle,
     required this.onActivate,
     required this.onExport,
@@ -558,6 +640,8 @@ class _PySourceCard extends StatelessWidget {
   final PySourceMeta meta;
   final bool active;
   final bool enabled;
+  final SourceSubscriptionUpdate? update;
+  final VoidCallback? onUpdate;
   final ValueChanged<bool> onToggle;
   final VoidCallback onActivate;
   final VoidCallback onExport;
@@ -632,6 +716,14 @@ class _PySourceCard extends StatelessWidget {
               ],
             ),
           ),
+          if (update != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                update!.label,
+                style: TextStyle(color: colors.primary),
+              ),
+            ),
           Divider(
             height: 1,
             indent: 18,
@@ -663,6 +755,12 @@ class _PySourceCard extends StatelessWidget {
                     label: const Text('启用'),
                   ),
                 const Spacer(),
+                if (update != null)
+                  FilledButton.tonalIcon(
+                    onPressed: onUpdate,
+                    icon: const Icon(Icons.cloud_download_outlined),
+                    label: const Text('更新'),
+                  ),
                 IconButton(
                   onPressed: onExport,
                   icon: const Icon(Icons.save_alt_rounded),

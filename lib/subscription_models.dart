@@ -15,6 +15,7 @@ class SubscriptionCandidate {
     this.installedVersion = '',
     this.installed = false,
     this.hasUpdate = false,
+    this.installedId = '',
   });
 
   /// 清单里写的显示名，可能为空（裸地址写法）。
@@ -41,11 +42,18 @@ class SubscriptionCandidate {
   /// 相对已安装版本是否有更新（版本更高，或版本相同但内容不同）。
   final bool hasUpdate;
 
+  /// 探测脚本后确认命中的已安装源标识；没有命中时为空串。
+  ///
+  /// JS 源用脚本内的 meta.id，PY 源用文件名推导出的 id。更新检查用它把
+  /// 订阅条目和实际安装的源精确对应起来。
+  final String installedId;
+
   SubscriptionCandidate copyWith({
     String? version,
     String? installedVersion,
     bool? installed,
     bool? hasUpdate,
+    String? installedId,
   }) => SubscriptionCandidate(
     name: name,
     url: url,
@@ -55,6 +63,7 @@ class SubscriptionCandidate {
     installedVersion: installedVersion ?? this.installedVersion,
     installed: installed ?? this.installed,
     hasUpdate: hasUpdate ?? this.hasUpdate,
+    installedId: installedId ?? this.installedId,
   );
 
   /// 列表标题：没有名字时退回地址末段。
@@ -75,6 +84,61 @@ class SubscriptionCandidate {
     if (text.isEmpty) return '版本未标注';
     return text.startsWith('v') || text.startsWith('V') ? text : 'v$text';
   }
+}
+
+/// 一条源更新信息：由订阅里的候选脚本和本机已安装源比较得出。
+///
+/// 版本号可能为空：部分 PY 订阅源没有版本标注，此时只能根据内容变化
+/// 判断有更新，界面显示「可更新（版本未标注）」。
+class SourceSubscriptionUpdate {
+  const SourceSubscriptionUpdate({
+    required this.sourceId,
+    required this.name,
+    required this.currentVersion,
+    required this.version,
+    required this.url,
+    required this.subscriptionUrl,
+    this.fileName = '',
+  });
+
+  /// 已安装源的本地标识（不带 `js:` / `py:` 前缀）。
+  final String sourceId;
+  final String name;
+
+  /// 已安装版本，可能为空。
+  final String currentVersion;
+
+  /// 订阅里的候选版本，可能为空。
+  final String version;
+
+  /// 订阅条目的脚本下载地址。
+  final String url;
+
+  /// 产生这条更新的订阅地址，便于诊断和后续扩展。
+  final String subscriptionUrl;
+
+  /// 候选脚本的文件名。
+  final String fileName;
+
+  bool get hasVersion => version.trim().isNotEmpty;
+
+  /// 源管理卡片上的更新提示。
+  String get label =>
+      hasVersion ? '可更新到 $version' : '可更新（版本未标注）';
+}
+
+/// 点击更新后的结果。
+class SourceUpdateResult {
+  const SourceUpdateResult.ok({required this.name, required this.version})
+    : error = '';
+
+  const SourceUpdateResult.failed(this.error) : name = '', version = '';
+
+  final String name;
+  final String version;
+  final String error;
+
+  bool get success => error.isEmpty;
 }
 
 final _versionPattern = RegExp(

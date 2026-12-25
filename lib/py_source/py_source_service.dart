@@ -18,8 +18,11 @@ import '../subscription_models.dart'
         SubscriptionFetch,
         SubscriptionImportReport,
         SubscriptionProgress,
+        SourceSubscriptionUpdate,
+        SourceUpdateResult,
         isNewerVersion;
 import 'py_source_models.dart';
+import 'py_source_presets.dart';
 
 /// Python 数据源（TVBox `class Spider`）的安装、扫描与启用状态。
 ///
@@ -33,6 +36,7 @@ class PySourceService extends ChangeNotifier {
 
   static PySourceService? current;
   static const _activeSourceKey = 'py_source_active_id';
+  static const _subscriptionsKey = 'py_source_subscriptions';
   static const _dirName = 'py_sources';
 
   /// 随包内置的 py 源：`assets/py/<文件名>` → 首次启动时播种到 `py_sources/`。
@@ -60,11 +64,16 @@ class PySourceService extends ChangeNotifier {
   final Map<String, String> _scripts = {};
   final Map<String, String> _paths = {};
   final Map<String, ({Uint8List bytes, String fileName})> _probeCache = {};
+  final Map<String, SourceSubscriptionUpdate> _updates = {};
   String _activeSourceId = '';
   bool _initialized = false;
   bool _disposed = false;
   bool _busy = false;
   Future<void>? _initializing;
+  bool _checkingUpdates = false;
+  String _updateError = '';
+  DateTime? _updatesCheckedAt;
+  Future<int>? _pendingUpdateCheck;
 
   List<PySourceMeta> get sources => List.unmodifiable(_sources);
   String get activeSourceId => _activeSourceId;
@@ -84,6 +93,16 @@ class PySourceService extends ChangeNotifier {
 
   /// 脚本在磁盘上的绝对路径。py 宿主按路径加载蜘蛛，必须传这个而不是文件名。
   String? pathOf(String id) => _paths[id];
+
+  /// 最近一次检查到的源更新，key 是已安装源的本地标识。
+  Map<String, SourceSubscriptionUpdate> get updates =>
+      Map.unmodifiable(_updates);
+
+  SourceSubscriptionUpdate? updateOf(String sourceId) => _updates[sourceId];
+
+  bool get checkingUpdates => _checkingUpdates;
+
+  String get updateError => _updateError;
 
   Future<Directory> _root() async {
     final cached = _directory;
@@ -208,6 +227,7 @@ class PySourceService extends ChangeNotifier {
         if (source.id != meta.id) source,
       meta,
     ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _updates.remove(meta.id);
     return true;
   }
 
@@ -289,6 +309,7 @@ class PySourceService extends ChangeNotifier {
     await _removeFileOf(sourceId);
     _scripts.remove(sourceId);
     _paths.remove(sourceId);
+    _updates.remove(sourceId);
     _sources = [
       for (final source in _sources)
         if (source.id != sourceId) source,
@@ -307,6 +328,7 @@ class PySourceService extends ChangeNotifier {
   });
 
   Future<void> reload() => _withLoading(() async {
+    _updates.clear();
     await _scan();
     if (!_sources.any((source) => source.id == _activeSourceId)) {
       _activeSourceId = _sources.isEmpty ? '' : _sources.first.id;
@@ -326,6 +348,7 @@ class PySourceService extends ChangeNotifier {
     _sources = const [];
     _scripts.clear();
     _paths.clear();
+    _updates.clear();
     _activeSourceId = '';
     _preferences ??= await SharedPreferences.getInstance();
     await _preferences?.remove(_activeSourceKey);
@@ -388,8 +411,10 @@ class PySourceService extends ChangeNotifier {
   }
 
   Future<List<SubscriptionCandidate>> _probeCandidates(
-    List<SubscriptionCandidate> candidates,
-  ) async {
+    List<SubscriptionCandidate> candidates, {
+    bool refresh = false,
+    bool matchByName = false,
+  }) async {
     if (candidates.isEmpty) return candidates;
     const concurrency = 5;
     final result = List<SubscriptionCandidate>.of(candidates);
@@ -397,7 +422,11 @@ class PySourceService extends ChangeNotifier {
       final end = (start + concurrency).clamp(0, result.length);
       final probed = await Future.wait([
         for (var index = start; index < end; index++)
-          _probeCandidate(result[index]),
+          _probeCandidate(
+            result[index],
+            refresh: refresh,
+            matchByName: matchByName,
+          ),
       ]);
       for (var index = start; index < end; index++) {
         result[index] = probed[index - start];
@@ -407,12 +436,14 @@ class PySourceService extends ChangeNotifier {
   }
 
   Future<SubscriptionCandidate> _probeCandidate(
-    SubscriptionCandidate candidate,
-  ) async {
+    SubscriptionCandidate candidate, {
+    bool refresh = false,
+    bool matchByName = false,
+  }) async {
     final key = candidate.localPath.isNotEmpty
         ? candidate.localPath
         : candidate.url;
-    var loaded = _probeCache[key];
+    var loaded = refresh ? null : _probeCache[key];
     try {
       if (loaded == null) {
         if (candidate.localPath.isNotEmpty) {
@@ -453,6 +484,17 @@ class PySourceService extends ChangeNotifier {
           break;
         }
       }
+      if (installed == null && matchByName) {
+        final wanted = candidate.name.trim();
+        if (wanted.isNotEmpty) {
+          for (final source in _sources) {
+            if (source.name.trim() == wanted) {
+              installed = source;
+              break;
+            }
+          }
+        }
+      }
       final version = pyVersionFromScript(script);
       final installedVersion = installed?.version.trim() ?? '';
       var hasUpdate = false;
@@ -470,6 +512,7 @@ class PySourceService extends ChangeNotifier {
         installedVersion: installedVersion,
         installed: installed != null,
         hasUpdate: hasUpdate,
+        installedId: installed?.id ?? '',
       );
     } catch (_) {
       return candidate;
@@ -512,6 +555,321 @@ class PySourceService extends ChangeNotifier {
       fromSubscription: true,
     );
   }
+
+  Future<List<String>> _storedSubscriptions() async {
+    _preferences ??= await SharedPreferences.getInstance();
+    final raw = _preferences?.getString(_subscriptionsKey);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final item in decoded)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 记住用户填入的订阅地址，供以后检查源更新时使用。
+  ///
+  /// 内置订阅地址由 [kPresetPySubscriptions] 固定提供，不重复写入偏好。
+  Future<void> rememberSubscription(String url) async {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return;
+    }
+    if (kPresetPySubscriptions.any(
+      (preset) => preset.url.trim() == trimmed,
+    )) {
+      return;
+    }
+    final current = await _storedSubscriptions();
+    if (current.contains(trimmed)) return;
+    _preferences ??= await SharedPreferences.getInstance();
+    await _preferences?.setString(
+      _subscriptionsKey,
+      jsonEncode([...current, trimmed]),
+    );
+  }
+
+  /// 检查内置订阅和用户订阅里是否有已安装源的更新。
+  ///
+  /// [force] 为 false 时，5 分钟内重复打开页面不会再次访问网络。返回本次
+  /// 检查后仍可更新的源数量；网络失败记录在 [updateError] 中。
+  Future<int> checkUpdates({bool force = false}) {
+    final pending = _pendingUpdateCheck;
+    if (pending != null) return pending;
+    final checked = _updatesCheckedAt;
+    if (!force &&
+        checked != null &&
+        DateTime.now().difference(checked) < const Duration(minutes: 5)) {
+      return Future.value(_updates.length);
+    }
+    final future = _runUpdateCheck();
+    _pendingUpdateCheck = future;
+    return future.whenComplete(() {
+      if (identical(_pendingUpdateCheck, future)) {
+        _pendingUpdateCheck = null;
+      }
+    });
+  }
+
+  Future<int> _runUpdateCheck() async {
+    if (_disposed) return 0;
+    if (!_initialized) {
+      try {
+        await initialize();
+      } catch (error) {
+        _updateError = '$error';
+        if (!_disposed) notifyListeners();
+        return _updates.length;
+      }
+    }
+    _checkingUpdates = true;
+    _updateError = '';
+    if (!_disposed) notifyListeners();
+    try {
+      final next = <String, SourceSubscriptionUpdate>{};
+      var succeeded = 0;
+      var firstError = '';
+      if (_sources.isNotEmpty) {
+        final urls = <String>[];
+        for (final preset in kPresetPySubscriptions) {
+          final url = preset.url.trim();
+          if (url.isNotEmpty && !urls.contains(url)) urls.add(url);
+        }
+        for (final url in await _storedSubscriptions()) {
+          if (!urls.contains(url)) urls.add(url);
+        }
+        for (final subscription in urls) {
+          try {
+            final downloaded = await _download(
+              subscription,
+              2 * 1024 * 1024,
+            );
+            final text = utf8.decode(
+              downloaded.bytes,
+              allowMalformed: true,
+            );
+            final entries = parseSubscription(
+              text,
+              base: downloaded.uri,
+            );
+            if (entries.isEmpty) continue;
+            succeeded++;
+            final matches = <SubscriptionCandidate>[];
+            final seen = <String>{};
+            for (final entry in entries) {
+              final fileName = _subscriptionEntryFileName(entry.url);
+              final candidateName = _subscriptionCandidateName(
+                entry.name,
+                fileName,
+              );
+              if (candidateName == null) continue;
+              if (!seen.add('${entry.url}\u0000$candidateName')) continue;
+              matches.add(
+                SubscriptionCandidate(
+                  name: candidateName,
+                  url: entry.url,
+                  detail: _candidateDetail(entry.url),
+                ),
+              );
+            }
+            if (matches.isEmpty) continue;
+            final probed = await _probeCandidates(
+              matches,
+              refresh: true,
+              matchByName: true,
+            );
+            for (final candidate in probed) {
+              final id = candidate.installedId;
+              if (id.isEmpty) continue;
+              final installed = sourceById(id);
+              if (installed == null) continue;
+              final version = candidate.version.trim();
+              final installedVersion = installed.version.trim();
+              final bool offer;
+              if (version.isNotEmpty && installedVersion.isNotEmpty) {
+                offer = isNewerVersion(version, installedVersion);
+              } else if (version.isNotEmpty) {
+                offer = candidate.hasUpdate;
+              } else if (installedVersion.isEmpty) {
+                offer = candidate.hasUpdate;
+              } else {
+                offer = false;
+              }
+              if (!offer) continue;
+              final previous = next[id];
+              if (previous == null ||
+                  (version.isNotEmpty &&
+                      (previous.version.trim().isEmpty ||
+                          isNewerVersion(
+                            version,
+                            previous.version.trim(),
+                          )))) {
+                next[id] = SourceSubscriptionUpdate(
+                  sourceId: id,
+                  name: installed.name,
+                  currentVersion: installed.version,
+                  version: version,
+                  url: candidate.url,
+                  subscriptionUrl: subscription,
+                  fileName: _subscriptionEntryFileName(candidate.url),
+                );
+              }
+            }
+          } catch (error) {
+            if (firstError.isEmpty) firstError = '$error';
+          }
+        }
+      }
+      _updates
+        ..clear()
+        ..addAll(next);
+      _updatesCheckedAt = DateTime.now();
+      _updateError = succeeded == 0 && firstError.isNotEmpty
+          ? firstError
+          : '';
+      return _updates.length;
+    } catch (error) {
+      _updateError = '$error';
+      return _updates.length;
+    } finally {
+      _checkingUpdates = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// 判断订阅条目是否可能对应某个已安装 PY 源。
+  ///
+  /// 先按文件名/显示名精确筛选；内置 `cctv.py` / `wangpan.py` 在订阅里
+  /// 使用了别的文件名，额外用规范化名称做一次包含匹配，并让探测按显示名
+  /// 回退到内置源。
+  String? _subscriptionCandidateName(String entryName, String fileName) {
+    final trimmedName = entryName.trim();
+    final lowerFileName = fileName.toLowerCase();
+    for (final source in _sources) {
+      if (lowerFileName.isNotEmpty &&
+          source.fileName.toLowerCase() == lowerFileName) {
+        return trimmedName;
+      }
+      if (trimmedName.isNotEmpty && source.name.trim() == trimmedName) {
+        return trimmedName;
+      }
+    }
+    final candidateText = _normalizeSourceName(
+      '$trimmedName ${pyNameFromFileName(fileName)}',
+    );
+    if (candidateText.isEmpty) return null;
+    for (final source in _sources) {
+      if (!_isBundledSource(source)) continue;
+      final wanted = _normalizeSourceName(source.name);
+      if (wanted.isNotEmpty && candidateText.contains(wanted)) {
+        return source.name;
+      }
+    }
+    return null;
+  }
+
+  static bool _isBundledSource(PySourceMeta source) {
+    for (final bundled in _bundledSources) {
+      if (bundled.fileName == source.fileName) return true;
+    }
+    return false;
+  }
+
+  static String _normalizeSourceName(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp('[^a-z0-9\u4e00-\u9fff]+'), '');
+
+  static String _subscriptionEntryFileName(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.pathSegments.isEmpty) return '';
+    var name = uri.pathSegments.last;
+    if (name.isEmpty) return '';
+    if (!name.toLowerCase().endsWith('.py')) name = '$name.py';
+    return name;
+  }
+
+  /// 用订阅里的最新脚本覆盖已安装 PY 源，并保留原来的文件标识和本地文件名。
+  ///
+  /// 更新失败不会改动本地文件；成功后会清掉该源的更新提示。
+  Future<SourceUpdateResult> applyUpdate(String sourceId) =>
+      _withLoading(() async {
+        final update = _updates[sourceId];
+        if (update == null) {
+          return const SourceUpdateResult.failed('没有可用的更新信息');
+        }
+        final installed = sourceById(sourceId);
+        if (installed == null) {
+          _updates.remove(sourceId);
+          _changed();
+          return const SourceUpdateResult.failed('源已不存在');
+        }
+        if (installed.version.trim() != update.currentVersion.trim()) {
+          _updates.remove(sourceId);
+          _changed();
+          return const SourceUpdateResult.failed('源已发生变化，请重新检查更新');
+        }
+        try {
+          final downloaded = await _download(
+            update.url,
+            4 * 1024 * 1024,
+            timeout: const Duration(seconds: 12),
+            maxAttempts: 2,
+          );
+          final script = normalizePyScript(
+            utf8.decode(downloaded.bytes, allowMalformed: true),
+          );
+          final metaResult = pyMetaFromFileName(
+            installed.fileName,
+            script: script,
+          );
+          final meta = metaResult.meta;
+          if (meta == null) {
+            return const SourceUpdateResult.failed('更新脚本无法识别');
+          }
+          if (meta.id != installed.id) {
+            _updates.remove(sourceId);
+            _changed();
+            return const SourceUpdateResult.failed('更新脚本与当前源不匹配');
+          }
+          final installedVersion = installed.version.trim();
+          final candidateVersion = pyVersionFromScript(script);
+          if (candidateVersion.isNotEmpty &&
+              installedVersion.isNotEmpty &&
+              !isNewerVersion(candidateVersion, installedVersion)) {
+            _updates.remove(sourceId);
+            _changed();
+            return const SourceUpdateResult.failed('已经是最新版本');
+          }
+          if (candidateVersion.isEmpty && installedVersion.isNotEmpty) {
+            _updates.remove(sourceId);
+            _changed();
+            return const SourceUpdateResult.failed('更新脚本未标注版本，无法确认更新');
+          }
+          if (script.trim() == (_scripts[installed.id]?.trim() ?? '')) {
+            _updates.remove(sourceId);
+            _changed();
+            return const SourceUpdateResult.failed('已经是最新内容');
+          }
+          await _writeScript(installed.fileName, script, meta);
+          _updates.remove(installed.id);
+          _changed();
+          return SourceUpdateResult.ok(
+            name: meta.name,
+            version: candidateVersion,
+          );
+        } catch (error) {
+          return SourceUpdateResult.failed('$error');
+        }
+      });
 
   static String _candidateDetail(String url) {
     final uri = Uri.tryParse(url);
