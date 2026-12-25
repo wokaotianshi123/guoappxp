@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../local_store.dart';
@@ -132,20 +134,37 @@ class _ActorPageState extends State<ActorPage> {
         );
       }
       slivers.add(
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-          sliver: SliverGrid(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => _work(profile.works[index], colors),
-              childCount: profile.works.length,
-            ),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 18,
-              childAspectRatio: 0.58,
-            ),
-          ),
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            const horizontalPadding = 32.0;
+            final width = math.max(
+              120.0,
+              constraints.crossAxisExtent - horizontalPadding,
+            );
+            final (columns, spacing, runSpacing) = _workGridLayout(
+              context,
+              width,
+            );
+            final tileWidth = (width - (columns - 1) * spacing) / columns;
+            final scaler = MediaQuery.textScalerOf(context);
+            final captionHeight =
+                6 + scaler.scale(12) * 1.3 * 2 + scaler.scale(11) * 1.3;
+            return SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+              sliver: SliverGrid(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _work(profile.works[index], colors),
+                  childCount: profile.works.length,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: spacing,
+                  mainAxisSpacing: runSpacing,
+                  mainAxisExtent: tileWidth * 1.5 + captionHeight,
+                ),
+              ),
+            );
+          },
         ),
       );
       if (profile.works.isEmpty) {
@@ -282,13 +301,31 @@ class _ActorPageState extends State<ActorPage> {
     );
   }
 
+  /// 参演作品与发现页海报保持接近的卡片宽度，宽屏按可用宽度增加列数，
+  /// 避免固定 3 列时每张卡片被拉得过大。
+  (int, double, double) _workGridLayout(BuildContext context, double width) =>
+      switch (AppScope.formFactorOf(context)) {
+        FormFactor.phone => (3, 10.0, 18.0),
+        FormFactor.pad => ((width / 180).floor().clamp(4, 9), 18.0, 20.0),
+        FormFactor.window => (
+          math.max(2, ((width + 18) / 178).floor()).clamp(2, 8),
+          18.0,
+          20.0,
+        ),
+        FormFactor.television => (
+          ((width + 20) / 120).floor().clamp(3, 8),
+          20.0,
+          24.0,
+        ),
+      };
+
   Widget _work(Drama drama, ColorScheme colors) {
     return GestureDetector(
       onTap: () => _openWork(drama),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: DramaCover(drama: drama)),
+          AspectRatio(aspectRatio: 2 / 3, child: DramaCover(drama: drama)),
           const SizedBox(height: 6),
           Text(
             drama.title,

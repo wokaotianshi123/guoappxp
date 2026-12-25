@@ -5065,7 +5065,7 @@ function signPlaybackV5(base, values, bodyBytes, nowMs) {
     if (!resp) return Promise.resolve('');
     return typeof resp.text === 'function' ? resp.text() : Promise.resolve(resp.body || '');
   }
-  async function registerPlaybackDevice() {
+  async function registerPlaybackDeviceOnce(url) {
     ensureRuntime();
     const appVersionCode = signer.appVersionCode;
     const appVersionName = signer.appVersionName;
@@ -5091,7 +5091,7 @@ function signPlaybackV5(base, values, bodyBytes, nowMs) {
     const body = JSON.stringify({ magic_tag: 'ss_app_log', header, _gen_time: Date.now() });
     let resp;
     try {
-      resp = await globalThis.fetch(signer.deviceRegisterUrl + '?' + encodeQuery(query), {
+      resp = await globalThis.fetch(url + '?' + encodeQuery(query), {
         method: 'POST',
         headers: {
           'User-Agent': signer.appUserAgent,
@@ -5099,7 +5099,7 @@ function signPlaybackV5(base, values, bodyBytes, nowMs) {
           'Content-Type': 'application/json; charset=utf-8'
         },
         body,
-        timeoutMs: 15000
+        timeoutMs: 7000
       });
     } catch (error) {
       throw fail('红果播放设备注册失败：' + (error && error.message ? error.message : error), 'EMPTY_RESPONSE');
@@ -5115,6 +5115,23 @@ function signPlaybackV5(base, values, bodyBytes, nowMs) {
       throw fail('红果播放设备注册未返回设备号', 'EMPTY_RESPONSE');
     }
     return { deviceId, installId };
+  }
+  async function registerPlaybackDevice() {
+    const endpoints = [
+      signer.deviceRegisterUrl,
+      'https://log5-applog-lf.fqnovel.com/service/2/device_register/'
+    ];
+    let lastError;
+    for (let round = 0; round < 2; round++) {
+      for (const url of endpoints) {
+        try {
+          return await registerPlaybackDeviceOnce(url);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+    throw lastError || fail('红果播放设备注册失败', 'EMPTY_RESPONSE');
   }
   async function getPlaybackDevice() {
     if (globalThis.__hongguoPlaybackDevice) return globalThis.__hongguoPlaybackDevice;

@@ -62,6 +62,7 @@ class MusicCatalogService {
       MusicCatalogSort('new', '最新'),
     ],
     MusicPlatform.mg => const [MusicCatalogSort('recommend', '推荐')],
+    MusicPlatform.local => const [MusicCatalogSort('recommend', '推荐')],
   };
 
   String defaultSort(MusicPlatform source) => sortsFor(source).first.id;
@@ -79,6 +80,7 @@ class MusicCatalogService {
         MusicPlatform.tx => await _txPlaylists(page),
         MusicPlatform.kg => await _kgPlaylists(order, page),
         MusicPlatform.mg => await _mgPlaylists(page),
+        MusicPlatform.local => const [],
       };
     } on MusicCatalogFailure {
       rethrow;
@@ -95,6 +97,7 @@ class MusicCatalogService {
         MusicPlatform.tx => await _txBoards(),
         MusicPlatform.kg => await _kgBoards(),
         MusicPlatform.mg => await _mgBoards(),
+        MusicPlatform.local => const [],
       };
     } on MusicCatalogFailure {
       rethrow;
@@ -125,6 +128,7 @@ class MusicCatalogService {
           collection.kind == MusicCollectionKind.board
               ? await _mgBoardSongs(collection.id)
               : await _mgPlaylistSongs(collection.id),
+        MusicPlatform.local => const [],
       };
     } on MusicCatalogFailure {
       rethrow;

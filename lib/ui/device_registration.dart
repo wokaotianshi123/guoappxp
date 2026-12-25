@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core_bridge.dart';
@@ -77,38 +79,61 @@ class _RegistrationDialog extends StatefulWidget {
 }
 
 class _RegistrationDialogState extends State<_RegistrationDialog> {
+  static const _maxAttempts = 4;
+  static const _backoffs = [
+    Duration(milliseconds: 900),
+    Duration(milliseconds: 1800),
+    Duration(milliseconds: 3500),
+  ];
+
   String? _error;
+  int _attempt = 0;
+  bool _running = false;
 
   @override
   void initState() {
     super.initState();
-    _register();
+    unawaited(_register());
   }
 
   Future<void> _register() async {
-    if (!mounted) return;
-    if (_error != null) setState(() => _error = null);
+    if (!mounted || _running) return;
+    _running = true;
     String? error;
-    for (var attempt = 0; attempt < 2; attempt++) {
-      if (attempt > 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 1200));
+    try {
+      for (var attempt = 1; attempt <= _maxAttempts; attempt++) {
         if (!mounted) return;
-      }
-      try {
-        var ready = true;
-        for (final site in widget.sources) {
-          ready =
-              await widget.repository.sourceDevices(site.id, register: true) &&
-              ready;
+        if (attempt > 1) {
+          setState(() => _error = null);
+          await Future<void>.delayed(_backoffs[attempt - 2]);
+          if (!mounted) return;
         }
-        if (ready) {
-          if (mounted) Navigator.pop(context, true);
-          return;
+        setState(() {
+          _attempt = attempt;
+          _error = null;
+        });
+        try {
+          var ready = true;
+          for (final site in widget.sources) {
+            // 另一进程或后台请求可能已经注册成功，先查再注册，避免重复刷设备。
+            final registered = await widget.repository.sourceDevices(site.id)
+                .catchError((_) => false);
+            if (registered == true) continue;
+            ready =
+                await widget.repository.sourceDevices(site.id, register: true) &&
+                ready;
+          }
+          if (ready) {
+            if (mounted) Navigator.pop(context, true);
+            return;
+          }
+          error = '设备注册未完成，请重试';
+        } catch (failure) {
+          error = '$failure';
         }
-        error = '设备注册未完成，请重试';
-      } catch (failure) {
-        error = '$failure';
       }
+    } finally {
+      _running = false;
     }
     if (mounted) {
       setState(() => _error = error ?? '设备注册未完成，请重试');
@@ -118,6 +143,25 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
   Future<void> _openProxy() async {
     await openProxySettings(context, widget.store);
     if (mounted) await _register();
+  }
+
+  /// 注册失败时允许用户先进入应用，后台再补注册，避免网络异常把软件卡死。
+  Future<void> _skip() async {
+    final repository = widget.repository;
+    final sources = widget.sources;
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 5)).then((_) async {
+        for (final site in sources) {
+          try {
+            if (await repository.sourceDevices(site.id)) continue;
+            await repository.sourceDevices(site.id, register: true);
+          } catch (_) {
+            // 后台补注册失败不影响已经进入应用的用户，下次启动会再试。
+          }
+        }
+      }),
+    );
+    if (mounted) Navigator.pop(context, true);
   }
 
   @override
@@ -137,20 +181,32 @@ class _RegistrationDialogState extends State<_RegistrationDialog> {
                   ),
                   Flexible(
                     child: Text(
-                      '正在注册${widget.sources.map((site) => site.name).join('、')}的设备，完成后自动进入',
+                      '正在注册${widget.sources.map((site) => site.name).join('、')}的设备（第 $_attempt/$_maxAttempts 次尝试），完成后自动进入',
                     ),
                   ),
                 ],
               )
-            : Text('$error\n\n可以直接重试，或在网络设置中修改代理后重试。'),
+            : Text('$error\n\n已尝试 $_maxAttempts 次。可以直接重试，或在网络设置中修改代理后重试，也可以先进入应用（后台会继续尝试）。'),
         actions: error == null
-            ? null
+            ? [
+                TextButton(
+                  onPressed: _skip,
+                  child: const Text('跳过'),
+                ),
+              ]
             : [
                 FocusRing(
                   radius: 20,
                   child: TextButton(
                     onPressed: _openProxy,
                     child: const Text('网络设置'),
+                  ),
+                ),
+                FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    onPressed: _skip,
+                    child: const Text('跳过并进入'),
                   ),
                 ),
                 FocusRing(

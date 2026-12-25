@@ -7,6 +7,10 @@ const playbackUserAgent = "com.phoenix.read/" + appVersionCode + " (Linux; U; An
 const appUserAgent = "com.phoenix.read/" + appVersionCode + " (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)";
 const webUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Mobile/15E148 Safari/604.1";
 const deviceRegisterUrl = "https://log.snssdk.com/service/2/device_register/";
+const deviceRegisterUrls = [
+  deviceRegisterUrl,
+  "https://log5-applog-lf.fqnovel.com/service/2/device_register/",
+];
 const mediaReferer = "https://novel.snssdk.com/";
 const responseLimit = 20 * 1024 * 1024;
 const cencScheme = "hongguo-cenc://";
@@ -28,6 +32,8 @@ const danmakuMaxDurationMs = 24 * 60 * minuteMs;
 const defaultMaxPages = 50;
 const deviceRotations = 3;
 const registerPauseMs = 10 * minuteMs;
+const registerAttemptTimeoutMs = 10 * secondMs;
+const registerRetryDelaysMs = [300, 800, 1500];
 const helperRotatePauseMs = 5 * minuteMs;
 const appRequestTimeoutMs = 20 * secondMs;
 const playbackTimeoutMs = 45 * secondMs;
@@ -1372,7 +1378,7 @@ function appQuery(deviceId, installId) {
   };
 }
 
-function registerDevice() {
+function registerDeviceOnce(url, extraQuery) {
   const header = {
     display_name: "红果免费短剧", aid: 8662, app_version: appVersionName, version_code: Number(appVersionCode),
     manifest_version_code: Number(appVersionCode), update_version_code: Number(appVersionCode), channel: "update_64", package: "com.phoenix.read",
@@ -1388,15 +1394,18 @@ function registerDevice() {
   delete query.device_id;
   delete query.iid;
   query.req_id = uuidLike();
-  const ticket = host.reserve({ url: deviceRegisterUrl });
   query._rticket = String(Date.now());
+  if (extraQuery) {
+    for (const key of Object.keys(extraQuery)) query[key] = extraQuery[key];
+  }
+  const ticket = host.reserve({ url });
   const response = host.fetch({
-    method: "POST", url: deviceRegisterUrl + "?" + encodeQuery(query), body, ticket,
-    limit: 64 * 1024, timeoutMs: appRequestTimeoutMs, followRedirects: true, anyStatus: true,
+    method: "POST", url: url + "?" + encodeQuery(query), body, ticket,
+    limit: 64 * 1024, timeoutMs: registerAttemptTimeoutMs, followRedirects: true, anyStatus: true,
     headers: { "User-Agent": appUserAgent, Accept: "application/json", "Content-Type": "application/json; charset=utf-8" },
   });
   if (response.status >= 500) {
-    throw new Error("红果设备注册 HTTP " + response.status);
+    throw failure("红果设备注册 HTTP " + response.status, { retryable: true });
   }
   let result;
   try {
@@ -1405,7 +1414,10 @@ function registerDevice() {
     result = undefined;
   }
   if (result === undefined) {
-    throw failure("红果设备注册收到的不是接口数据（HTTP " + response.status + "）", { rejection: response.status !== 200 });
+    throw failure("红果设备注册收到的不是接口数据（HTTP " + response.status + "）", {
+      rejection: response.status !== 200,
+      retryable: true,
+    });
   }
   if (response.status !== 200) {
     throw failure("红果设备注册 HTTP " + response.status, { rejection: true });
@@ -1413,9 +1425,32 @@ function registerDevice() {
   const deviceId = mapString(result, "device_id_str", "device_id");
   const installId = mapString(result, "install_id_str", "install_id");
   if (!numericId(deviceId) || !numericId(installId) || deviceId === "0" || installId === "0") {
-    throw failure("红果设备注册未返回设备号", { rejection: true });
+    throw failure("红果设备注册未返回设备号", { rejection: true, retryable: true });
   }
   return { deviceId, installId };
+}
+
+/// 不同网络环境（运营商 DNS / 代理 / IPv6 / 临时限流）下单一注册域名可能超时，
+/// 轮换多个官方日志接入点与参数组合重试，每次都用全新的设备标识。
+function registerDevice() {
+  const attempts = [
+    { url: deviceRegisterUrls[0], extra: {} },
+    { url: deviceRegisterUrls[1], extra: {} },
+    { url: deviceRegisterUrls[0], extra: { tt_data: "a" } },
+    { url: deviceRegisterUrls[1], extra: { tt_data: "a" } },
+  ];
+  let lastError = null;
+  for (let attempt = 0; attempt < attempts.length; attempt++) {
+    if (attempt > 0) {
+      host.sleep(registerRetryDelaysMs[attempt - 1] || 1200);
+    }
+    try {
+      return registerDeviceOnce(attempts[attempt].url, attempts[attempt].extra);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("红果设备注册失败");
 }
 
 function ensureDevice(helper, rejected) {
@@ -1439,7 +1474,8 @@ function ensureDevice(helper, rejected) {
     try {
       registered = registerDevice();
     } catch (error) {
-      if (error.rejection) {
+      // 只有明确的业务拒绝才长时间暂停注册；网络抖动、超时、5xx 不应锁死 10 分钟。
+      if (error.rejection && !error.retryable) {
         host.cacheSet("registerPause", message(error), registerPauseMs);
       }
       throw error;
@@ -3722,12 +3758,15 @@ function devices(register) {
   if (register) {
     host.cacheSet("registerPause", null, 0);
     host.cacheSet("helperRotatePause", null, 0);
-    for (const helper of [false, true]) {
-      ensureDevice(helper, "");
+    ensureDevice(false, "");
+    try {
+      ensureDevice(true, "");
+    } catch (error) {
+      // 辅助设备只在播放失败轮换时按需注册，不能因为它失败阻断进入应用。
     }
   }
   const state = currentState();
-  return deviceOf(state, false)[2] && deviceOf(state, true)[2];
+  return deviceOf(state, false)[2];
 }
 
 function rankingIncomplete() {

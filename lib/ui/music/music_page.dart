@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core_bridge.dart';
 import '../../local_store.dart';
+import '../../music/music_local_files.dart';
 import '../../music/music_models.dart';
 import '../../music/music_player.dart';
 import '../../music/music_search.dart';
@@ -15,6 +16,7 @@ import '../widgets/status_view.dart';
 import 'music_actions.dart';
 import 'music_catalog_page.dart';
 import 'music_download_ui.dart';
+import 'music_files_page.dart';
 import 'music_player_page.dart';
 import 'music_sources_page.dart';
 import 'music_widgets.dart';
@@ -59,7 +61,11 @@ class MusicPage extends StatelessWidget {
             _MusicSearchTab(repository: repository, store: musicStore),
             MusicDiscoverTab(repository: repository, store: musicStore),
             MusicRankTab(repository: repository, store: musicStore),
-            _MusicPlaylistsTab(repository: repository, store: musicStore),
+            _MusicPlaylistsTab(
+              repository: repository,
+              store: musicStore,
+              localStore: store,
+            ),
           ],
         ),
         bottomNavigationBar: const _MusicMiniBar(),
@@ -310,12 +316,12 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-            itemCount: MusicPlatform.values.length + 1,
+            itemCount: MusicPlatform.onlineValues.length + 1,
             separatorBuilder: (_, _) => const SizedBox(width: 8),
             itemBuilder: (context, index) {
               final platform = index == 0
                   ? null
-                  : MusicPlatform.values[index - 1];
+                  : MusicPlatform.onlineValues[index - 1];
               return ChoiceChip(
                 label: Text(platform?.label ?? '全部'),
                 selected: platform == _platform,
@@ -423,14 +429,40 @@ class _MusicSearchTabState extends State<_MusicSearchTab>
 }
 
 class _MusicPlaylistsTab extends StatelessWidget {
-  const _MusicPlaylistsTab({required this.repository, required this.store});
+  const _MusicPlaylistsTab({
+    required this.repository,
+    required this.store,
+    required this.localStore,
+  });
   final AppRepository repository;
   final MusicStore store;
+  final LocalStore localStore;
 
   Future<void> _create(BuildContext context) async {
     final name = await _promptPlaylistName(context, title: '新建歌单');
     if (name == null || !context.mounted) return;
     await store.createPlaylist(name);
+  }
+
+  Future<void> _pickLocal(BuildContext context) async {
+    try {
+      final songs = await pickLocalMusicFiles();
+      if (songs.isEmpty) return;
+      final added = await store.addLocalSongs(songs);
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            added > 0 ? '已导入 $added 首本地音乐' : '所选音乐已经在列表中',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('导入失败：$error')),
+      );
+    }
   }
 
   Future<void> _rename(BuildContext context, MusicPlaylist playlist) async {
@@ -511,6 +543,30 @@ class _MusicPlaylistsTab extends StatelessWidget {
                   onPressed: () => unawaited(_create(context)),
                   icon: const Icon(Icons.add_rounded),
                   label: const Text('新建歌单'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => unawaited(_pickLocal(context)),
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: const Text('导入本地音乐'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MusicFilesPage(
+                        store: localStore,
+                        repository: repository,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.folder_open_outlined),
+                  label: const Text('已下载 / 本地文件'),
                 ),
               ],
             ),

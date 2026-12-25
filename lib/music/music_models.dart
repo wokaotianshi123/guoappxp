@@ -8,11 +8,15 @@ enum MusicPlatform {
   kg('kg', '酷狗'),
   tx('tx', 'QQ音乐'),
   wy('wy', '网易云'),
-  mg('mg', '咪咕');
+  mg('mg', '咪咕'),
+  local('local', '本地');
 
   const MusicPlatform(this.id, this.label);
   final String id;
   final String label;
+
+  /// 可联网搜索 / 取流的平台；[local] 只用于本地音频文件。
+  static const onlineValues = [kw, kg, tx, wy, mg];
 
   static MusicPlatform? byId(String? id) {
     for (final platform in values) {
@@ -157,6 +161,7 @@ class MusicSong {
     this.album = '',
     this.cover = '',
     this.durationMs = 0,
+    this.localPath,
     Map<String, dynamic>? musicInfo,
   }) : musicInfo = Map.unmodifiable(_musicInfoWithMeta(musicInfo));
 
@@ -168,11 +173,15 @@ class MusicSong {
   final String cover;
   final int durationMs;
 
+  /// 本地音频文件的绝对路径；仅 [MusicPlatform.local] 使用。
+  final String? localPath;
+
   /// 给落雪音源脚本的 musicInfo。平台字段名保持落雪生态里的约定。
   final Map<String, dynamic> musicInfo;
 
   String get id => '${platform.id}:$songId';
   String get durationLabel => formatMusicDuration(durationMs);
+  bool get isLocal => platform == MusicPlatform.local;
 
   MusicSong withCover(String value) => MusicSong(
     platform: platform,
@@ -182,6 +191,7 @@ class MusicSong {
     album: album,
     cover: value.isNotEmpty ? value : cover,
     durationMs: durationMs,
+    localPath: localPath,
     musicInfo: musicInfo,
   );
 
@@ -193,6 +203,7 @@ class MusicSong {
     'album': album,
     'cover': cover,
     'durationMs': durationMs,
+    if (localPath != null && localPath!.isNotEmpty) 'localPath': localPath,
     'musicInfo': musicInfo,
   };
 
@@ -204,6 +215,7 @@ class MusicSong {
     if (platform == null || songId.isEmpty) return null;
     final name = '${map['name'] ?? ''}'.trim();
     final info = map['musicInfo'];
+    final localPath = '${map['localPath'] ?? ''}'.trim();
     return MusicSong(
       platform: platform,
       songId: songId,
@@ -212,6 +224,7 @@ class MusicSong {
       album: '${map['album'] ?? ''}'.trim(),
       cover: '${map['cover'] ?? ''}'.trim(),
       durationMs: int.tryParse('${map['durationMs'] ?? 0}') ?? 0,
+      localPath: localPath.isEmpty ? null : localPath,
       musicInfo: info is Map ? Map<String, dynamic>.from(info) : null,
     );
   }

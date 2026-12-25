@@ -47,6 +47,7 @@ class MusicLyricService {
         MusicPlatform.tx => _qq(song),
         MusicPlatform.wy => _netease(song),
         MusicPlatform.mg => _migu(song),
+        MusicPlatform.local => '',
       };
 
   Future<String> _fetchMatched(MusicSong target) async {

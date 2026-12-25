@@ -373,7 +373,7 @@ class _PlatformSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _ChipRow(
     children: [
-      for (final platform in MusicPlatform.values)
+      for (final platform in MusicPlatform.onlineValues)
         ChoiceChip(
           label: Text(platform.label),
           selected: platform == selected,

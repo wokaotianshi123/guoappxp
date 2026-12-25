@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core_bridge.dart';
+import '../../local_store.dart';
 import '../../music/lx_music.dart';
 import '../../music/music_download.dart';
+import '../../music/music_local_files.dart';
 import '../../music/music_models.dart';
 import '../../music/music_store.dart';
+import '../settings/settings_page.dart';
+import '../settings/settings_sections.dart';
 import 'music_quality_ui.dart';
 import 'music_widgets.dart';
 
@@ -78,6 +82,7 @@ class MusicDownloadButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (song.isLocal) return const SizedBox.shrink();
     final manager = MusicDownloadManager.instance;
     return ListenableBuilder(
       listenable: manager,
@@ -123,6 +128,7 @@ Future<void> openMusicDownloadPicker(
   required AppRepository repository,
   required MusicStore store,
   required List<MusicSong> songs,
+  LocalStore? localStore,
 }) async {
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -130,6 +136,7 @@ Future<void> openMusicDownloadPicker(
         repository: repository,
         store: store,
         songs: songs,
+        localStore: localStore,
       ),
     ),
   );
@@ -143,11 +150,13 @@ class MusicDownloadPickerPage extends StatefulWidget {
     required this.repository,
     required this.store,
     required this.songs,
+    this.localStore,
   });
 
   final AppRepository repository;
   final MusicStore store;
   final List<MusicSong> songs;
+  final LocalStore? localStore;
 
   @override
   State<MusicDownloadPickerPage> createState() =>
@@ -160,10 +169,16 @@ class _MusicDownloadPickerPageState extends State<MusicDownloadPickerPage> {
   late String _quality;
   late final List<String> _qualityOptions;
   bool _started = false;
+  String _directory = '';
 
   @override
   void initState() {
     super.initState();
+    unawaited(
+      musicDownloadRoot(widget.repository).then((root) {
+        if (mounted) setState(() => _directory = '$root/music');
+      }).catchError((_) {}),
+    );
     final seen = <String>{};
     _songs = [
       for (final song in widget.songs)
@@ -270,21 +285,63 @@ class _MusicDownloadPickerPageState extends State<MusicDownloadPickerPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        '已选 ${_selected.length}/${_songs.length} 首 · 保存到下载目录的 music 文件夹',
-                        maxLines: 2,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colors.onSurfaceVariant,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '已选 ${_selected.length}/${_songs.length} 首',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                      ),
+                        TextButton(
+                          onPressed: _started ? null : _toggleAll,
+                          child: Text(_allSelected ? '取消全选' : '全选'),
+                        ),
+                      ],
                     ),
-                    TextButton(
-                      onPressed: _started ? null : _toggleAll,
-                      child: Text(_allSelected ? '取消全选' : '全选'),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _directory.isEmpty
+                                ? '保存到下载目录的 music 文件夹'
+                                : '保存到 $_directory',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        if (widget.localStore != null)
+                          TextButton(
+                            onPressed: () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SettingsPage(
+                                    store: widget.localStore!,
+                                    initialGroup: SettingsGroup.storage,
+                                  ),
+                                ),
+                              );
+                              if (!mounted) return;
+                              final root = await musicDownloadRoot(
+                                widget.repository,
+                              );
+                              if (mounted) {
+                                setState(() => _directory = '$root/music');
+                              }
+                            },
+                            child: const Text('更改目录'),
+                          ),
+                      ],
                     ),
                   ],
                 ),
@@ -470,6 +527,5 @@ class _DownloadStatus extends StatelessWidget {
           ),
         );
     }
-    return const SizedBox(width: 40);
   }
 }

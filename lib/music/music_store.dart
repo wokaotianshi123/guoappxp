@@ -18,12 +18,14 @@ class MusicStore extends ChangeNotifier {
   final void Function(SyncChange change)? onSyncChanged;
   final List<MusicPlaylist> _playlists = [];
   final List<MusicSong> _recent = [];
+  final List<MusicSong> _localSongs = [];
   final List<LxMusicSource> _lxSources = [];
   bool _ready = false;
 
   bool get ready => _ready;
   List<MusicPlaylist> get playlists => List.unmodifiable(_playlists);
   List<MusicSong> get recent => List.unmodifiable(_recent);
+  List<MusicSong> get localSongs => List.unmodifiable(_localSongs);
   List<LxMusicSource> get lxSources => List.unmodifiable(_lxSources);
 
   /// 听歌优先音质（128k / 320k / flac / flac24bit），在播放器和批量下载里
@@ -195,6 +197,9 @@ class MusicStore extends ChangeNotifier {
     _recent
       ..clear()
       ..addAll(_readSongs(_scope('music.recent')));
+    _localSongs
+      ..clear()
+      ..addAll(_readSongs(_scope('music.local')));
     _lxSources
       ..clear()
       ..addAll(_readSources());
@@ -276,6 +281,37 @@ class MusicStore extends ChangeNotifier {
     notifyListeners();
     await _write(_scope('music.recent'), const <Object?>[]);
     _sync(SyncChange.deferred);
+  }
+
+  Future<int> addLocalSongs(Iterable<MusicSong> songs) async {
+    var added = 0;
+    for (final song in songs) {
+      final path = song.localPath;
+      if (!song.isLocal || path == null || path.isEmpty) continue;
+      if (_localSongs.any((item) => item.localPath == path)) continue;
+      _localSongs.add(song);
+      added++;
+    }
+    if (added > 0) {
+      notifyListeners();
+      await _write(_scope('music.local'), [
+        for (final item in _localSongs) item.toJson(),
+      ]);
+      _sync(SyncChange.deferred);
+    }
+    return added;
+  }
+
+  Future<bool> removeLocalSong(String path) async {
+    final before = _localSongs.length;
+    _localSongs.removeWhere((item) => item.localPath == path);
+    if (_localSongs.length == before) return false;
+    notifyListeners();
+    await _write(_scope('music.local'), [
+      for (final item in _localSongs) item.toJson(),
+    ]);
+    _sync(SyncChange.deferred);
+    return true;
   }
 
   Future<void> saveLxSource(LxMusicSource source) async {

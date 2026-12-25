@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../local_store.dart';
+import '../../music/music_local_files.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -237,8 +238,24 @@ class _StorageViewState extends State<StorageView> {
             ),
             const Divider(indent: 16, endIndent: 16),
             SettingsTile(
+              title: '在文件管理器中打开',
+              subtitle: '查看或手动管理下载目录里的视频与音乐文件',
+              onTap: () async {
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                final opened = await revealInFileManager(directory);
+                if (opened || !mounted) return;
+                await copyToClipboard(directory);
+                messenger?.showSnackBar(
+                  SnackBar(content: Text('当前系统不支持直接打开，已复制路径：$directory')),
+                );
+              },
+            ),
+            const Divider(indent: 16, endIndent: 16),
+            SettingsTile(
               title: '更改并迁移目录',
-              subtitle: admin ? '下载会先暂停，复制成功后清理旧目录' : '需要管理员',
+              subtitle: admin
+                  ? '下载会先暂停，复制成功后清理旧目录'
+                  : '需要管理员',
               enabled: admin,
               onTap: _move,
             ),

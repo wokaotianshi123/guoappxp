@@ -47,6 +47,7 @@ class MusicSearchService {
         MusicPlatform.kw => await _kuwo(text, count),
         MusicPlatform.wy => await _netease(text, count),
         MusicPlatform.mg => await _migu(text, count),
+        MusicPlatform.local => const [],
       };
     } on MusicSearchFailure {
       rethrow;
@@ -61,7 +62,7 @@ class MusicSearchService {
     if (text.isEmpty) return const [];
     var failed = 0;
     final groups = await Future.wait(
-      MusicPlatform.values.map((platform) async {
+      MusicPlatform.onlineValues.map((platform) async {
         try {
           return await search(platform, text, limit: limit);
         } catch (_) {
@@ -70,7 +71,7 @@ class MusicSearchService {
         }
       }),
     );
-    if (failed == MusicPlatform.values.length) {
+    if (failed == MusicPlatform.onlineValues.length) {
       throw MusicSearchFailure('所有平台搜索失败');
     }
     return _interleave(groups);
@@ -91,6 +92,7 @@ class MusicSearchService {
         MusicPlatform.kw => await _kwPlaylists(text, count),
         MusicPlatform.wy => await _wyPlaylists(text, count),
         MusicPlatform.mg => await _mgPlaylists(text, count),
+        MusicPlatform.local => const [],
       };
     } on MusicSearchFailure {
       rethrow;
@@ -107,7 +109,7 @@ class MusicSearchService {
     if (text.isEmpty) return const [];
     var failed = 0;
     final groups = await Future.wait(
-      MusicPlatform.values.map((platform) async {
+      MusicPlatform.onlineValues.map((platform) async {
         try {
           return await searchPlaylists(platform, text, limit: limit);
         } catch (_) {
@@ -116,7 +118,7 @@ class MusicSearchService {
         }
       }),
     );
-    if (failed == MusicPlatform.values.length) {
+    if (failed == MusicPlatform.onlineValues.length) {
       throw MusicSearchFailure('所有平台歌单搜索失败');
     }
     return _interleave(groups);
@@ -371,6 +373,7 @@ class MusicSearchService {
         MusicPlatform.kg => await _kgHot(),
         MusicPlatform.tx => await _txHot(),
         MusicPlatform.mg => await _mgHot(),
+        MusicPlatform.local => const [],
       };
     } catch (_) {
       return const [];

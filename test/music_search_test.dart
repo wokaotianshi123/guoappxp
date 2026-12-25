@@ -381,14 +381,14 @@ lx.on('request', () => null);
   test('全部平台搜索按平台交错返回歌曲和歌单', () async {
     final service = _FakeAllPlatformSearchService();
     final songs = await service.searchAll('周杰伦', limit: 2);
-    expect(songs, hasLength(MusicPlatform.values.length * 2));
+    expect(songs, hasLength(MusicPlatform.onlineValues.length * 2));
     expect(songs.take(5).map((song) => song.platform).toSet(), {
-      for (final platform in MusicPlatform.values) platform,
+      for (final platform in MusicPlatform.onlineValues) platform,
     });
     final lists = await service.searchPlaylistsAll('周杰伦', limit: 2);
-    expect(lists, hasLength(MusicPlatform.values.length * 2));
+    expect(lists, hasLength(MusicPlatform.onlineValues.length * 2));
     expect(lists.take(5).map((item) => item.source).toSet(), {
-      for (final platform in MusicPlatform.values) platform,
+      for (final platform in MusicPlatform.onlineValues) platform,
     });
   });
 }

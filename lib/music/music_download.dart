@@ -6,10 +6,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../core_bridge.dart';
 import 'lx_music.dart';
+import 'music_local_files.dart';
 import 'music_models.dart';
 import 'music_store.dart';
 
@@ -249,12 +249,8 @@ class MusicDownloadManager extends ChangeNotifier {
     }
   }
 
-  Future<String> _downloadRoot(AppRepository repository) async {
-    final configured = (await repository.downloadDirectory()).trim();
-    if (configured.isNotEmpty) return configured;
-    final documents = await getApplicationDocumentsDirectory();
-    return p.join(documents.path, 'downloads');
-  }
+  Future<String> _downloadRoot(AppRepository repository) =>
+      musicDownloadRoot(repository);
 
   String _safeFilename(String value, {required String fallback}) {
     var name = value

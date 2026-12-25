@@ -228,6 +228,22 @@ class MusicPlayerSession extends ChangeNotifier {
       }
       final preferredSourceId = _sourceOverrideId;
       _sourceOverrideId = '';
+      final localPath = song.localPath;
+      if (song.isLocal && localPath != null && localPath.isNotEmpty) {
+        await player.open(
+          Media(Uri.file(localPath).toString()),
+          play: play ?? true,
+        );
+        if (generation != _generation) return;
+        loading = false;
+        ready = true;
+        _handledEnd = false;
+        currentSourceName = '本地文件';
+        currentSourceId = '';
+        notifyListeners();
+        unawaited(store.remember(song));
+        return;
+      }
       final resolution = await lx.resolveStream(
         sources: store.sourcesForPlayback(
           song.platform,
