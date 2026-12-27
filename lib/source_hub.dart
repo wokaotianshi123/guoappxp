@@ -247,6 +247,16 @@ const hubCollectionJsDir = 'js';
 const hubCollectionPyDir = 'py';
 const hubCollectionXbpqDir = 'xbpq';
 
+Set<String> hubSiteIdSnapshot(LocalStore store) => {
+  for (final site in SourceSite.allValues) site.id,
+  for (final site in SourceSite.jsValues) site.id,
+  for (final site in SourceSite.pyValues) site.id,
+  for (final site in store.customSources) site.id,
+};
+
+List<String> newHubSiteIds(Set<String> before, Set<String> after) =>
+    (after.difference(before).toList()..sort());
+
 /// 合集 zip 的导入汇总。
 class HubImportReport {
   const HubImportReport({
@@ -256,6 +266,7 @@ class HubImportReport {
     this.xbpq = 0,
     this.subscriptions = 0,
     this.failures = const [],
+    this.addedSiteIds = const [],
   });
 
   final int modules;
@@ -264,6 +275,7 @@ class HubImportReport {
   final int xbpq;
   final int subscriptions;
   final List<String> failures;
+  final List<String> addedSiteIds;
 
   int get total => modules + js + py + xbpq + subscriptions;
   bool get ok => failures.isEmpty;
@@ -508,14 +520,55 @@ bool _looksLikeModuleManifest(Uint8List bytes) {
 bool _looksLikeXbpqJson(Uint8List bytes) {
   try {
     final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
-    return decoded is Map &&
-        (decoded.containsKey('sites') ||
-            decoded.containsKey('sources') ||
-            decoded.containsKey('url') ||
-            decoded.containsKey('rule'));
+    if (decoded is! Map) return false;
+    if (decoded['format'] == 'guoapp-source-collection') return false;
+    if (decoded.containsKey('rule')) return true;
+    if (decoded.containsKey('sites')) {
+      final sites = decoded['sites'];
+      if (sites is List &&
+          sites.isNotEmpty &&
+          sites.every(
+            (item) => item is Map && item['api'] != null && item['url'] == null,
+          )) {
+        return false;
+      }
+      return true;
+    }
+    if (decoded['sources'] is List) {
+      final sources = decoded['sources'] as List;
+      return sources.any((item) => item is Map && item['rule'] != null);
+    }
+    return false;
   } catch (_) {
     return false;
   }
+}
+
+SourceHubKind? _scriptSubscriptionKind(String text, SourceHubKind? hint) {
+  if (hint == SourceHubKind.js) return SourceHubKind.js;
+  if (hint == SourceHubKind.py) return SourceHubKind.py;
+  try {
+    final decoded = jsonDecode(text);
+    if (decoded is Map) {
+      final url = decoded['url']?.toString().toLowerCase() ?? '';
+      if (url.endsWith('.py')) return SourceHubKind.py;
+      if (url.endsWith('.js')) return SourceHubKind.js;
+      final list = decoded['sources'];
+      if (list is List && list.isNotEmpty) {
+        var pyCount = 0, jsCount = 0;
+        for (final item in list) {
+          final u = item is Map
+              ? item['url']?.toString().toLowerCase() ?? ''
+              : '';
+          if (u.endsWith('.py')) pyCount++;
+          if (u.endsWith('.js')) jsCount++;
+        }
+        if (pyCount > 0 && pyCount >= jsCount) return SourceHubKind.py;
+        if (jsCount > 0) return SourceHubKind.js;
+      }
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// 按类型安装已摊平的文件；本地加载与合集恢复共用同一条链路。
@@ -532,6 +585,7 @@ Future<HubImportReport> _installCollected({
 }) async {
   var modules = 0, jsCount = 0, pyCount = 0, xbpq = 0;
   final failures = <String>[];
+  final beforeSites = hubSiteIdSnapshot(store);
   final tempDir = await getTemporaryDirectory();
   final staging = Directory(
     p.join(tempDir.path, 'source-hub-${DateTime.now().microsecondsSinceEpoch}'),
@@ -544,11 +598,27 @@ Future<HubImportReport> _installCollected({
         try {
           if (clearBeforeImport) await repository.resetCustomSources();
           final result = await repository.importCustomSources(content);
-          final count =
-              (result['added'] as List? ?? const []).length +
-              (result['updated'] as List? ?? const []).length;
+          final addedList = result['added'] as List? ?? const [];
+          final updatedList = result['updated'] as List? ?? const [];
+          final failedList = [
+            for (final item in (result['failed'] as List? ?? const [])) '$item',
+          ];
+          final skippedList = [
+            for (final item in (result['skipped'] as List? ?? const []))
+              '$item',
+          ];
           await store.syncCustomSources(await repository.customSources());
-          xbpq += count > 0 ? count : 1;
+          xbpq += addedList.length + updatedList.length;
+          if (failedList.isNotEmpty) {
+            failures.add('XBPQ 失败：${failedList.join('；')}');
+          }
+          if (addedList.isEmpty && updatedList.isEmpty) {
+            failures.add(
+              skippedList.isNotEmpty
+                  ? 'XBPQ 未导入新站源：${skippedList.take(5).join('；')}'
+                  : 'XBPQ 配置未识别到可导入的站点规则',
+            );
+          }
         } catch (failure) {
           failures.add('XBPQ：$failure');
         }
@@ -566,6 +636,9 @@ Future<HubImportReport> _installCollected({
       }
       try {
         final prepared = await repository.prepareModules(files: paths);
+        if (prepared.isEmpty) {
+          failures.add('模块包：压缩包内未识别到可安装的模块');
+        }
         for (final item in prepared) {
           if (!item.ok) {
             failures.add('模块 ${item.displayName}：${item.error}');
@@ -653,12 +726,16 @@ Future<HubImportReport> _installCollected({
       if (await staging.exists()) await staging.delete(recursive: true);
     } catch (_) {}
   }
+  JsSourceGateway.instance.refreshSources();
+  PySourceGateway.instance.refreshSources();
+  store.sourcesChanged();
   return HubImportReport(
     modules: modules,
     js: jsCount,
     py: pyCount,
     xbpq: xbpq,
     failures: failures,
+    addedSiteIds: newHubSiteIds(beforeSites, hubSiteIdSnapshot(store)),
   );
 }
 
@@ -680,15 +757,11 @@ LocalZipRoute classifyLocalZipRoute(Archive archive, SourceHubKind? hint) {
             !p.posix.basename(entry.key).startsWith('._');
       }).toList();
 
-  final buckets = <String>{
-    for (final entry in entries) _archiveBucketOf(entry.key),
-  }..remove('');
-  if (buckets.isNotEmpty) return LocalZipRoute.collection;
-
   var hasModuleManifest = false;
   var hasNestedModuleZip = false;
   var hasJs = false;
   var hasPy = false;
+  var hasXbpq = false;
   for (final entry in entries) {
     final lower = entry.key.toLowerCase();
     if (lower.endsWith('.js')) hasJs = true;
@@ -701,8 +774,23 @@ LocalZipRoute classifyLocalZipRoute(Archive archive, SourceHubKind? hint) {
     if (lower.endsWith('.zip') && _looksLikeModuleArchive(bytes)) {
       hasNestedModuleZip = true;
     }
+    final isRootOrXbpqDir =
+        !entry.key.contains('/') ||
+        _archiveBucketOf(entry.key) == hubCollectionXbpqDir;
+    if (isRootOrXbpqDir &&
+        lower.endsWith('.json') &&
+        _looksLikeXbpqJson(bytes)) {
+      hasXbpq = true;
+    }
   }
-  if (hasModuleManifest || hasNestedModuleZip) return LocalZipRoute.module;
+  if (hasModuleManifest) return LocalZipRoute.module;
+
+  final buckets = <String>{
+    for (final entry in entries) _archiveBucketOf(entry.key),
+  }..remove('');
+  if (buckets.isNotEmpty) return LocalZipRoute.collection;
+
+  if (hasNestedModuleZip || hasXbpq) return LocalZipRoute.collection;
   if (hint == SourceHubKind.py && hasPy) return LocalZipRoute.pyZip;
   if (hint == SourceHubKind.js && hasJs) return LocalZipRoute.jsZip;
   if (hasPy && !hasJs) return LocalZipRoute.pyZip;
@@ -723,6 +811,7 @@ Future<HubImportReport> importLocalSourceFile(
     p.basename(file.path),
     bytes,
     hint: hint,
+    sourcePath: file.path,
     repository: repository,
     store: store,
     js: js,
@@ -730,10 +819,66 @@ Future<HubImportReport> importLocalSourceFile(
   );
 }
 
+Future<HubImportReport> _importLocalScriptJson(
+  SourceHubKind kind,
+  String text, {
+  required String fileName,
+  String? sourcePath,
+  required LocalStore store,
+  JsSourceService? js,
+  PySourceService? py,
+}) async {
+  final beforeSites = hubSiteIdSnapshot(store);
+  var count = 0;
+  final failures = <String>[];
+  if (kind == SourceHubKind.py) {
+    final service = py ?? PySourceService.current;
+    if (service == null) {
+      return const HubImportReport(failures: ['PY 沙箱未启动，PY 源没有导入']);
+    }
+    final result = await service.importLocalSubscription(
+      text,
+      configPath: sourcePath,
+    );
+    count = result.imported.length;
+    failures.addAll(result.failed);
+    if (result.imported.isEmpty && result.error.isNotEmpty) {
+      failures.add('PY $fileName：${result.error}');
+    }
+  } else {
+    final service = js ?? JsSourceService.current;
+    if (service == null) {
+      return const HubImportReport(failures: ['JS 沙箱未启动，JS 源没有导入']);
+    }
+    final result = await service.importLocalSubscription(
+      text,
+      configPath: sourcePath,
+    );
+    count = result.imported.length;
+    failures.addAll(result.failed);
+    if (result.imported.isEmpty && result.error.isNotEmpty) {
+      failures.add('JS $fileName：${result.error}');
+    }
+  }
+  if (count == 0 && failures.isEmpty) {
+    failures.add('$fileName：没有导入任何新源');
+  }
+  JsSourceGateway.instance.refreshSources();
+  PySourceGateway.instance.refreshSources();
+  store.sourcesChanged();
+  return HubImportReport(
+    js: kind == SourceHubKind.js ? count : 0,
+    py: kind == SourceHubKind.py ? count : 0,
+    failures: failures,
+    addedSiteIds: newHubSiteIds(beforeSites, hubSiteIdSnapshot(store)),
+  );
+}
+
 Future<HubImportReport> importLocalSourceData(
   String fileName,
   Uint8List bytes, {
   SourceHubKind? hint,
+  String? sourcePath,
   required AppRepository repository,
   required LocalStore store,
   JsSourceService? js,
@@ -758,7 +903,22 @@ Future<HubImportReport> importLocalSourceData(
   );
 
   if (lower.endsWith('.json')) {
-    return run(xbpqFiles: [utf8.decode(bytes, allowMalformed: true)]);
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (!_looksLikeXbpqJson(bytes)) {
+      final scriptKind = _scriptSubscriptionKind(text, hint);
+      if (scriptKind != null) {
+        return _importLocalScriptJson(
+          scriptKind,
+          text,
+          fileName: fileName,
+          sourcePath: sourcePath,
+          store: store,
+          js: js,
+          py: py,
+        );
+      }
+    }
+    return run(xbpqFiles: [text]);
   }
   if (lower.endsWith('.js')) {
     return run(jsFiles: [(name: fileName, bytes: bytes)]);
@@ -784,32 +944,10 @@ Future<HubImportReport> importLocalSourceData(
       );
     }
     if (route == LocalZipRoute.jsZip) {
-      final service = js ?? JsSourceService.current;
-      if (service == null) {
-        return const HubImportReport(failures: ['JS 沙箱未启动，JS 源没有导入']);
-      }
-      final result = await service.importZip(bytes);
-      final failures = [...result.failed];
-      if (result.imported.isEmpty &&
-          failures.isEmpty &&
-          result.error.isNotEmpty) {
-        failures.add('JS $fileName：${result.error}');
-      }
-      return HubImportReport(js: result.imported.length, failures: failures);
+      return run(jsFiles: [(name: fileName, bytes: bytes)]);
     }
     if (route == LocalZipRoute.pyZip) {
-      final service = py ?? PySourceService.current;
-      if (service == null) {
-        return const HubImportReport(failures: ['PY 沙箱未启动，PY 源没有导入']);
-      }
-      final result = await service.importZip(bytes);
-      final failures = [...result.failed];
-      if (result.imported.isEmpty &&
-          failures.isEmpty &&
-          result.error.isNotEmpty) {
-        failures.add('PY $fileName：${result.error}');
-      }
-      return HubImportReport(py: result.imported.length, failures: failures);
+      return run(pyFiles: [(name: fileName, bytes: bytes)]);
     }
     return run(moduleFiles: [(name: fileName, bytes: bytes)]);
   }
@@ -902,11 +1040,15 @@ class LocalSourceFile {
           return (kind: SourceHubKind.module, folder: 'module');
         }
       case 'js':
-        if (lower.endsWith('.js') || lower.endsWith('.zip')) {
+        if (lower.endsWith('.js') ||
+            lower.endsWith('.zip') ||
+            lower.endsWith('.json')) {
           return (kind: SourceHubKind.js, folder: 'js');
         }
       case 'py':
-        if (lower.endsWith('.py') || lower.endsWith('.zip')) {
+        if (lower.endsWith('.py') ||
+            lower.endsWith('.zip') ||
+            lower.endsWith('.json')) {
           return (kind: SourceHubKind.py, folder: 'py');
         }
       case 'xbpq':
@@ -1230,39 +1372,22 @@ Future<String> importHubUrl(
         failures.add('${entry.name}：$failure');
       }
     }
+    store.sourcesChanged();
     return '仓库已启用，已导入 $count 个模块${failures.isEmpty ? '' : '；失败：${failures.join('；')}'}';
   }
   if (isZip) {
     final bytes = await downloadHubBytes(trimmed);
-    final report = await importSourceCollection(
+    final segments = Uri.tryParse(trimmed)?.pathSegments ?? const <String>[];
+    final uriName = segments.isEmpty ? '' : segments.last;
+    final report = await importLocalSourceData(
+      uriName.toLowerCase().endsWith('.zip') ? uriName : 'package.zip',
       bytes,
+      hint: kind,
       repository: repository,
       store: store,
       js: js,
       py: py,
     );
-    if (report.total == 0 && report.failures.isEmpty) {
-      // 纯模块包 / 模块合集包没有 manifest 目录结构时，直接走核心导入。
-      final prepared = await repository.prepareModules(urls: [trimmed]);
-      var installed = 0;
-      final failures = <String>[];
-      for (final item in prepared) {
-        if (!item.ok) {
-          failures.add('${item.displayName}：${item.error}');
-          continue;
-        }
-        try {
-          await applyModuleInstall(repository, store, item.module!);
-          installed++;
-        } catch (failure) {
-          failures.add('${item.module!.name}：$failure');
-        }
-      }
-      if (installed == 0 && failures.isEmpty) {
-        return '压缩包里没有识别到可安装的源';
-      }
-      return '已导入 $installed 个模块${failures.isEmpty ? '' : '；失败：${failures.join('；')}'}';
-    }
     return report.summary;
   }
   switch (kind) {

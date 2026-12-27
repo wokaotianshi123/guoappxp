@@ -12,6 +12,7 @@ import '../../py_source/py_source_service.dart';
 import '../../source_hub.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
+import '../settings/source_group_choice.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import 'hub_widgets.dart';
@@ -115,7 +116,16 @@ class _LocalHubTabState extends State<LocalHubTab> {
             js: _js,
             py: _py,
           );
+    if (!mounted) return;
     hubToast(context, report.summary);
+    if (report.addedSiteIds.isNotEmpty) {
+      await chooseImportGroup(
+        context,
+        widget.store,
+        report.addedSiteIds,
+        title: '导入后设置分组',
+      );
+    }
   });
 
   Future<HubImportReport> _installSafFile(LocalSourceFile file) async {
@@ -161,6 +171,7 @@ class _LocalHubTabState extends State<LocalHubTab> {
     );
     if (picked.isEmpty) return;
     final reports = <HubImportReport>[];
+    final addedSiteIds = <String>{};
     final failures = <String>[];
     for (final item in picked) {
       final name = item.name;
@@ -176,36 +187,45 @@ class _LocalHubTabState extends State<LocalHubTab> {
       final path = item.path;
       try {
         final hint = _hintOf(path ?? '', name);
-        reports.add(
-          path != null
-              ? await importLocalSourceFile(
-                  File(path),
-                  hint: hint,
-                  repository: _repository,
-                  store: widget.store,
-                  js: _js,
-                  py: _py,
-                )
-              : await importLocalSourceData(
-                  name,
-                  await item.readAsBytes(),
-                  hint: hint,
-                  repository: _repository,
-                  store: widget.store,
-                  js: _js,
-                  py: _py,
-                ),
-        );
+        final report = path != null
+            ? await importLocalSourceFile(
+                File(path),
+                hint: hint,
+                repository: _repository,
+                store: widget.store,
+                js: _js,
+                py: _py,
+              )
+            : await importLocalSourceData(
+                name,
+                await item.readAsBytes(),
+                hint: hint,
+                repository: _repository,
+                store: widget.store,
+                js: _js,
+                py: _py,
+              );
+        reports.add(report);
+        addedSiteIds.addAll(report.addedSiteIds);
       } catch (failure) {
         failures.add('$name：$failure');
       }
     }
+    if (!mounted) return;
     final summary = <String>[
       for (final report in reports)
         if (report.total > 0 || report.failures.isNotEmpty) report.summary,
       ...failures,
     ];
     hubToast(context, summary.isEmpty ? '没有可安装的源文件' : summary.join('；'));
+    if (addedSiteIds.isNotEmpty) {
+      await chooseImportGroup(
+        context,
+        widget.store,
+        addedSiteIds.toList(),
+        title: '导入后设置分组',
+      );
+    }
   });
 
   Future<void> _copyPath(String path) async {

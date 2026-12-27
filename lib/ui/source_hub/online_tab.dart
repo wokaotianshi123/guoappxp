@@ -17,6 +17,7 @@ import '../settings/custom_sources_view.dart';
 import '../settings/js_sandbox_page.dart';
 import '../settings/py_sandbox_page.dart';
 import '../settings/settings_rows.dart';
+import '../settings/source_group_choice.dart';
 import '../settings/subscription_picker_dialog.dart';
 import '../shell/app_shell.dart';
 import '../widgets/group_card.dart';
@@ -124,31 +125,60 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     }
   }
 
+  Future<void> _runWithGroupPrompt(
+    Future<String> Function() action, {
+    String prefix = '',
+  }) async {
+    final before = hubSiteIdSnapshot(widget.store);
+    final message = await action();
+    if (!mounted) return;
+    widget.store.sourcesChanged();
+    hubToast(context, '$prefix$message');
+    final added = newHubSiteIds(before, hubSiteIdSnapshot(widget.store));
+    if (added.isNotEmpty) {
+      await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
+    }
+  }
+
   Future<void> _importPreset(HubPreset preset) => _run(() async {
     switch (preset.kind) {
       case SourceHubKind.xbpq:
-        final message = await importXbpqHubSubscription(
-          preset.url,
-          repository: _repository,
-          store: widget.store,
+        await _runWithGroupPrompt(
+          () => importXbpqHubSubscription(
+            preset.url,
+            repository: _repository,
+            store: widget.store,
+          ),
+          prefix: '${preset.name}：',
         );
-        hubToast(context, '${preset.name}：$message');
       case SourceHubKind.subscription:
+        final before = hubSiteIdSnapshot(widget.store);
         final result = await _repository.tvboxSubscribe(preset.url);
         widget.store.sourcesChanged();
         final count = (result['supportedCount'] as num?)?.toInt() ?? 0;
+        if (!mounted) return;
         hubToast(context, '${preset.name} 已导入，支持 $count 个站源');
+        final added = newHubSiteIds(before, hubSiteIdSnapshot(widget.store));
+        if (added.isNotEmpty) {
+          await chooseImportGroup(
+            context,
+            widget.store,
+            added,
+            title: '导入后设置分组',
+          );
+        }
       case SourceHubKind.module:
-        final message = await importHubUrl(
-          SourceHubKind.module,
-          preset.url,
-          repository: _repository,
-          store: widget.store,
-          js: _jsService,
-          py: _pyService,
-          onPickModules: (entries) => pickHubModules(context, entries),
+        await _runWithGroupPrompt(
+          () => importHubUrl(
+            SourceHubKind.module,
+            preset.url,
+            repository: _repository,
+            store: widget.store,
+            js: _jsService,
+            py: _pyService,
+            onPickModules: (entries) => pickHubModules(context, entries),
+          ),
         );
-        hubToast(context, message);
       case SourceHubKind.js:
       case SourceHubKind.py:
         await _importScriptSubscription(preset.kind, preset.url, preset.name);
@@ -181,6 +211,22 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     } else {
       throw StateError('${kind.label} 未启动');
     }
+    final before = hubSiteIdSnapshot(widget.store);
+    Future<void> finishImport(SubscriptionImportReport report) async {
+      if (kind == SourceHubKind.js) {
+        JsSourceGateway.instance.refreshSources();
+      } else {
+        PySourceGateway.instance.refreshSources();
+      }
+      widget.store.sourcesChanged();
+      if (!mounted) return;
+      hubToast(context, '$label 已导入 ${report.imported.length} 个源');
+      final added = newHubSiteIds(before, hubSiteIdSnapshot(widget.store));
+      if (added.isNotEmpty) {
+        await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
+      }
+    }
+
     final fetch = await fetcher(url);
     if (fetch.error.isNotEmpty) throw AppFailure(fetch.error);
     if (fetch.candidates.isEmpty) {
@@ -188,13 +234,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     }
     if (!fetch.fromSubscription) {
       final report = await importSelected(fetch.candidates);
-      if (kind == SourceHubKind.js) {
-        JsSourceGateway.instance.refreshSources();
-      } else {
-        PySourceGateway.instance.refreshSources();
-      }
-      widget.store.sourcesChanged();
-      hubToast(context, '$label 已导入 ${report.imported.length} 个源');
+      await finishImport(report);
       return;
     }
     await remember(url);
@@ -219,11 +259,16 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
       PySourceGateway.instance.refreshSources();
     }
     widget.store.sourcesChanged();
+    if (!mounted) return;
     hubToast(
       context,
       '${label} 已导入 ${report.imported.length} 个源'
       '${report.failed.isEmpty ? '' : '，${report.failed.length} 个失败'}',
     );
+    final added = newHubSiteIds(before, hubSiteIdSnapshot(widget.store));
+    if (added.isNotEmpty) {
+      await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
+    }
   }
 
   Future<void> _manageRepositories() async {
@@ -285,6 +330,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     ];
     if (urls.isEmpty || !mounted) return;
     await _run(() async {
+      final before = hubSiteIdSnapshot(widget.store);
       var ok = 0;
       final failures = <String>[];
       for (final url in urls) {
@@ -303,11 +349,17 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
           failures.add('$url：$failure');
         }
       }
+      widget.store.sourcesChanged();
+      if (!mounted) return;
       hubToast(
         context,
         '已导入 $ok / ${urls.length} 个地址'
         '${failures.isEmpty ? '' : '；失败 ${failures.length} 个'}',
       );
+      final added = newHubSiteIds(before, hubSiteIdSnapshot(widget.store));
+      if (added.isNotEmpty) {
+        await chooseImportGroup(context, widget.store, added, title: '导入后设置分组');
+      }
       await _load();
     });
   }
@@ -319,16 +371,17 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
             (kind == SourceHubKind.js || kind == SourceHubKind.py)) {
           await _importScriptSubscription(kind, url, label);
         } else {
-          final message = await importHubUrl(
-            kind,
-            url,
-            repository: _repository,
-            store: widget.store,
-            js: _jsService,
-            py: _pyService,
-            onPickModules: (entries) => pickHubModules(context, entries),
+          await _runWithGroupPrompt(
+            () => importHubUrl(
+              kind,
+              url,
+              repository: _repository,
+              store: widget.store,
+              js: _jsService,
+              py: _pyService,
+              onPickModules: (entries) => pickHubModules(context, entries),
+            ),
           );
-          hubToast(context, message);
         }
         await _remember(
           HubPreset(kind: kind, name: label, url: url, description: '用户添加'),

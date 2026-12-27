@@ -4,8 +4,14 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:duanju_app/app_update.dart';
 import 'package:duanju_app/core_bridge.dart';
+import 'package:duanju_app/js_source/js_source_gateway.dart';
+import 'package:duanju_app/js_source/js_source_models.dart';
+import 'package:duanju_app/js_source/js_source_service.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/py_source/py_source_gateway.dart';
+import 'package:duanju_app/py_source/py_source_models.dart';
+import 'package:duanju_app/py_source/py_source_service.dart';
 import 'package:duanju_app/source_hub.dart';
 import 'package:duanju_app/source_modules.dart';
 import 'package:flutter/services.dart';
@@ -88,6 +94,85 @@ Future<LocalStore> _openStore() async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   return LocalStore.open(prefs, temporaryFiles());
+}
+
+class _FakePyService extends PySourceService {
+  final List<PySourceMeta> _items = [];
+  final List<String> importedFiles = [];
+
+  @override
+  List<PySourceMeta> get sources => List.unmodifiable(_items);
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<PyImportResult> import(String script, String fileName) async {
+    if (!script.contains('class Spider')) {
+      return const PyImportResult.failed('未找到 class Spider，不是 TVBox py 蜘蛛');
+    }
+    final meta = PySourceMeta(
+      id: 'fakepy_${_items.length}',
+      name: '测试PY源${_items.length}',
+      fileName: fileName,
+    );
+    _items.add(meta);
+    importedFiles.add(fileName);
+    return PyImportResult.ok(meta);
+  }
+
+  @override
+  Future<PyZipImportResult> importZip(Uint8List bytes) async {
+    final result = await import('class Spider: pass', 'from_zip.py');
+    return PyZipImportResult(imported: [result.meta!]);
+  }
+
+  @override
+  Future<PySubscriptionResult> importLocalSubscription(
+    String text, {
+    String? configPath,
+  }) async {
+    final result = await import('class Spider: pass', 'from_json.py');
+    return PySubscriptionResult(imported: [result.meta!]);
+  }
+}
+
+class _FakeJsService extends JsSourceService {
+  final List<JsSourceMeta> _items = [];
+  final List<String> importedFiles = [];
+
+  @override
+  List<JsSourceMeta> get sources => List.unmodifiable(_items);
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<JsImportResult> import(String script, String fileName) async {
+    final meta = JsSourceMeta(
+      id: 'fakejs_${_items.length}',
+      name: '测试JS源${_items.length}',
+      fileName: fileName,
+    );
+    _items.add(meta);
+    importedFiles.add(fileName);
+    return JsImportResult.ok(meta);
+  }
+
+  @override
+  Future<JsZipImportResult> importZip(Uint8List bytes) async {
+    final result = await import('var spider = {};', 'from_zip.js');
+    return JsZipImportResult(imported: [result.meta!]);
+  }
+
+  @override
+  Future<JsSubscriptionResult> importLocalSubscription(
+    String text, {
+    String? configPath,
+  }) async {
+    final result = await import('var spider = {};', 'from_json.js');
+    return JsSubscriptionResult(imported: [result.meta!]);
+  }
 }
 
 void main() {
@@ -364,6 +449,176 @@ void main() {
         importXbpqHubSubscription(url, repository: repo, store: store),
         throwsA(isA<AppFailure>()),
       );
+    });
+  });
+
+  group('本地导入同步站源注册表与真实计数', () {
+    tearDown(() {
+      SourceSite.installPy(const []);
+      SourceSite.installJs(const []);
+    });
+
+    test('单个 .py（SAF 字节导入同路径）立即出现在 SourceSite 与已安装列表', () async {
+      final py = _FakePyService();
+      await PySourceGateway.instance.attach(py);
+      final repo = _HubFakeRepository();
+      final store = await _openStore();
+      var notified = 0;
+      store.addListener(() => notified++);
+
+      final report = await importLocalSourceData(
+        'demo.py',
+        Uint8List.fromList(utf8.encode('class Spider:\n    pass\n')),
+        hint: SourceHubKind.py,
+        repository: repo,
+        store: store,
+        py: py,
+      );
+
+      expect(report.py, 1);
+      expect(report.failures, isEmpty);
+      expect(report.addedSiteIds, [py.sources.single.sourceId]);
+      expect(SourceSite.pyValues.map((s) => s.id), [
+        py.sources.single.sourceId,
+      ]);
+      expect(
+        store.permittedSources.map((s) => s.id),
+        contains(py.sources.single.sourceId),
+      );
+      expect(notified, greaterThan(0));
+    });
+
+    test('纯 PY zip 路由同样刷新网关并返回新增站源 ID', () async {
+      final py = _FakePyService();
+      await PySourceGateway.instance.attach(py);
+      final repo = _HubFakeRepository();
+      final store = await _openStore();
+
+      final report = await importLocalSourceData(
+        'py-pack.zip',
+        _zip([(name: 'a.py', body: 'class Spider: pass')]),
+        hint: SourceHubKind.py,
+        repository: repo,
+        store: store,
+        py: py,
+      );
+
+      expect(report.py, 1);
+      expect(py.importedFiles, ['from_zip.py']);
+      expect(SourceSite.pyValues, hasLength(1));
+      expect(report.addedSiteIds, [py.sources.single.sourceId]);
+    });
+
+    test('JS 单文件与 zip 导入后立即进入 SourceSite.jsValues', () async {
+      final js = _FakeJsService();
+      await JsSourceGateway.instance.attach(js);
+      final repo = _HubFakeRepository();
+      final store = await _openStore();
+
+      final single = await importLocalSourceData(
+        'a.js',
+        Uint8List.fromList(utf8.encode('var spider = {};')),
+        hint: SourceHubKind.js,
+        repository: repo,
+        store: store,
+        js: js,
+      );
+      final zipped = await importLocalSourceData(
+        'js-pack.zip',
+        _zip([(name: 'b.js', body: 'var spider = {};')]),
+        hint: SourceHubKind.js,
+        repository: repo,
+        store: store,
+        js: js,
+      );
+
+      expect(single.js, 1);
+      expect(zipped.js, 1);
+      expect(js.importedFiles, ['a.js', 'from_zip.js']);
+      expect(SourceSite.jsValues, hasLength(2));
+      expect(zipped.addedSiteIds.length, 1);
+      expect(
+        store.permittedSources.where((s) => s.id.startsWith('js:')),
+        hasLength(2),
+      );
+    });
+
+    test('XBPQ 一个源都没导入时不虚报 1，且给出原因', () async {
+      final repo = _HubFakeRepository()
+        ..customResult = {
+          'added': const [],
+          'updated': const [],
+          'failed': const [],
+          'skipped': ['规则缺少 url'],
+        };
+      final store = await _openStore();
+
+      final report = await importLocalSourceData(
+        'bad.json',
+        Uint8List.fromList(utf8.encode('{"sites":[{"name":"坏"}]}')),
+        hint: SourceHubKind.xbpq,
+        repository: repo,
+        store: store,
+      );
+
+      expect(report.xbpq, 0);
+      expect(report.total, 0);
+      expect(report.summary, isNot(contains('已导入 XBPQ')));
+      expect(report.failures.join(' '), contains('规则缺少 url'));
+    });
+
+    test('带 js/py 子目录的模块包仍按模块导入，不误拆成合集', () async {
+      final repo = _HubFakeRepository();
+      final store = await _openStore();
+      final zip = _zip([
+        (name: 'manifest.json', body: '{"id":"modx","name":"ModX"}'),
+        (name: 'main.js', body: 'module.exports = {};'),
+        (name: 'py/helper.py', body: 'x = 1'),
+      ]);
+      expect(
+        classifyLocalZipRoute(
+          ZipDecoder().decodeBytes(zip),
+          SourceHubKind.module,
+        ),
+        LocalZipRoute.module,
+      );
+
+      final report = await importLocalSourceData(
+        'with-assets.zip',
+        zip,
+        hint: SourceHubKind.module,
+        repository: repo,
+        store: store,
+      );
+      expect(repo.preparedPaths, hasLength(1));
+      expect(report.modules, 1);
+      expect(report.js, 0);
+      expect(report.py, 0);
+    });
+
+    test('JS/PY 订阅 xiaoguo.json 不误判为 XBPQ，按沙箱订阅导入', () async {
+      final py = _FakePyService();
+      await PySourceGateway.instance.attach(py);
+      final repo = _HubFakeRepository();
+      final store = await _openStore();
+
+      final report = await importLocalSourceData(
+        'xiaoguo.json',
+        Uint8List.fromList(
+          utf8.encode(
+            '{"sources":[{"name":"a","url":"https://example.com/a.py"}]}',
+          ),
+        ),
+        hint: SourceHubKind.py,
+        repository: repo,
+        store: store,
+        py: py,
+      );
+
+      expect(repo.customContents, isEmpty);
+      expect(report.py, 1);
+      expect(py.importedFiles, ['from_json.py']);
+      expect(SourceSite.pyValues, hasLength(1));
     });
   });
 
