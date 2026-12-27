@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../playback_preferences.dart';
-import '../widgets/contained_slider.dart';
 import '../widgets/focus_ring.dart';
 
 /// 自定义倍速滑杆：预设档之外任意调（0.25–4.0，0.01 微调，
@@ -108,17 +107,19 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
           child: FocusRing(
             radius: 12,
             scale: 1,
-            child: SliderFocusEscape(
+            child: MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(navigationMode: NavigationMode.directional),
               child: Slider(
                 value: _value,
-              min: customSpeedMin,
-              max: customSpeedMax,
-              divisions: ((customSpeedMax - customSpeedMin) / customSpeedStep)
-                  .round(),
-              label: speedLabel(_value),
-              onChanged: (value) =>
-                  setState(() => _value = clampCustomSpeed(value)),
-              onChangeEnd: _apply,
+                min: customSpeedMin,
+                max: customSpeedMax,
+                divisions: ((customSpeedMax - customSpeedMin) / customSpeedStep)
+                    .round(),
+                label: speedLabel(_value),
+                onChanged: (value) =>
+                    setState(() => _value = clampCustomSpeed(value)),
+                onChangeEnd: _apply,
               ),
             ),
           ),

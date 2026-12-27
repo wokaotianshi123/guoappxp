@@ -13,6 +13,7 @@ import '../../source_hub.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 import 'hub_widgets.dart';
 
 /// 「本地加载」：移植 tangguoapp 的热加载逻辑，扫描
@@ -98,8 +99,7 @@ class _LocalHubTabState extends State<LocalHubTab> {
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['zip', 'js', 'py', 'json', 'idjplugin'],
-      allowMultiple: true,
-      dialogTitle: '选择本地源文件或合集 zip',
+      dialogTitle: '选择本地源文件或合集 zip（可多选）',
     );
     if (picked.isEmpty) return;
     final reports = <HubImportReport>[];

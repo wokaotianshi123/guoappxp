@@ -60,18 +60,20 @@ class PlaybackMarkBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     if (mark == PlaybackMark.none) return const SizedBox.shrink();
     final playing = mark == PlaybackMark.playing;
+    final palette = V3Colors.of(context);
+    final accent = Theme.of(context).colorScheme.primary;
     final foreground = onLight
-        ? V3.onPillWhite
+        ? palette.onPillWhite
         : playing
-        ? V3.textPrimary
-        : V3.textSecondary;
+        ? palette.textPrimary
+        : palette.textSecondary;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: playing
             ? onLight
                   ? Colors.black.withValues(alpha: .08)
-                  : V3.accentSolid.withValues(alpha: .32)
+                  : accent.withValues(alpha: .22)
             : Colors.transparent,
         border: Border.all(
           color: onLight

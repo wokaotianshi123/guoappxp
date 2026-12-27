@@ -19,6 +19,7 @@ import '../settings/py_sandbox_page.dart';
 import '../settings/settings_rows.dart';
 import '../settings/subscription_picker_dialog.dart';
 import '../shell/app_shell.dart';
+import '../widgets/group_card.dart';
 import 'hub_widgets.dart';
 
 /// 「在线仓库和订阅」：四类来源的输入、二维码输入与内置预设展示。
@@ -83,7 +84,9 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
         );
       } catch (_) {}
     }
-    final status = await _repository.tvboxStatus().catchError((_) => const {});
+    final status = await _repository.tvboxStatus().catchError(
+      (_) => <String, dynamic>{},
+    );
     if (!mounted) return;
     setState(() {
       _custom
@@ -127,6 +130,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
   Future<void> _importPreset(HubPreset preset) => _run(() async {
     switch (preset.kind) {
       case SourceHubKind.xbpq:
+      case SourceHubKind.subscription:
         final result = await _repository.tvboxSubscribe(preset.url);
         widget.store.sourcesChanged();
         final count = (result['supportedCount'] as num?)?.toInt() ?? 0;
@@ -153,17 +157,33 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     String url,
     String label,
   ) async {
-    final service = kind == SourceHubKind.js ? _jsService : _pyService;
-    if (service == null) {
+    final Future<SubscriptionFetch> Function(String) fetcher;
+    final Future<void> Function(String) remember;
+    final Future<SubscriptionImportReport> Function(
+      List<SubscriptionCandidate>, {
+      void Function(SubscriptionProgress)? onProgress,
+      bool Function()? isCancelled,
+    }) importSelected;
+    final js = _jsService;
+    final py = _pyService;
+    if (kind == SourceHubKind.js && js != null) {
+      fetcher = js.fetchSubscription;
+      remember = js.rememberSubscription;
+      importSelected = js.importCandidates;
+    } else if (kind == SourceHubKind.py && py != null) {
+      fetcher = py.fetchSubscription;
+      remember = py.rememberSubscription;
+      importSelected = py.importCandidates;
+    } else {
       throw StateError('${kind.label} 未启动');
     }
-    final fetch = await service.fetchSubscription(url);
+    final fetch = await fetcher(url);
     if (fetch.error.isNotEmpty) throw AppFailure(fetch.error);
     if (fetch.candidates.isEmpty) {
       throw StateError('这个订阅里没有可导入的源');
     }
     if (!fetch.fromSubscription) {
-      final report = await service.importCandidates(fetch.candidates);
+      final report = await importSelected(fetch.candidates);
       if (kind == SourceHubKind.js) {
         JsSourceGateway.instance.refreshSources();
       } else {
@@ -173,7 +193,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
       hubToast(context, '$label 已导入 ${report.imported.length} 个源');
       return;
     }
-    await service.rememberSubscription(url);
+    await remember(url);
     final report = await showDialog<SubscriptionImportReport>(
       context: context,
       barrierDismissible: false,
@@ -182,7 +202,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
         notice: fetch.notice,
         candidates: fetch.candidates,
         onImport: (selected, onProgress, isCancelled) =>
-            service.importCandidates(
+            importSelected(
               selected,
               onProgress: onProgress,
               isCancelled: isCancelled,

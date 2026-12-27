@@ -70,7 +70,6 @@ class HubUrlField extends StatelessWidget {
                   controller: controller,
                   title: qrTitle ?? label,
                   prompt: qrPrompt ?? '粘贴 $label 地址后发送',
-                  enabled: enabled,
                 ),
               ),
             ],

@@ -583,7 +583,7 @@ Future<HubImportReport> importLocalSourceFile(
   JsSourceService? js,
   PySourceService? py,
 }) async {
-  final name = p.basename(file.name);
+  final name = p.basename(file.path);
   final lower = name.toLowerCase();
   final bytes = await file.readAsBytes();
   final xbpqFiles = <String>[];
@@ -871,7 +871,8 @@ Future<String> importHubUrl(
   required LocalStore store,
   JsSourceService? js,
   PySourceService? py,
-  Future<HubImportReport> Function(List<ModuleIndexEntry>)? onPickModules,
+  Future<List<ModuleIndexEntry>?> Function(List<ModuleIndexEntry>)?
+  onPickModules,
 }) async {
   final trimmed = url.trim();
   final lower = trimmed.toLowerCase();

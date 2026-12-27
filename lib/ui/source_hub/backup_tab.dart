@@ -16,6 +16,7 @@ import '../../source_hub.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 import 'hub_widgets.dart';
 
 /// 「备份与恢复」：勾选已安装的四类源导出为合集 zip，导入合集 zip 恢复。

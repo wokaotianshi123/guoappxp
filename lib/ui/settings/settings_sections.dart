@@ -161,7 +161,7 @@ class SettingsSection extends StatelessWidget {
     final preferences = store.playbackPreferences;
     final television = AppScope.of(context).television;
     // updater 形式：队列内读当前值 copyWith，连拨开关不互相冲掉。
-    void savePreferences(
+    Future<void> savePreferences(
       PlaybackPreferences Function(PlaybackPreferences current) update,
     ) => saveSetting(context, () => store.updatePlaybackPreferences(update));
     return [
