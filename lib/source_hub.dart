@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_device.dart';
 import 'core_bridge.dart';
 import 'js_source/js_source_gateway.dart';
 import 'js_source/js_source_models.dart';
@@ -96,7 +98,8 @@ const builtinHubPresets = <HubPreset>[
   HubPreset(
     kind: SourceHubKind.xbpq,
     name: 'XBPQ 网页配置',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'wokaotianshi123/wokaotianshi123.github.io/refs/heads/main/'
         'hongguo/config.json',
     description: '内置 MacCMS / XBPQ 网页站源订阅',
@@ -104,35 +107,40 @@ const builtinHubPresets = <HubPreset>[
   HubPreset(
     kind: SourceHubKind.xbpq,
     name: 'XBPQ 采集配置',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'wokaotianshi123/jgcj/refs/heads/main/hongguo.json',
     description: '内置采集接口站源订阅',
   ),
   HubPreset(
     kind: SourceHubKind.js,
     name: '小果 JS 订阅',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'wokaotianshi123/config/refs/heads/main/xiaoguojs/xiaoguo.json',
     description: '小果影视 JS 脚本源订阅',
   ),
   HubPreset(
     kind: SourceHubKind.js,
     name: 'HGhub 插件订阅',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'lionlee0724/hghub-plugin/refs/heads/main/manifest.json',
     description: 'HGhub 插件源订阅（HPP 在沙箱内适配）',
   ),
   HubPreset(
     kind: SourceHubKind.py,
     name: '小果 PY 订阅',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'wokaotianshi123/config/refs/heads/main/xiaoguopy/xiaoguo.json',
     description: '小果影视 Python 蜘蛛源订阅',
   ),
   HubPreset(
     kind: SourceHubKind.module,
     name: '官方仓库',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'guoapp-modules/index/main/index.json',
     description: '核心内置 guoapp-modules 官方 index.json',
     isRepository: true,
@@ -147,7 +155,8 @@ const builtinHubPresets = <HubPreset>[
   HubPreset(
     kind: SourceHubKind.module,
     name: 'jqk4388',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         'jqk4388/guoapp-modules-private/refs/heads/main/index.json',
     description: '核心内置 jqk4388 模块仓库',
     isRepository: true,
@@ -155,7 +164,8 @@ const builtinHubPresets = <HubPreset>[
   HubPreset(
     kind: SourceHubKind.module,
     name: '小果模块社区仓库',
-    url: 'https://raw.githubusercontent.com/'
+    url:
+        'https://raw.githubusercontent.com/'
         '1021419217/xg-modules/main/index.json',
     description: '社区小果模块 index.json',
     isRepository: true,
@@ -181,8 +191,10 @@ List<HubSourceItem> collectInstalledSources(
         groupKey: key,
         groupName: layout.nameOf(key),
         enabled: store.sourceEnabled(site.id),
-        builtin: kind == SourceHubKind.module &&
-            (builtinModuleIds.contains(site.id) || !SourceSite.isModule(site.id)),
+        builtin:
+            kind == SourceHubKind.module &&
+            (builtinModuleIds.contains(site.id) ||
+                !SourceSite.isModule(site.id)),
         detail: site.description,
       ),
     );
@@ -198,11 +210,12 @@ List<({String key, String name, List<HubSourceItem> items})> groupHubSources(
   for (final item in sources) {
     (buckets[item.groupKey] ??= []).add(item);
   }
-  final keys = [...buckets.keys]..sort((a, b) {
-    final ra = SourceClass.rankOf(a);
-    final rb = SourceClass.rankOf(b);
-    return ra != rb ? ra.compareTo(rb) : a.compareTo(b);
-  });
+  final keys = [...buckets.keys]
+    ..sort((a, b) {
+      final ra = SourceClass.rankOf(a);
+      final rb = SourceClass.rankOf(b);
+      return ra != rb ? ra.compareTo(rb) : a.compareTo(b);
+    });
   return [
     for (final key in keys)
       (
@@ -264,7 +277,9 @@ class HubImportReport {
       if (subscriptions > 0) '订阅 $subscriptions',
     ];
     final text = parts.isEmpty ? '没有识别到可导入的源' : '已导入 ${parts.join('、')}';
-    return failures.isEmpty ? text : '$text；失败 ${failures.length} 项：${failures.join('；')}';
+    return failures.isEmpty
+        ? text
+        : '$text；失败 ${failures.length} 项：${failures.join('；')}';
   }
 }
 
@@ -294,7 +309,10 @@ Future<Uint8List> buildSourceCollection({
       if (content.trim().isNotEmpty) {
         final bytes = utf8.encode(content);
         add('$hubCollectionXbpqDir/custom-sources.json', bytes);
-        rows.add({'kind': 'xbpq', 'path': '$hubCollectionXbpqDir/custom-sources.json'});
+        rows.add({
+          'kind': 'xbpq',
+          'path': '$hubCollectionXbpqDir/custom-sources.json',
+        });
       }
     } catch (_) {
       // 没有自定义 XBPQ 或未开启该后端时跳过。
@@ -362,6 +380,45 @@ Future<HubImportReport> importSourceCollection(
   } catch (error) {
     throw FormatException('不是有效的 zip：$error');
   }
+  return importArchiveEntries(
+    archive,
+    repository: repository,
+    store: store,
+    js: js,
+    py: py,
+    clearBeforeImport: clearBeforeImport,
+  );
+}
+
+String _archiveBucketOf(String key) {
+  final segments = key.split('/').where((s) => s.isNotEmpty).toList();
+  if (segments.length < 2) return '';
+  final dirs = [
+    for (final segment in segments.sublist(0, segments.length - 1))
+      segment.toLowerCase(),
+  ];
+  for (final name in [
+    hubCollectionModuleDir,
+    hubCollectionJsDir,
+    hubCollectionPyDir,
+    hubCollectionXbpqDir,
+  ]) {
+    if (dirs.contains(name)) return name;
+  }
+  return '';
+}
+
+Uint8List _archiveFileBytes(ArchiveFile file) =>
+    Uint8List.fromList(file.content);
+
+Future<HubImportReport> importArchiveEntries(
+  Archive archive, {
+  required AppRepository repository,
+  required LocalStore store,
+  JsSourceService? js,
+  PySourceService? py,
+  bool clearBeforeImport = false,
+}) async {
   final moduleFiles = <({String name, Uint8List bytes})>[];
   final jsFiles = <({String name, Uint8List bytes})>[];
   final pyFiles = <({String name, Uint8List bytes})>[];
@@ -369,31 +426,43 @@ Future<HubImportReport> importSourceCollection(
 
   for (final file in archive) {
     if (!file.isFile) continue;
-    final key = file.name.replaceAll(r'\', '/').replaceFirst(RegExp(r'^\./'), '');
+    final key = file.name
+        .replaceAll(r'\', '/')
+        .replaceFirst(RegExp(r'^\./'), '');
     if (key.startsWith('__MACOSX') || p.posix.basename(key).startsWith('._')) {
       continue;
     }
-    final lower = key.toLowerCase();
-    if (lower == hubCollectionManifest) continue;
-    final content = Uint8List.fromList(
-      file.content is Uint8List
-          ? file.content as Uint8List
-          : List<int>.from(file.content as List),
-    );
     final name = p.posix.basename(key);
-    final dir = p.posix.dirname(key);
-    if (dir == hubCollectionModuleDir ||
-        (dir == '.' && lower.endsWith('.zip') && _looksLikeModuleArchive(content))) {
-      moduleFiles.add((name: name, bytes: content));
-    } else if (dir == hubCollectionJsDir ||
-        (dir == '.' && lower.endsWith('.js'))) {
-      jsFiles.add((name: name, bytes: content));
-    } else if (dir == hubCollectionPyDir ||
-        (dir == '.' && lower.endsWith('.py'))) {
-      pyFiles.add((name: name, bytes: content));
-    } else if (dir == hubCollectionXbpqDir ||
-        (dir == '.' && lower.endsWith('.json') && _looksLikeXbpqJson(content))) {
-      xbpqFiles.add(utf8.decode(content, allowMalformed: true));
+    final lower = name.toLowerCase();
+    if (key.toLowerCase() == hubCollectionManifest) continue;
+    final content = _archiveFileBytes(file);
+    final bucket = _archiveBucketOf(key);
+    if (bucket == hubCollectionModuleDir) {
+      if (lower.endsWith('.zip') || lower.endsWith('.idjplugin')) {
+        moduleFiles.add((name: name, bytes: content));
+      }
+    } else if (bucket == hubCollectionJsDir) {
+      if (lower.endsWith('.js') || lower.endsWith('.zip')) {
+        jsFiles.add((name: name, bytes: content));
+      }
+    } else if (bucket == hubCollectionPyDir) {
+      if (lower.endsWith('.py') || lower.endsWith('.zip')) {
+        pyFiles.add((name: name, bytes: content));
+      }
+    } else if (bucket == hubCollectionXbpqDir) {
+      if (lower.endsWith('.json') || lower.endsWith('.txt')) {
+        xbpqFiles.add(utf8.decode(content, allowMalformed: true));
+      }
+    } else if (!key.contains('/')) {
+      if (lower.endsWith('.zip') || lower.endsWith('.idjplugin')) {
+        moduleFiles.add((name: name, bytes: content));
+      } else if (lower.endsWith('.js')) {
+        jsFiles.add((name: name, bytes: content));
+      } else if (lower.endsWith('.py')) {
+        pyFiles.add((name: name, bytes: content));
+      } else if (lower.endsWith('.json') && _looksLikeXbpqJson(content)) {
+        xbpqFiles.add(utf8.decode(content, allowMalformed: true));
+      }
     }
   }
 
@@ -414,8 +483,23 @@ bool _looksLikeModuleArchive(Uint8List bytes) {
   try {
     final archive = ZipDecoder().decodeBytes(bytes);
     return archive.files.any(
-      (file) => file.isFile && p.posix.basename(file.name) == 'manifest.json',
+      (file) => file.isFile && _looksLikeModuleManifestName(file.name),
     );
+  } catch (_) {
+    return false;
+  }
+}
+
+bool _looksLikeModuleManifestName(String entryName) {
+  return p.posix.basename(entryName) == 'manifest.json';
+}
+
+bool _looksLikeModuleManifest(Uint8List bytes) {
+  try {
+    final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+    return decoded is Map &&
+        decoded['id'] is String &&
+        decoded['format'] != 'guoapp-source-collection';
   } catch (_) {
     return false;
   }
@@ -425,7 +509,10 @@ bool _looksLikeXbpqJson(Uint8List bytes) {
   try {
     final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
     return decoded is Map &&
-        (decoded.containsKey('sites') || decoded.containsKey('url'));
+        (decoded.containsKey('sites') ||
+            decoded.containsKey('sources') ||
+            decoded.containsKey('url') ||
+            decoded.containsKey('rule'));
   } catch (_) {
     return false;
   }
@@ -456,9 +543,12 @@ Future<HubImportReport> _installCollected({
       for (final content in xbpqFiles) {
         try {
           if (clearBeforeImport) await repository.resetCustomSources();
-          await repository.importCustomSources(content);
+          final result = await repository.importCustomSources(content);
+          final count =
+              (result['added'] as List? ?? const []).length +
+              (result['updated'] as List? ?? const []).length;
           await store.syncCustomSources(await repository.customSources());
-          xbpq++;
+          xbpq += count > 0 ? count : 1;
         } catch (failure) {
           failures.add('XBPQ：$failure');
         }
@@ -572,70 +662,91 @@ Future<HubImportReport> _installCollected({
   );
 }
 
-/// 从单个本地文件导入（热加载或手动选择）。
-///
-/// 根据所在目录与扩展名分派；无法判断时再按内容尝试 module / js / py。
+enum LocalZipRoute { module, collection, jsZip, pyZip }
+
+LocalZipRoute classifyLocalZipRoute(Archive archive, SourceHubKind? hint) {
+  final entries =
+      [
+        for (final file in archive)
+          if (file.isFile)
+            (
+              key: file.name
+                  .replaceAll(r'\', '/')
+                  .replaceFirst(RegExp(r'^\./'), ''),
+              file: file,
+            ),
+      ].where((entry) {
+        return !entry.key.startsWith('__MACOSX') &&
+            !p.posix.basename(entry.key).startsWith('._');
+      }).toList();
+
+  final buckets = <String>{
+    for (final entry in entries) _archiveBucketOf(entry.key),
+  }..remove('');
+  if (buckets.isNotEmpty) return LocalZipRoute.collection;
+
+  var hasModuleManifest = false;
+  var hasNestedModuleZip = false;
+  var hasJs = false;
+  var hasPy = false;
+  for (final entry in entries) {
+    final lower = entry.key.toLowerCase();
+    if (lower.endsWith('.js')) hasJs = true;
+    if (lower.endsWith('.py')) hasPy = true;
+    final bytes = _archiveFileBytes(entry.file);
+    if (_looksLikeModuleManifestName(entry.key) &&
+        _looksLikeModuleManifest(bytes)) {
+      hasModuleManifest = true;
+    }
+    if (lower.endsWith('.zip') && _looksLikeModuleArchive(bytes)) {
+      hasNestedModuleZip = true;
+    }
+  }
+  if (hasModuleManifest || hasNestedModuleZip) return LocalZipRoute.module;
+  if (hint == SourceHubKind.py && hasPy) return LocalZipRoute.pyZip;
+  if (hint == SourceHubKind.js && hasJs) return LocalZipRoute.jsZip;
+  if (hasPy && !hasJs) return LocalZipRoute.pyZip;
+  if (hasJs && !hasPy) return LocalZipRoute.jsZip;
+  return LocalZipRoute.module;
+}
+
 Future<HubImportReport> importLocalSourceFile(
   File file, {
-  required SourceHubKind hint,
+  SourceHubKind? hint,
   required AppRepository repository,
   required LocalStore store,
   JsSourceService? js,
   PySourceService? py,
 }) async {
-  final name = p.basename(file.path);
-  final lower = name.toLowerCase();
   final bytes = await file.readAsBytes();
-  final xbpqFiles = <String>[];
-  final moduleFiles = <({String name, Uint8List bytes})>[];
-  final jsFiles = <({String name, Uint8List bytes})>[];
-  final pyFiles = <({String name, Uint8List bytes})>[];
+  return importLocalSourceData(
+    p.basename(file.path),
+    bytes,
+    hint: hint,
+    repository: repository,
+    store: store,
+    js: js,
+    py: py,
+  );
+}
 
-  if (hint == SourceHubKind.xbpq && lower.endsWith('.json')) {
-    xbpqFiles.add(utf8.decode(bytes, allowMalformed: true));
-  } else if (hint == SourceHubKind.js && lower.endsWith('.js')) {
-    jsFiles.add((name: name, bytes: bytes));
-  } else if (hint == SourceHubKind.py && lower.endsWith('.py')) {
-    pyFiles.add((name: name, bytes: bytes));
-  } else if (lower.endsWith('.zip')) {
-    final inner = ZipDecoder().decodeBytes(bytes);
-    final hasModule = inner.files.any(
-      (entry) => entry.isFile && p.posix.basename(entry.name) == 'manifest.json',
-    );
-    final hasJs = inner.files.any(
-      (entry) => entry.isFile && entry.name.toLowerCase().endsWith('.js'),
-    );
-    final hasPy = inner.files.any(
-      (entry) => entry.isFile && entry.name.toLowerCase().endsWith('.py'),
-    );
-    final hasXbpq = inner.files.any(
-      (entry) => entry.isFile && _looksLikeXbpqJson(
-        Uint8List.fromList(
-          entry.content is Uint8List
-              ? entry.content as Uint8List
-              : List<int>.from(entry.content as List),
-        ),
-      ),
-    );
-    final collection =
-        (hint == SourceHubKind.module && hasModule) ||
-        (hint == SourceHubKind.js && hasJs) ||
-        (hint == SourceHubKind.py && hasPy) ||
-        (hasJs || hasPy || hasXbpq);
-    if (collection) {
-      return importSourceCollection(
-        bytes,
-        repository: repository,
-        store: store,
-        js: js,
-        py: py,
-      );
-    }
-    moduleFiles.add((name: name, bytes: bytes));
-  } else {
-    throw FormatException('不支持的文件类型：$name');
-  }
-  return _installCollected(
+Future<HubImportReport> importLocalSourceData(
+  String fileName,
+  Uint8List bytes, {
+  SourceHubKind? hint,
+  required AppRepository repository,
+  required LocalStore store,
+  JsSourceService? js,
+  PySourceService? py,
+}) async {
+  final lower = fileName.toLowerCase();
+
+  Future<HubImportReport> run({
+    List<({String name, Uint8List bytes})> moduleFiles = const [],
+    List<({String name, Uint8List bytes})> jsFiles = const [],
+    List<({String name, Uint8List bytes})> pyFiles = const [],
+    List<String> xbpqFiles = const [],
+  }) => _installCollected(
     moduleFiles: moduleFiles,
     jsFiles: jsFiles,
     pyFiles: pyFiles,
@@ -645,6 +756,64 @@ Future<HubImportReport> importLocalSourceFile(
     js: js,
     py: py,
   );
+
+  if (lower.endsWith('.json')) {
+    return run(xbpqFiles: [utf8.decode(bytes, allowMalformed: true)]);
+  }
+  if (lower.endsWith('.js')) {
+    return run(jsFiles: [(name: fileName, bytes: bytes)]);
+  }
+  if (lower.endsWith('.py')) {
+    return run(pyFiles: [(name: fileName, bytes: bytes)]);
+  }
+  if (lower.endsWith('.zip') || lower.endsWith('.idjplugin')) {
+    Archive? archive;
+    try {
+      archive = ZipDecoder().decodeBytes(bytes);
+    } catch (_) {}
+    final route = archive != null
+        ? classifyLocalZipRoute(archive, hint)
+        : LocalZipRoute.module;
+    if (route == LocalZipRoute.collection && archive != null) {
+      return importArchiveEntries(
+        archive,
+        repository: repository,
+        store: store,
+        js: js,
+        py: py,
+      );
+    }
+    if (route == LocalZipRoute.jsZip) {
+      final service = js ?? JsSourceService.current;
+      if (service == null) {
+        return const HubImportReport(failures: ['JS 沙箱未启动，JS 源没有导入']);
+      }
+      final result = await service.importZip(bytes);
+      final failures = [...result.failed];
+      if (result.imported.isEmpty &&
+          failures.isEmpty &&
+          result.error.isNotEmpty) {
+        failures.add('JS $fileName：${result.error}');
+      }
+      return HubImportReport(js: result.imported.length, failures: failures);
+    }
+    if (route == LocalZipRoute.pyZip) {
+      final service = py ?? PySourceService.current;
+      if (service == null) {
+        return const HubImportReport(failures: ['PY 沙箱未启动，PY 源没有导入']);
+      }
+      final result = await service.importZip(bytes);
+      final failures = [...result.failed];
+      if (result.imported.isEmpty &&
+          failures.isEmpty &&
+          result.error.isNotEmpty) {
+        failures.add('PY $fileName：${result.error}');
+      }
+      return HubImportReport(py: result.imported.length, failures: failures);
+    }
+    return run(moduleFiles: [(name: fileName, bytes: bytes)]);
+  }
+  throw FormatException('不支持的文件类型：$fileName');
 }
 
 /// `Download/xiaoguo` 下的热加载目录。
@@ -666,7 +835,7 @@ Future<LocalSourceDirectories> localSourceDirectories() async {
   final downloads = Platform.isAndroid
       ? '/storage/emulated/0/Download'
       : (await getDownloadsDirectory())?.path ??
-          (await getApplicationDocumentsDirectory()).path;
+            (await getApplicationDocumentsDirectory()).path;
   final root = p.join(downloads, 'xiaoguo');
   return LocalSourceDirectories(
     root: root,
@@ -693,6 +862,8 @@ class LocalSourceFile {
     required this.kind,
     this.size = 0,
     this.modified,
+    this.folder = '',
+    this.uri = '',
   });
 
   final String name;
@@ -700,6 +871,10 @@ class LocalSourceFile {
   final SourceHubKind kind;
   final int size;
   final DateTime? modified;
+  final String folder;
+  final String uri;
+
+  bool get isSaf => uri.isNotEmpty;
 
   String get sizeLabel {
     if (size <= 0) return '—';
@@ -709,32 +884,86 @@ class LocalSourceFile {
   }
 }
 
-/// 扫描 `Download/xiaoguo` 下的 module / js / py 目录与根目录合集 zip。
-Future<List<LocalSourceFile>> scanLocalSourceFiles() async {
-  final dirs = await localSourceDirectories();
+({SourceHubKind kind, String folder})? classifyLocalSourceEntry(
+  String name,
+  String relativeDir,
+) {
+  if (name.startsWith('._') || name.startsWith('.')) return null;
+  final lower = name.toLowerCase();
+  final segments = [
+    for (final segment in relativeDir.replaceAll(r'\', '/').split('/'))
+      if (segment.trim().isNotEmpty) segment.toLowerCase(),
+  ];
+  for (final folder in const ['module', 'js', 'py', 'xbpq']) {
+    if (!segments.contains(folder)) continue;
+    switch (folder) {
+      case 'module':
+        if (lower.endsWith('.zip') || lower.endsWith('.idjplugin')) {
+          return (kind: SourceHubKind.module, folder: 'module');
+        }
+      case 'js':
+        if (lower.endsWith('.js') || lower.endsWith('.zip')) {
+          return (kind: SourceHubKind.js, folder: 'js');
+        }
+      case 'py':
+        if (lower.endsWith('.py') || lower.endsWith('.zip')) {
+          return (kind: SourceHubKind.py, folder: 'py');
+        }
+      case 'xbpq':
+        if (lower.endsWith('.json') || lower.endsWith('.txt')) {
+          return (kind: SourceHubKind.xbpq, folder: 'xbpq');
+        }
+    }
+    return null;
+  }
+  if (segments.isEmpty) {
+    if (lower.endsWith('.zip') || lower.endsWith('.idjplugin')) {
+      return (kind: SourceHubKind.module, folder: '');
+    }
+    if (lower.endsWith('.js')) return (kind: SourceHubKind.js, folder: '');
+    if (lower.endsWith('.py')) return (kind: SourceHubKind.py, folder: '');
+    if (lower.endsWith('.json')) return (kind: SourceHubKind.xbpq, folder: '');
+  }
+  return null;
+}
+
+Future<List<LocalSourceFile>> scanLocalSourceFiles({
+  String? rootOverride,
+}) async {
+  final root = rootOverride ?? (await localSourceDirectories()).root;
+  final moduleDir = p.join(root, 'module');
+  final jsDir = p.join(root, 'js');
+  final pyDir = p.join(root, 'py');
   final found = <LocalSourceFile>[];
-  void scan(String path, SourceHubKind kind) {
+
+  void scan(String path, String relativeDir, int depth) {
     final directory = Directory(path);
-    if (!directory.existsSync()) return;
-    for (final entity in directory.listSync(followLinks: false)) {
-      if (entity is! File || entity.path.split(Platform.pathSeparator).last.startsWith('._')) {
+    final List<FileSystemEntity> entities;
+    try {
+      if (!directory.existsSync()) return;
+      entities = directory.listSync(followLinks: false);
+    } catch (_) {
+      return;
+    }
+    for (final entity in entities) {
+      final name = p.basename(entity.path);
+      if (entity is Directory) {
+        if (depth < 3) {
+          final childRel = relativeDir.isEmpty ? name : '$relativeDir/$name';
+          scan(entity.path, childRel, depth + 1);
+        }
         continue;
       }
-      final name = p.basename(entity.path);
-      final lower = name.toLowerCase();
-      final accept = switch (kind) {
-        SourceHubKind.module => lower.endsWith('.zip') || lower.endsWith('.idjplugin'),
-        SourceHubKind.js => lower.endsWith('.js') || lower.endsWith('.zip'),
-        SourceHubKind.py => lower.endsWith('.py') || lower.endsWith('.zip'),
-        _ => lower.endsWith('.zip'),
-      };
-      if (!accept) continue;
+      if (entity is! File) continue;
+      final entry = classifyLocalSourceEntry(name, relativeDir);
+      if (entry == null) continue;
       try {
         found.add(
           LocalSourceFile(
             name: name,
             path: entity.path,
-            kind: kind,
+            kind: entry.kind,
+            folder: entry.folder,
             size: entity.lengthSync(),
             modified: entity.lastModifiedSync(),
           ),
@@ -743,33 +972,77 @@ Future<List<LocalSourceFile>> scanLocalSourceFiles() async {
     }
   }
 
-  scan(dirs.module, SourceHubKind.module);
-  scan(dirs.js, SourceHubKind.js);
-  scan(dirs.py, SourceHubKind.py);
-  // 根目录只扫合集 zip（包含 module/js/py 三类源的总包）。
-  final root = Directory(dirs.root);
-  if (root.existsSync()) {
-    for (final entity in root.listSync(followLinks: false)) {
-      if (entity is! File || !p.basename(entity.path).toLowerCase().endsWith('.zip')) {
-        continue;
-      }
-      try {
-        found.add(
-          LocalSourceFile(
-            name: p.basename(entity.path),
-            path: entity.path,
-            kind: SourceHubKind.module,
-            size: entity.lengthSync(),
-            modified: entity.lastModifiedSync(),
-          ),
-        );
-      } catch (_) {}
-    }
+  scan(moduleDir, 'module', 1);
+  scan(jsDir, 'js', 1);
+  scan(pyDir, 'py', 1);
+  scan(root, '', 3);
+  found.sort((a, b) {
+    final left = a.modified, right = b.modified;
+    if (left != null && right != null && left != right)
+      return right.compareTo(left);
+    return a.path.compareTo(b.path);
+  });
+  return found;
+}
+
+const _safTreeUriKey = 'source_hub_saf_tree_uri';
+const _safTreeNameKey = 'source_hub_saf_tree_name';
+
+Future<Map<String, String>?> pickLocalSourceTree() async {
+  final picked = await AppDevice.openSourceTree();
+  if (picked == null) return null;
+  final uri = picked['uri'] as String? ?? '';
+  if (uri.isEmpty) return null;
+  final name = picked['name'] as String? ?? uri;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString(_safTreeUriKey, uri);
+  await prefs.setString(_safTreeNameKey, name);
+  return {'uri': uri, 'name': name};
+}
+
+Future<Map<String, String>?> savedLocalSourceTree() async {
+  final prefs = await SharedPreferences.getInstance();
+  final uri = prefs.getString(_safTreeUriKey) ?? '';
+  if (uri.isEmpty) return null;
+  return {'uri': uri, 'name': prefs.getString(_safTreeNameKey) ?? uri};
+}
+
+Future<void> clearLocalSourceTree() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove(_safTreeUriKey);
+  await prefs.remove(_safTreeNameKey);
+}
+
+Future<List<LocalSourceFile>> scanSafLocalSourceFiles(String treeUri) async {
+  final rows = await AppDevice.listSourceTree(treeUri);
+  final found = <LocalSourceFile>[];
+  for (final row in rows) {
+    final name = row['name'] as String? ?? '';
+    final relativeDir = row['relativeDir'] as String? ?? '';
+    final uri = row['uri'] as String? ?? '';
+    if (name.isEmpty || uri.isEmpty) continue;
+    final entry = classifyLocalSourceEntry(name, relativeDir);
+    if (entry == null) continue;
+    final modifiedMs = row['lastModified'] as int? ?? 0;
+    found.add(
+      LocalSourceFile(
+        name: name,
+        path: uri,
+        uri: uri,
+        kind: entry.kind,
+        folder: entry.folder,
+        size: (row['size'] as num?)?.toInt() ?? 0,
+        modified: modifiedMs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(modifiedMs)
+            : null,
+      ),
+    );
   }
   found.sort((a, b) {
     final left = a.modified, right = b.modified;
-    if (left != null && right != null && left != right) return right.compareTo(left);
-    return a.path.compareTo(b.path);
+    if (left != null && right != null && left != right)
+      return right.compareTo(left);
+    return a.name.compareTo(b.name);
   });
   return found;
 }
@@ -829,7 +1102,9 @@ Future<HubImportReport> restoreDefaultSources({
       await pyService.restoreBundled();
       PySourceGateway.instance.refreshSources();
       if (pyService.activeSourceId.isEmpty) {
-        final first = pyService.sources.isEmpty ? '' : pyService.sources.first.id;
+        final first = pyService.sources.isEmpty
+            ? ''
+            : pyService.sources.first.id;
         if (first.isNotEmpty) await pyService.switchSource(first);
       }
       removed++;
@@ -852,13 +1127,59 @@ Future<Uint8List> downloadHubBytes(String url) async {
   if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
     throw FormatException('请输入有效的 http(s) 地址');
   }
-  final response = await http
-      .get(uri)
-      .timeout(const Duration(seconds: 30));
+  final response = await http.get(uri).timeout(const Duration(seconds: 30));
   if (response.statusCode < 200 || response.statusCode >= 300) {
     throw AppFailure('下载失败：HTTP ${response.statusCode}');
   }
   return Uint8List.fromList(response.bodyBytes);
+}
+
+Future<String> importXbpqHubSubscription(
+  String url, {
+  required AppRepository repository,
+  required LocalStore store,
+}) async {
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) throw const FormatException('请输入 XBPQ 订阅地址');
+  Object? customError;
+  try {
+    final result = await repository.importCustomSources(trimmed);
+    final added = (result['added'] as List? ?? const []).length;
+    final updated = (result['updated'] as List? ?? const []).length;
+    final failed = [
+      for (final item in (result['failed'] as List? ?? const [])) '$item',
+    ];
+    if (added + updated > 0) {
+      await store.syncCustomSources(await repository.customSources());
+      store.sourcesChanged();
+      final parts = <String>[
+        if (added > 0) '新增 $added',
+        if (updated > 0) '更新 $updated',
+      ];
+      final failureText = failed.isEmpty
+          ? ''
+          : '；失败 ${failed.length} 项：${failed.take(3).join('；')}';
+      return '已导入 XBPQ 源 ${added + updated} 个（${parts.join('、')}）$failureText';
+    }
+    final skipped = result['skipped'] as List? ?? const [];
+    customError = failed.isNotEmpty
+        ? failed.take(3).join('；')
+        : skipped.isNotEmpty
+        ? '$skipped'.replaceAll('[', '').replaceAll(']', '')
+        : null;
+  } catch (error) {
+    customError = error;
+  }
+
+  try {
+    final tvbox = await repository.tvboxSubscribe(trimmed);
+    store.sourcesChanged();
+    final count = (tvbox['supportedCount'] as num?)?.toInt() ?? 0;
+    if (count > 0) return 'XBPQ 订阅已导入，支持 $count 个站源';
+  } catch (_) {}
+  throw AppFailure(
+    '未从订阅中识别到可导入的站源${customError != null ? '（$customError）' : ''}',
+  );
 }
 
 /// 在线仓库和订阅的统一导入入口。
@@ -946,10 +1267,11 @@ Future<String> importHubUrl(
   }
   switch (kind) {
     case SourceHubKind.xbpq:
-      final result = await repository.tvboxSubscribe(trimmed);
-      store.sourcesChanged();
-      final count = (result['supportedCount'] as num?)?.toInt() ?? 0;
-      return 'XBPQ 订阅已导入，支持 $count 个站源';
+      return importXbpqHubSubscription(
+        trimmed,
+        repository: repository,
+        store: store,
+      );
     case SourceHubKind.js:
     case SourceHubKind.py:
       throw StateError('订阅需要先选择条目，请在页面上通过订阅选择器导入');
@@ -979,12 +1301,16 @@ Future<void> uninstallHubSource(
         } catch (_) {}
       }
       await repository.uninstallModule(item.id);
-      await store.saveSourceLayout(store.sourceLayout.withoutAssignment(item.id));
+      await store.saveSourceLayout(
+        store.sourceLayout.withoutAssignment(item.id),
+      );
       store.sourcesChanged();
     case SourceHubKind.xbpq:
       await repository.removeCustomSource(item.id);
       await store.syncCustomSources(await repository.customSources());
-      await store.saveSourceLayout(store.sourceLayout.withoutAssignment(item.id));
+      await store.saveSourceLayout(
+        store.sourceLayout.withoutAssignment(item.id),
+      );
     case SourceHubKind.js:
       final service = js ?? JsSourceService.current;
       if (service == null) throw StateError('JS 沙箱未启动');
@@ -993,7 +1319,9 @@ Future<void> uninstallHubSource(
       await service.removeSource(meta.id);
       JsSourceGateway.instance.refreshSources();
       store.sourcesChanged();
-      await store.saveSourceLayout(store.sourceLayout.withoutAssignment(item.id));
+      await store.saveSourceLayout(
+        store.sourceLayout.withoutAssignment(item.id),
+      );
     case SourceHubKind.py:
       final service = py ?? PySourceService.current;
       if (service == null) throw StateError('PY 沙箱未启动');
@@ -1004,7 +1332,9 @@ Future<void> uninstallHubSource(
       if (path.isNotEmpty) await PyBridge.dispose(path);
       PySourceGateway.instance.refreshSources();
       store.sourcesChanged();
-      await store.saveSourceLayout(store.sourceLayout.withoutAssignment(item.id));
+      await store.saveSourceLayout(
+        store.sourceLayout.withoutAssignment(item.id),
+      );
     case SourceHubKind.subscription:
       await repository.tvboxClear();
       store.sourcesChanged();

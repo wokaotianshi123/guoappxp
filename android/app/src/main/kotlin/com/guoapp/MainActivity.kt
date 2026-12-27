@@ -60,6 +60,7 @@ private const val SURFACE_RESIZE_REDRAW_WAIT_MS = 100L
 private const val ORIENTATION_SETTLE_MS = 800L
 private const val CREATE_DOCUMENT_REQUEST = 7301
 private const val STORAGE_PERMISSION_REQUEST = 7302
+private const val OPEN_DOCUMENT_TREE_REQUEST = 7303
 private const val PICTURE_IN_PICTURE_ACTION = "com.guoapp.PICTURE_IN_PICTURE_ACTION"
 
 private const val LARGE_CANVAS_DP = 1000f
@@ -92,6 +93,7 @@ class MainActivity : FlutterActivity() {
     private var pictureInPicture: PlayerPictureInPicture? = null
     private var pictureInPictureReceiver: BroadcastReceiver? = null
     private var documentResult: MethodChannel.Result? = null
+    private var treePickerResult: MethodChannel.Result? = null
     private var permissionResult: MethodChannel.Result? = null
     private var textInput: TextInputBridge? = null
     private var mediaControls: MediaControls? = null
@@ -855,6 +857,63 @@ class MainActivity : FlutterActivity() {
                                 DocumentsContract.deleteDocument(contentResolver, Uri.parse(uri))
                             }.getOrDefault(false))
                         }
+                        "openSourceTree" -> {
+                            if (treePickerResult != null) {
+                                result.error("picker_pending", "目录选择器已在打开中", null)
+                            } else {
+                                try {
+                                    treePickerResult = result
+                                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                        addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                                        addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+                                    }
+                                    startActivityForResult(intent, OPEN_DOCUMENT_TREE_REQUEST)
+                                } catch (e: Exception) {
+                                    treePickerResult = null
+                                    result.error("no_document_picker", "系统没有可用的目录选择界面", null)
+                                }
+                            }
+                        }
+                        "listSourceTree" -> {
+                            val treeUri = call.argument<String>("treeUri")
+                            if (treeUri.isNullOrEmpty()) {
+                                result.error("invalid_tree", "目录地址无效", null)
+                            } else {
+                                Thread {
+                                    val outcome = runCatching { listTreeDocuments(Uri.parse(treeUri)) }
+                                    runOnUiThread {
+                                        outcome.fold(
+                                            { result.success(it) },
+                                            { result.error("list_tree_failed", it.message ?: "无法读取目录", null) }
+                                        )
+                                    }
+                                }.start()
+                            }
+                        }
+                        "readDocumentBytes" -> {
+                            val uri = call.argument<String>("uri")
+                            if (uri.isNullOrEmpty()) {
+                                result.error("invalid_document", "文件地址无效", null)
+                            } else {
+                                Thread {
+                                    val outcome = runCatching {
+                                        val bytes = contentResolver.openInputStream(Uri.parse(uri))?.use { input ->
+                                            input.readBytes()
+                                        } ?: throw IOException("无法打开文件")
+                                        if (bytes.size > 64 * 1024 * 1024) throw IOException("文件过大")
+                                        bytes
+                                    }
+                                    runOnUiThread {
+                                        outcome.fold(
+                                            { result.success(it) },
+                                            { result.error("read_failed", it.message ?: "无法读取文件", null) }
+                                        )
+                                    }
+                                }.start()
+                            }
+                        }
                         "requestVideoExport" -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
                                 checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
@@ -1040,8 +1099,79 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    private fun listTreeDocuments(treeUri: Uri): List<Map<String, Any?>> {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rows = ArrayList<Map<String, Any?>>()
+        fun walk(docId: String, relativeDir: String, depth: Int) {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            )
+            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
+                val timeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                val mimeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val childId = cursor.getString(idIdx) ?: continue
+                    val name = cursor.getString(nameIdx) ?: continue
+                    val mime = cursor.getString(mimeIdx) ?: ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (depth < 4 && rows.size < 5000 && !name.startsWith(".")) {
+                            val childRel = if (relativeDir.isEmpty()) name else "$relativeDir/$name"
+                            walk(childId, childRel, depth + 1)
+                        }
+                    } else {
+                        if (rows.size >= 5000) return
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        val size = if (cursor.isNull(sizeIdx)) 0L else cursor.getLong(sizeIdx)
+                        val modified = if (cursor.isNull(timeIdx)) 0L else cursor.getLong(timeIdx)
+                        rows.add(
+                            mapOf(
+                                "uri" to docUri.toString(),
+                                "name" to name,
+                                "size" to size,
+                                "lastModified" to modified,
+                                "relativeDir" to relativeDir
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        walk(rootDocId, "", 1)
+        return rows
+    }
+
+    private fun treeDisplayName(uri: Uri): String {
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        return runCatching {
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull() ?: DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':')
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == OPEN_DOCUMENT_TREE_REQUEST) {
+            val result = treePickerResult ?: return
+            treePickerResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || data == null) {
+                result.success(null)
+                return
+            }
+            val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+            result.success(mapOf("uri" to uri.toString(), "name" to treeDisplayName(uri)))
+            return
+        }
         if (requestCode != CREATE_DOCUMENT_REQUEST) {
             return super.onActivityResult(requestCode, resultCode, data)
         }

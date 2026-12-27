@@ -234,6 +234,36 @@ class AppDevice {
     } catch (_) {}
   }
 
+  static Future<Map<String, dynamic>?> openSourceTree() async {
+    try {
+      return await channel.invokeMapMethod<String, dynamic>('openSourceTree');
+    } on PlatformException catch (error) {
+      throw AppFailure(error.message ?? '无法打开目录选择器');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> listSourceTree(
+    String treeUri,
+  ) async {
+    final data = await channel.invokeMethod<List<dynamic>>('listSourceTree', {
+      'treeUri': treeUri,
+    });
+    return [
+      for (final row in data ?? const [])
+        if (row is Map) Map<String, dynamic>.from(row),
+    ];
+  }
+
+  static Future<Uint8List?> readDocumentBytes(String uri) async {
+    try {
+      return await channel.invokeMethod<Uint8List>('readDocumentBytes', {
+        'uri': uri,
+      });
+    } on PlatformException catch (error) {
+      throw AppFailure(error.message ?? '无法读取所选文件');
+    }
+  }
+
   static Future<({int level, bool charging})?> battery() async {
     try {
       final data = await channel.invokeMapMethod<String, dynamic>('battery');

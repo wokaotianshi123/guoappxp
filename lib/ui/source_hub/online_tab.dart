@@ -101,17 +101,14 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     if (_custom.any((item) => item.url == preset.url)) return;
     _custom.add(preset);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      _customSubscriptionsKey,
-      [
-        for (final item in _custom)
-          jsonEncode({
-            'kind': item.kind.name,
-            'name': item.name,
-            'url': item.url,
-          }),
-      ],
-    );
+    await prefs.setStringList(_customSubscriptionsKey, [
+      for (final item in _custom)
+        jsonEncode({
+          'kind': item.kind.name,
+          'name': item.name,
+          'url': item.url,
+        }),
+    ]);
     if (mounted) setState(() {});
   }
 
@@ -130,6 +127,12 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
   Future<void> _importPreset(HubPreset preset) => _run(() async {
     switch (preset.kind) {
       case SourceHubKind.xbpq:
+        final message = await importXbpqHubSubscription(
+          preset.url,
+          repository: _repository,
+          store: widget.store,
+        );
+        hubToast(context, '${preset.name}：$message');
       case SourceHubKind.subscription:
         final result = await _repository.tvboxSubscribe(preset.url);
         widget.store.sourcesChanged();
@@ -163,7 +166,8 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
       List<SubscriptionCandidate>, {
       void Function(SubscriptionProgress)? onProgress,
       bool Function()? isCancelled,
-    }) importSelected;
+    })
+    importSelected;
     final js = _jsService;
     final py = _pyService;
     if (kind == SourceHubKind.js && js != null) {
@@ -201,12 +205,11 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
         title: '选择要导入的 ${kind.label} 源',
         notice: fetch.notice,
         candidates: fetch.candidates,
-        onImport: (selected, onProgress, isCancelled) =>
-            importSelected(
-              selected,
-              onProgress: onProgress,
-              isCancelled: isCancelled,
-            ),
+        onImport: (selected, onProgress, isCancelled) => importSelected(
+          selected,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        ),
       ),
     );
     if (report == null) return;
@@ -309,30 +312,29 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
     });
   }
 
-  Future<void> _importUrl(SourceHubKind kind, String url, String label) => _run(
-    () async {
-      final lower = url.toLowerCase();
-      if (!lower.endsWith('.zip') &&
-          (kind == SourceHubKind.js || kind == SourceHubKind.py)) {
-        await _importScriptSubscription(kind, url, label);
-      } else {
-        final message = await importHubUrl(
-          kind,
-          url,
-          repository: _repository,
-          store: widget.store,
-          js: _jsService,
-          py: _pyService,
-          onPickModules: (entries) => pickHubModules(context, entries),
+  Future<void> _importUrl(SourceHubKind kind, String url, String label) =>
+      _run(() async {
+        final lower = url.toLowerCase();
+        if (!lower.endsWith('.zip') &&
+            (kind == SourceHubKind.js || kind == SourceHubKind.py)) {
+          await _importScriptSubscription(kind, url, label);
+        } else {
+          final message = await importHubUrl(
+            kind,
+            url,
+            repository: _repository,
+            store: widget.store,
+            js: _jsService,
+            py: _pyService,
+            onPickModules: (entries) => pickHubModules(context, entries),
+          );
+          hubToast(context, message);
+        }
+        await _remember(
+          HubPreset(kind: kind, name: label, url: url, description: '用户添加'),
         );
-        hubToast(context, message);
-      }
-      await _remember(
-        HubPreset(kind: kind, name: label, url: url, description: '用户添加'),
-      );
-      await _load();
-    },
-  );
+        await _load();
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -359,11 +361,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
               buttonLabel: '导入 XBPQ 订阅',
               qrTitle: '导入 XBPQ 订阅',
               enabled: !_busy,
-              onSubmit: (url) => _importUrl(
-                SourceHubKind.xbpq,
-                url,
-                'XBPQ 订阅',
-              ),
+              onSubmit: (url) => _importUrl(SourceHubKind.xbpq, url, 'XBPQ 订阅'),
             ),
             HubUrlField(
               controller: _module,
@@ -373,11 +371,8 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
               buttonLabel: '导入模块仓库 / 压缩包',
               qrTitle: '导入小果模块仓库',
               enabled: !_busy,
-              onSubmit: (url) => _importUrl(
-                SourceHubKind.module,
-                url,
-                '小果模块仓库',
-              ),
+              onSubmit: (url) =>
+                  _importUrl(SourceHubKind.module, url, '小果模块仓库'),
             ),
             HubUrlField(
               controller: _js,
@@ -387,8 +382,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
               buttonLabel: '导入 JS 订阅',
               qrTitle: '导入 JS 订阅',
               enabled: !_busy,
-              onSubmit: (url) =>
-                  _importUrl(SourceHubKind.js, url, 'JS 订阅'),
+              onSubmit: (url) => _importUrl(SourceHubKind.js, url, 'JS 订阅'),
             ),
             HubUrlField(
               controller: _py,
@@ -398,8 +392,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
               buttonLabel: '导入 PY 订阅',
               qrTitle: '导入 PY 订阅',
               enabled: !_busy,
-              onSubmit: (url) =>
-                  _importUrl(SourceHubKind.py, url, 'PY 订阅'),
+              onSubmit: (url) => _importUrl(SourceHubKind.py, url, 'PY 订阅'),
             ),
           ],
         ),
@@ -425,9 +418,7 @@ class _OnlineHubTabState extends State<OnlineHubTab> {
                     : preset.url,
                 trailing: TextButton(
                   onPressed: _busy ? null : () => _importPreset(preset),
-                  child: Text(
-                    preset.isRepository ? '导入仓库' : '导入',
-                  ),
+                  child: Text(preset.isRepository ? '导入仓库' : '导入'),
                 ),
               ),
           ],
@@ -524,9 +515,9 @@ class _SectionCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Text(
           title,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
         ),
       ),
       SettingsCard(children: children),

@@ -408,10 +408,7 @@ class UpdateService {
   Future<UpdateRelease?> latestRelease() async {
     final apiUrl =
         'https://api.github.com/repos/$updateRepository/releases/latest';
-    for (final url in githubAccelCandidateUrls(
-      apiUrl,
-      directFirst: true,
-    )) {
+    for (final url in githubAccelCandidateUrls(apiUrl, directFirst: true)) {
       try {
         final text = await _fetch(Uri.parse(url));
         final release = UpdateRelease.fromJson(jsonDecode(text));
@@ -670,6 +667,19 @@ Future<void> openUpdatePage() async {
   final uri = Uri.parse(updateReleasesPage);
   if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
   throw UpdateFailure('无法打开浏览器，请手动访问 $updateReleasesPage');
+}
+
+Future<void> openUpdateAssetInBrowser(UpdateAsset asset) async {
+  final uri = Uri.tryParse(asset.url.trim());
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    throw UpdateFailure('安装包下载地址无效');
+  }
+  var opened = false;
+  try {
+    opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (opened) return;
+  throw UpdateFailure('无法打开浏览器，请手动访问 ${asset.url}');
 }
 
 String formatUpdateSize(int bytes) => bytes <= 0 ? '大小未知' : _formatBytes(bytes);

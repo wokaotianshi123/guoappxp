@@ -16,6 +16,8 @@ import '../widgets/group_card.dart';
 /// 检查的是 GitHub Releases（wokaotianshi123/guoappxp）：有新版本就按当前
 /// 平台与 ABI 挑安装包，下载链接依次尝试 GitHub 加速前缀，失败再直连。
 /// 安卓包下完直接交给系统安装器，桌面端打开安装包，其它平台打开下载页。
+enum _UpdateOfferAction { later, browser, install }
+
 class UpdateCheckTile extends StatefulWidget {
   const UpdateCheckTile({super.key, required this.currentVersion});
   final String currentVersion;
@@ -88,7 +90,7 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
     if (asset == null) return;
     // iOS 只能打开发布页让用户自己侧载，不白下载上百 MB 的 ipa。
     final canInstall = !Platform.isIOS;
-    final accepted = await showDialog<bool>(
+    final action = await showDialog<_UpdateOfferAction>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('发现新版本 ${check.latest}'),
@@ -104,8 +106,8 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
                 const Text('这个安装包的 sha256 与上次下载的不同，是本版本重新出的包。'),
               Text(
                 canInstall
-                    ? '下载会依次尝试可用的 GitHub 加速前缀，全部失败后改用 GitHub 原链接。'
-                    : 'iOS 需要自己侧载 ipa，这里只打开发布页。',
+                    ? '下载会依次尝试可用的 GitHub 加速前缀，全部失败后改用 GitHub 原链接。也可改用浏览器下载。'
+                    : 'iOS 需要自己侧载 ipa，这里只打开发布页，也可用浏览器下载。',
               ),
               if (asset.sha256.isNotEmpty)
                 Text(
@@ -115,26 +117,47 @@ class _UpdateCheckTileState extends State<UpdateCheckTile> {
             ],
           ),
         ),
+        actionsOverflowDirection: VerticalDirection.down,
         actions: [
           FocusRing(
             radius: 20,
             child: TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _UpdateOfferAction.later),
               child: const Text('稍后'),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton.tonalIcon(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _UpdateOfferAction.browser),
+              icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+              label: const Text('用浏览器下载'),
             ),
           ),
           FocusRing(
             radius: 20,
             child: FilledButton(
               autofocus: true,
-              onPressed: () => Navigator.pop(dialogContext, true),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _UpdateOfferAction.install),
               child: Text(canInstall ? '下载并安装' : '打开下载页'),
             ),
           ),
         ],
       ),
     );
-    if (accepted != true || !mounted) return;
+    if (action == null || action == _UpdateOfferAction.later || !mounted)
+      return;
+    if (action == _UpdateOfferAction.browser) {
+      try {
+        await openUpdateAssetInBrowser(asset);
+      } catch (error) {
+        _notify('$error');
+      }
+      return;
+    }
     if (!canInstall) {
       // iOS 装不了 ipa（需要电脑或侧载工具），只把发布页打开。
       try {
