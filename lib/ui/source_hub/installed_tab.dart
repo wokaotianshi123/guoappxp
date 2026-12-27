@@ -386,109 +386,142 @@ class _InstalledHubTabState extends State<InstalledHubTab> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = _sources();
-    final layout = widget.store.sourceLayout;
-    final groups = groupHubSources(sources);
     return ListenableBuilder(
       listenable: widget.store,
-      builder: (context, _) => Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '共 ${sources.length} 个源 · ${groups.length} 个分组'
-                    '${_checkedAt.isEmpty ? '' : ' · 更新检测 $_checkedAt'}',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-                if (widget.onOpenGroupManager != null)
-                  FocusRing(
-                    radius: 20,
-                    child: TextButton.icon(
-                      onPressed: widget.onOpenGroupManager,
-                      icon: const Icon(Icons.account_tree_outlined, size: 18),
-                      label: const Text('分组优化'),
-                    ),
-                  ),
-                FocusRing(
-                  radius: 20,
-                  child: TextButton.icon(
-                    onPressed: _checking || _busy || sources.isEmpty
-                        ? null
-                        : _checkUpdates,
-                    icon: const Icon(Icons.update_rounded, size: 18),
-                    label: Text(_checking ? '检测中…' : '检查更新'),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: TextButton.icon(
-                    onPressed: _busy ? null : _restoreDefaults,
-                    icon: const Icon(Icons.restore_rounded, size: 18),
-                    label: const Text('一键恢复默认'),
-                  ),
-                ),
-              ],
+      builder: (context, _) {
+        final sources = _sources();
+        final layout = widget.store.sourceLayout;
+        final groups = groupHubSources(sources);
+        final summary = Text(
+          '共 ${sources.length} 个源 · ${groups.length} 个分组'
+          '${_checkedAt.isEmpty ? '' : ' · 更新检测 $_checkedAt'}',
+          style: const TextStyle(fontSize: 13),
+        );
+        final buttonStyle = TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          visualDensity: VisualDensity.compact,
+          minimumSize: const Size(0, 40),
+        );
+        final actions = [
+          if (widget.onOpenGroupManager != null)
+            FocusRing(
+              radius: 20,
+              child: TextButton.icon(
+                style: buttonStyle,
+                onPressed: widget.onOpenGroupManager,
+                icon: const Icon(Icons.account_tree_outlined, size: 18),
+                label: const Text('分组优化'),
+              ),
+            ),
+          FocusRing(
+            radius: 20,
+            child: TextButton.icon(
+              style: buttonStyle,
+              onPressed: _checking || _busy || sources.isEmpty
+                  ? null
+                  : _checkUpdates,
+              icon: const Icon(Icons.update_rounded, size: 18),
+              label: Text(_checking ? '检测中…' : '检查更新'),
             ),
           ),
-          if (_checking) const LinearProgressIndicator(),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(0, 0, 0, 32),
-              children: [
-                for (final group in groups) ...[
-                  SourceGroupHeader(
-                    name: group.name,
-                    count: group.items.length,
-                    collapsed: layout.isCollapsed(group.key),
-                    onToggleCollapsed: () =>
-                        saveSetting(context, () async {
-                          await widget.store.setSourceGroupCollapsed(
-                            group.key,
-                            !layout.isCollapsed(group.key),
-                          );
-                        }),
-                  ),
-                  if (!layout.isCollapsed(group.key)) ...[
-                    SettingsCard(
+          FocusRing(
+            radius: 20,
+            child: TextButton.icon(
+              style: buttonStyle,
+              onPressed: _busy ? null : _restoreDefaults,
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              label: const Text('一键恢复默认'),
+            ),
+          ),
+        ];
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 600) {
+                    return Row(
                       children: [
-                        for (final item in group.items)
-                          _SourceTile(
-                            item: item,
-                            update: _updates[item.id] ?? '',
-                            onToggle: (value) => _toggle(item, value),
-                            onDetails: item.kind == SourceHubKind.module && !_busy
-                                ? () => _showDetails(item)
-                                : null,
-                            onCheck: _busy ? null : () => _checkOne(item),
-                            onUpdate: _updates.containsKey(item.id)
-                                ? () => _applyUpdate(item)
-                                : null,
-                            onExport: _busy ? null : () => _exportOne(item),
-                            onUninstall: item.builtin ||
-                                    item.kind == SourceHubKind.subscription ||
-                                    _busy
-                                ? null
-                                : () => _uninstallOne(item),
-                          ),
+                        Expanded(child: summary),
+                        ...actions,
                       ],
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                ],
-                if (sources.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: Text('还没有已安装的源')),
-                  ),
-              ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      summary,
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 2,
+                        children: actions,
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-        ],
-      ),
+            if (_checking) const LinearProgressIndicator(),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(0, 0, 0, 32),
+                children: [
+                  for (final group in groups) ...[
+                    SourceGroupHeader(
+                      name: group.name,
+                      count: group.items.length,
+                      collapsed: layout.isCollapsed(group.key),
+                      onToggleCollapsed: () =>
+                          saveSetting(context, () async {
+                            await widget.store.setSourceGroupCollapsed(
+                              group.key,
+                              !layout.isCollapsed(group.key),
+                            );
+                          }),
+                    ),
+                    if (!layout.isCollapsed(group.key)) ...[
+                      SettingsCard(
+                        children: [
+                          for (final item in group.items)
+                            _SourceTile(
+                              item: item,
+                              update: _updates[item.id] ?? '',
+                              onToggle: (value) => _toggle(item, value),
+                              onDetails:
+                                  item.kind == SourceHubKind.module && !_busy
+                                  ? () => _showDetails(item)
+                                  : null,
+                              onCheck: _busy ? null : () => _checkOne(item),
+                              onUpdate: _updates.containsKey(item.id)
+                                  ? () => _applyUpdate(item)
+                                  : null,
+                              onExport: _busy ? null : () => _exportOne(item),
+                              onUninstall:
+                                  item.builtin ||
+                                      item.kind ==
+                                          SourceHubKind.subscription ||
+                                      _busy
+                                  ? null
+                                  : () => _uninstallOne(item),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                  if (sources.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: Text('还没有已安装的源')),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
