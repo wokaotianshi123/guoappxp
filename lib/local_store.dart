@@ -1123,6 +1123,11 @@ class LocalStore extends ChangeNotifier {
     return _userSetting('playback', value.toJson());
   }
 
+  /// 队列式更新播放偏好：连拨开关时每次基于最新值 copyWith，避免互相冲掉。
+  Future<void> updatePlaybackPreferences(
+    PlaybackPreferences Function(PlaybackPreferences current) update,
+  ) => setPlaybackPreferences(update(playbackPreferences));
+
   Future<void> setDownloadPreferences(DownloadPreferences value) {
     DownloadPreferences.fromJson(value.toJson());
     return _userSetting('downloadPreferences', value.toJson());

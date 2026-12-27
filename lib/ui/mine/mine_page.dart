@@ -11,14 +11,10 @@ import '../app_scope.dart';
 import '../../live/live_page.dart';
 import '../audiobook/audiobook_page.dart';
 import '../downloads/downloads_page.dart';
-import '../modules/modules_page.dart';
 import '../music/music_page.dart';
-import '../settings/js_sandbox_page.dart';
-import '../settings/py_sandbox_page.dart';
-import '../settings/source_manager_page.dart';
-import '../settings/sources_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
+import '../source_hub/source_hub_page.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
 
@@ -64,30 +60,10 @@ class MinePage extends StatelessWidget {
     ),
   );
 
-  /// 自定义模块入口：站源模块的安装、更新、导出与在线仓库。模块曾经藏在
-  /// 「站源 › 模块」里面，改成和 下载 / 直播 / 设置 平级的独立入口，
-  /// 模块页不再套在站源页的页签里（issue #7）。
-  void _openModules(BuildContext context) =>
-      openPage<void>(context, (_) => ModulesPage(store: store));
-
-  /// 分组优化：模块源、XBPQ、JS / PY 沙箱源与订阅源统一在这里整理、折叠和
-  /// 校验。原先藏在发现页站源菜单和各管理页里，现在收进「我的」独立成入口。
-  void _openSourceManager(BuildContext context) =>
-      openPage<void>(context, (_) => SourceManagerPage(store: store));
-
-  /// 自定义XBPQ 入口：内置站源的开关与自定义源管理。原来这一项叫「站源」，
-  /// 还兼着模块商店的入口；模块独立之后按实际内容改名。
-  void _openSources(BuildContext context) =>
-      openPage<void>(context, (_) => SourcesPage(store: store));
-
-  /// JS 沙箱：导入 / 启用 .js 脚本源。脚本在端侧独立上下文里跑，与内核
-  /// 站源完全解耦——与「自定义XBPQ」并列，一个管规则源，一个管脚本源。
-  void _openJsSandbox(BuildContext context) =>
-      openPage<void>(context, (_) => JsSandboxPage(store: store));
-
-  /// PY 沙箱：导入 / 启用 .py 蜘蛛源。
-  void _openPySandbox(BuildContext context) =>
-      openPage<void>(context, (_) => PySandboxPage(store: store));
+  /// 统一源管理：在线仓库和订阅、已安装、本地加载、备份与恢复四个二级页，
+  /// 收拢原先分散的分组优化、自定义模块、自定义XBPQ、JS / PY 沙箱入口。
+  void _openSourceHub(BuildContext context, {int tab = 0}) =>
+      openPage<void>(context, (_) => SourceHubPage(store: store, initialTab: tab));
 
   /// 听书：找书 / 书架 / 历史。原来是底部一级标签，现在收进「我的」，
   /// 功能不变，只是不再常驻首屏。
@@ -133,29 +109,9 @@ class MinePage extends StatelessWidget {
       onTap: () => _openMusic(context),
     ),
     _Entry(
-      icon: Icons.account_tree_outlined,
-      title: '分组优化',
-      onTap: () => _openSourceManager(context),
-    ),
-    _Entry(
-      icon: Icons.extension_outlined,
-      title: '自定义模块',
-      onTap: () => _openModules(context),
-    ),
-    _Entry(
-      icon: Icons.dns_outlined,
-      title: '自定义XBPQ',
-      onTap: () => _openSources(context),
-    ),
-    _Entry(
-      icon: Icons.javascript_rounded,
-      title: 'JS 沙箱',
-      onTap: () => _openJsSandbox(context),
-    ),
-    _Entry(
-      icon: Icons.terminal,
-      title: 'PY 沙箱',
-      onTap: () => _openPySandbox(context),
+      icon: Icons.source_outlined,
+      title: '源管理',
+      onTap: () => _openSourceHub(context),
     ),
     if (store.canDownload)
       _Entry(
@@ -272,34 +228,10 @@ class MinePage extends StatelessWidget {
         onTap: () => _openMusic(context),
       ),
       _TelevisionEntry(
-        icon: Icons.account_tree_outlined,
-        title: '分组优化',
-        subtitle: '分组、开关与站源校验',
-        onTap: () => _openSourceManager(context),
-      ),
-      _TelevisionEntry(
-        icon: Icons.extension_outlined,
-        title: '自定义模块',
-        subtitle: '安装、更新与在线仓库',
-        onTap: () => _openModules(context),
-      ),
-      _TelevisionEntry(
-        icon: Icons.dns_outlined,
-        title: '自定义XBPQ',
-        subtitle: '内置站源开关与自定义XBPQ',
-        onTap: () => _openSources(context),
-      ),
-      _TelevisionEntry(
-        icon: Icons.javascript_rounded,
-        title: 'JS 沙箱',
-        subtitle: '导入与启用 .js 脚本源',
-        onTap: () => _openJsSandbox(context),
-      ),
-      _TelevisionEntry(
-        icon: Icons.terminal,
-        title: 'PY 沙箱',
-        subtitle: '导入与启用 .py 蜘蛛源',
-        onTap: () => _openPySandbox(context),
+        icon: Icons.source_outlined,
+        title: '源管理',
+        subtitle: '在线仓库和订阅、已安装、本地加载、备份与恢复',
+        onTap: () => _openSourceHub(context),
       ),
       if (store.canDownload)
         _TelevisionEntry(

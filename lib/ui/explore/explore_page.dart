@@ -11,8 +11,7 @@ import '../../live/live_page.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../shell/app_shell.dart';
-import '../modules/modules_page.dart';
-import '../settings/sources_page.dart';
+import '../source_hub/source_hub_page.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
 import '../widgets/bar_button.dart';
@@ -167,26 +166,27 @@ class ExplorePageState extends State<ExplorePage> {
                 if (!television) const PageHeader(title: '发现'),
                 Expanded(
                   child: SourceSite.values.isEmpty
-                      ? StatusView(
-                          title: '还没有安装站源',
-                          message: widget.store.profile.admin
-                              ? '站源以模块的形式提供，请在 我的 › 自定义模块 安装。'
-                              : '请联系管理员安装站源模块。',
-                          icon: Icons.extension_off_rounded,
-                          action: '前往自定义模块',
-                          onAction: () => openPage<void>(
-                            context,
-                            (_) => ModulesPage(store: widget.store),
-                          ),
-                        )
+                          ? StatusView(
+                              title: '还没有安装站源',
+                              message: widget.store.profile.admin
+                                  ? '站源以模块的形式提供，请在 我的 › 源管理 安装。'
+                                  : '请联系管理员安装站源模块。',
+                              icon: Icons.extension_off_rounded,
+                              action: '前往源管理',
+                              onAction: () => openPage<void>(
+                                context,
+                                (_) => SourceHubPage(store: widget.store),
+                              ),
+                            )
                       : StatusView(
                           title: '暂无可用站源',
-                          message: '请在 我的 › 自定义XBPQ 中开启站源，或联系管理员开放权限。',
+                          message: '请在 我的 › 源管理 › 已安装 中开启站源，或联系管理员开放权限。',
                           icon: Icons.public_off_rounded,
-                          action: '前往自定义XBPQ',
+                          action: '前往源管理',
                           onAction: () => openPage<void>(
                             context,
-                            (_) => SourcesPage(store: widget.store),
+                            (_) =>
+                                SourceHubPage(store: widget.store, initialTab: 1),
                           ),
                         ),
                 ),

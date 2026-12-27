@@ -69,6 +69,9 @@ String _diagnostic(Object error) {
 }
 
 class PlaybackSession extends ChangeNotifier {
+  /// 本地文件 / 网址直连播放时直接给播放器用的播放计划，跳过站源解析。
+  final PlaybackPlan? directPlan;
+
   PlaybackSession({
     required this.repository,
     required this.store,
@@ -79,6 +82,7 @@ class PlaybackSession extends ChangeNotifier {
     required int index,
     double position = 0,
     bool autoplay = true,
+    this.directPlan,
   }) : _player = player,
        _standbyFactory = standbyFactory,
        _engaged = autoplay,
@@ -91,7 +95,10 @@ class PlaybackSession extends ChangeNotifier {
     _danmakuEnabled = preferences.danmaku;
     _videoFit = preferences.videoFit;
     _skipRange = store.dramaSkip(detail.drama.id);
-    _unmutedVolume = store.playerVolume.clamp(1.0, 100.0);
+    _unmutedVolume = store.playerVolume.clamp(
+      1.0,
+      volumeCap(boost: preferences.volumeBoost),
+    );
     unawaited(_player.setVolume(_unmutedVolume));
     _loader = PlaybackLoader(repository);
     _preloader = PlaybackPreloader(repository)..addListener(_prime);
@@ -397,6 +404,8 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 当前剧的跳过片头片尾区间（#344）。
   DramaSkipRange get skipRange => _skipRange;
+  bool get volumeBoost => store.playbackPreferences.volumeBoost;
+  double get volumeMax => volumeCap(boost: volumeBoost);
   double get speed => _speed;
   DateTime? get sleepAt => _sleepAt;
   int get sleepMinutes => _sleepMinutes;
@@ -483,12 +492,23 @@ class PlaybackSession extends ChangeNotifier {
     _outroSkipped = false;
   }
 
+  /// 有效跳过区间：按剧记忆优先，未单独设置时用全局默认片头/片尾秒数。
+  DramaSkipRange get _effectiveSkipRange {
+    if (!_skipRange.isEmpty) return _skipRange;
+    final preferences = store.playbackPreferences;
+    return DramaSkipRange(
+      introSeconds: preferences.skipIntroSeconds,
+      outroSeconds: preferences.skipOutroSeconds,
+    ).normalized();
+  }
+
   /// 片头跳过：首次播放、进度落在片头区间内时跳到片头终点。
   void _maybeSkipIntro(Duration position) {
     if (_closed || !ready || _openedIndex != _index) return;
-    if (_skipRange.introSeconds <= 0 || _appliedIntroSeconds > 0) return;
+    final range = _effectiveSkipRange;
+    if (range.introSeconds <= 0 || _appliedIntroSeconds > 0) return;
     final intro = effectiveIntroSeconds(
-      introSeconds: _skipRange.introSeconds,
+      introSeconds: range.introSeconds,
       durationSeconds: player.state.duration.inSeconds,
     );
     if (intro <= 0) return;
@@ -506,10 +526,11 @@ class PlaybackSession extends ChangeNotifier {
   /// 片尾跳过：进度到片尾触发点后切下一集。
   void _maybeSkipOutro(Duration position) {
     if (_closed || !ready || _openedIndex != _index || !_playIntent) return;
-    if (_skipRange.outroSeconds <= 0 || _outroSkipped) return;
+    final range = _effectiveSkipRange;
+    if (range.outroSeconds <= 0 || _outroSkipped) return;
     final trigger = outroTriggerSeconds(
-      introSeconds: _skipRange.introSeconds,
-      outroSeconds: _skipRange.outroSeconds,
+      introSeconds: range.introSeconds,
+      outroSeconds: range.outroSeconds,
       durationSeconds: player.state.duration.inSeconds,
     );
     if (trigger == null) return;
@@ -964,7 +985,10 @@ class PlaybackSession extends ChangeNotifier {
     final position = currentPosition;
     final action = current.local
         ? PlaybackRecoveryAction.stop
-        : _recovery.next(current);
+        : _recovery.next(
+            current,
+            mode: store.playbackPreferences.failureMode,
+          );
     DiaryService.add(
       '[Play] 自动恢复 原因=$reason 处理=${action.name} 线路=${current.routeIndex + 1}/${current.routeCount}',
     );
@@ -1178,7 +1202,9 @@ class PlaybackSession extends ChangeNotifier {
         }
       });
       if (!_current(ticket)) return;
-      prepared = retained != null
+      prepared = directPlan != null
+          ? directPlan
+          : retained != null
           ? switch (_routeRequest) {
               final route? => await _loader.selectRoute(retained!, route),
               null => await _loader.fallback(retained!),
@@ -1761,7 +1787,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void setVolume(double value) {
-    final volume = value.clamp(0.0, 100.0);
+    final volume = clampVolume(value, boost: volumeBoost);
     if (volume > 0) {
       _unmutedVolume = volume;
       _volumeTimer?.cancel();
@@ -1772,7 +1798,9 @@ class PlaybackSession extends ChangeNotifier {
 
   void _saveVolume() {
     _volumeTimer = null;
-    unawaited(store.setPlayerVolume(_unmutedVolume).catchError((Object _) {}));
+    // 音量增强下的高音量仅临时生效，不污染普通模式下的默认音量。
+    final persisted = clampVolume(_unmutedVolume, boost: false);
+    unawaited(store.setPlayerVolume(persisted).catchError((Object _) {}));
   }
 
   void _applyVolume(double volume) {
@@ -1781,14 +1809,19 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   double changeVolume(double delta) {
-    final volume = (player.state.volume + delta).clamp(0.0, 100.0);
+    final volume = clampVolume(
+      player.state.volume + delta,
+      boost: volumeBoost,
+    );
     setVolume(volume);
     return volume;
   }
 
   double toggleMute() {
     final current = player.state.volume;
-    if (current > 0) _unmutedVolume = current;
+    if (current > 0) {
+      _unmutedVolume = clampVolume(current, boost: volumeBoost);
+    }
     final target = current > 0 ? 0.0 : _unmutedVolume;
     _applyVolume(target);
     return target;
@@ -2014,6 +2047,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> saveProgress({bool quiet = false}) async {
+    // 本地文件 / 网址直连播放不写观看历史。
+    if (directPlan != null) return;
     if (!_engaged || _openedIndex < 0 || store.profileEpoch != _epoch) return;
     final position = player.state.position.inMilliseconds / 1000;
     final duration = player.state.duration.inMilliseconds / 1000;

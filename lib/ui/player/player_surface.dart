@@ -20,6 +20,7 @@ import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../../cast/cast_controller.dart';
 import '../../cast/cast_sheet.dart';
+import 'custom_speed_slider.dart';
 import 'danmaku_overlay.dart';
 import 'fade_presence.dart';
 import 'playback_handle.dart';
@@ -975,11 +976,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   Widget _popupBody(BuildContext context, _Popup popup) {
     final body = switch (popup) {
       _Popup.volume => _volume(context),
-      _Popup.speed => _options<double>(
-        values: playbackSpeeds.reversed.toList(),
-        selected: _session.speed,
-        label: (value) => '${value}x',
-        onSelected: (value) => _change(() => _session.setSpeed(value)),
+      _Popup.speed => SizedBox(
+        width: 260,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _options<double>(
+              values: playbackSpeeds.reversed.toList(),
+              selected: _session.speed,
+              label: speedLabel,
+              onSelected: (value) => _change(() => _session.setSpeed(value)),
+            ),
+            CustomSpeedSlider(
+              speed: _session.speed,
+              dark: true,
+              onSelected: (speed) => _change(() => _session.setSpeed(speed)),
+            ),
+          ],
+        ),
       ),
       _Popup.quality => _options<int>(
         values: [..._session.qualities, 0],

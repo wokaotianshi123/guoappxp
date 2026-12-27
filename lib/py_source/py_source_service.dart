@@ -355,6 +355,19 @@ class PySourceService extends ChangeNotifier {
     _changed();
   });
 
+  /// 恢复随包内置的 py 源（「一键恢复默认」调用）。
+  Future<void> restoreBundled() => _withLoading(() async {
+    final preferences = _preferences ??= await SharedPreferences.getInstance();
+    for (final bundled in _bundledSources) {
+      await preferences.remove(bundled.versionKey);
+    }
+    await _seedBundled();
+    await _scan();
+    _activeSourceId = _sources.isEmpty ? '' : _sources.first.id;
+    await preferences.setString(_activeSourceKey, _activeSourceId);
+    _changed();
+  });
+
   /// 导出选中的 py 源为 zip；[ids] 为空表示全部。
   ///
   /// 包内布局与 JS 沙箱一致：一份订阅配置 + 每个脚本本体。

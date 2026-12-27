@@ -2,15 +2,47 @@ import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 import 'catalog_sort.dart';
+import 'desktop_player_bindings.dart';
+import 'playback_skip.dart' show clampSkipSeconds;
 
-const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
-// 细粒度倍速（#350）：0.5~3 倍、0.05 步长连续可调。离散菜单仍用 playbackSpeeds，
-// 播放设置面板用下面的范围 + snap 提供滑块。
-const minPlaybackSpeed = 0.5;
-const maxPlaybackSpeed = 3.0;
-const playbackStepsPerUnit = 20;
-double snapPlaybackSpeed(double speed) =>
-    (speed * playbackStepsPerUnit).round() / playbackStepsPerUnit;
+const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0];
+
+/// 自定义倍速范围与步进（滑杆/±钮/遥控左右键共用）：
+/// 0.01 微调（如 1.03），常规档位见 [playbackSpeeds]。
+const customSpeedMin = .25;
+const customSpeedMax = 4.0;
+const customSpeedStep = .01;
+
+double clampCustomSpeed(double value) => value.isNaN
+    ? 1.0
+    : ((value.clamp(customSpeedMin, customSpeedMax) * 100).round() / 100)
+          .toDouble();
+
+String speedLabel(double speed) =>
+    '${speed == speed.roundToDouble() ? speed.toInt() : speed}x';
+
+/// [ ] 快捷键步进倍速：沿常规档位上下一档；当前是自定义
+/// 倍速（如 1.03）时跳到相邻档位（] 到 1.1、[ 到 1.0），
+/// 到头停在首尾档不回绕。
+double steppedPlaybackSpeed(double current, {required bool up}) {
+  if (up) {
+    for (final speed in playbackSpeeds) {
+      if (speed > current + 0.001) return speed;
+    }
+    return playbackSpeeds.last;
+  }
+  for (final speed in playbackSpeeds.reversed) {
+    if (speed < current - 0.001) return speed;
+  }
+  return playbackSpeeds.first;
+}
+
+// 兼容旧调用方（细粒度倍速滑块等）使用的别名。
+const minPlaybackSpeed = customSpeedMin;
+const maxPlaybackSpeed = customSpeedMax;
+const playbackStepsPerUnit = 100;
+double snapPlaybackSpeed(double speed) => clampCustomSpeed(speed);
+
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
 const danmakuColors = [
   0xFFFFFFFF,
@@ -20,20 +52,25 @@ const danmakuColors = [
   0xFF8CF08C,
 ];
 
-enum TelevisionDecoder { optimized, hardware, software }
+enum AndroidPlayerEngine { exoplayer, mpv }
 
-/// 播放管线：
-/// - [native]：guoappxp 原有播放器流程（遇到取流报错先换线路、再刷新一次）；
-/// - [compat]：移植 iDuanJu 的恢复次序——先用同一地址重开一次，再切线路/画质，
-///   配合核心的取流合并缓存，避免反复向插件要新地址。
-enum PlaybackEngine {
-  native('原生'),
-  compat('兼容（iDuanJu 管线）');
+/// 播放失败时怎么办（设置 › 播放偏好 › 播放失败时）：
+/// auto 先换本剧其他线路、仍失败再换其他站点的同名剧同集续播；
+/// line 只换线；source 只换站；off 不自动换，停下来报错。
+enum PlaybackFailureMode {
+  auto('自动'),
+  line('自动换线'),
+  source('自动换站'),
+  off('关闭');
 
-  const PlaybackEngine(this.label);
-
+  const PlaybackFailureMode(this.label);
   final String label;
+
+  bool get triesLine => this == auto || this == line;
+  bool get triesSource => this == auto || this == source;
 }
+
+enum TelevisionDecoder { optimized, hardware, software, hardwareDirect }
 
 enum DanmakuCoverage {
   quarter(.25, '顶部四分之一'),
@@ -41,8 +78,26 @@ enum DanmakuCoverage {
   full(1, '全部');
 
   const DanmakuCoverage(this.fraction, this.label);
-
   final double fraction;
+  final String label;
+}
+
+enum DanmakuMerge {
+  off(0, '关闭'),
+  ten(10, '10 秒'),
+  twenty(20, '20 秒'),
+  thirty(30, '30 秒');
+
+  const DanmakuMerge(this.seconds, this.label);
+  final int seconds;
+  final String label;
+}
+
+enum PlaybackEngine {
+  native('原生'),
+  compat('兼容（iDuanJu 管线）');
+
+  const PlaybackEngine(this.label);
   final String label;
 }
 
@@ -57,7 +112,6 @@ enum VideoFit {
   ratio16x9('16:9');
 
   const VideoFit(this.label);
-
   final String label;
 
   Size size(Size box, Size video, double pixelRatio) {
@@ -82,7 +136,7 @@ enum VideoFit {
 }
 
 const danmakuScaleMin = .6;
-const danmakuScaleMax = 1.6;
+const danmakuScaleMax = 2.0;
 
 const danmakuStrokeMin = 0.0;
 const danmakuStrokeMax = 6.0;
@@ -96,12 +150,22 @@ const danmakuSpeedMax = 2.0;
 const danmakuWordLength = 40;
 const danmakuWordLimit = 60;
 
+/// 音量增强开启后的上限（200 约 +6dB）；关闭时上限为 100。
+const volumeBoostMax = 200.0;
+
+double volumeCap({required bool boost}) => boost ? volumeBoostMax : 100.0;
+
+double clampVolume(double value, {required bool boost}) =>
+    value.isFinite ? value.clamp(0.0, volumeCap(boost: boost)) : 0.0;
+
 class PlaybackPreferences {
   const PlaybackPreferences({
     this.speed = 1,
     this.boostSpeed = 2,
     this.quality = 0,
     this.autoAdvance = true,
+    this.reserveRecommend = true,
+    this.failureMode = PlaybackFailureMode.auto,
     this.danmaku = true,
     this.danmakuScale = 1,
     this.danmakuColor = 0xFFFFFFFF,
@@ -111,8 +175,11 @@ class PlaybackPreferences {
     this.danmakuShadow = 3,
     this.danmakuCoverage = DanmakuCoverage.half,
     this.danmakuSpeed = 1,
+    this.danmakuMerge = DanmakuMerge.ten,
     this.danmakuWords = const [],
+    this.danmakuBlockEnabled = true,
     this.preload = true,
+    this.androidEngine = AndroidPlayerEngine.exoplayer,
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.playbackEngine = PlaybackEngine.compat,
     this.preopen,
@@ -129,14 +196,26 @@ class PlaybackPreferences {
     this.autoPictureInPicture = false,
     this.backgroundPlayback = false,
     this.keepPlayingOnExit = false,
+    this.listenMode = false,
+    this.skipIntroSeconds = 0,
+    this.skipOutroSeconds = 0,
+    this.volumeBoost = false,
     this.videoFit = VideoFit.auto,
     this.adBlock = true,
     this.frameInterpolation = false,
+    this.frameInterpolation60 = false,
+    this.qualityEnhance = false,
+    this.desktopBindings = const DesktopPlayerBindings(),
   });
 
   final double speed;
   final int quality;
   final bool autoAdvance;
+
+  /// 看完自动推荐（无限流）：整部/整季看完后直接接着播同类同风格的剧；
+  /// 关掉看完就停。存储键沿用 reserveRecommend，旧存档直接生效。
+  final bool reserveRecommend;
+  final PlaybackFailureMode failureMode;
   final bool danmaku;
   final double danmakuScale;
   final int danmakuColor;
@@ -146,12 +225,15 @@ class PlaybackPreferences {
   final double danmakuShadow;
   final DanmakuCoverage danmakuCoverage;
   final double danmakuSpeed;
+  final DanmakuMerge danmakuMerge;
   final double boostSpeed;
 
   String get boostLabel =>
       '${boostSpeed % 1 == 0 ? boostSpeed.toInt() : boostSpeed} 倍速';
   final List<String> danmakuWords;
+  final bool danmakuBlockEnabled;
   final bool preload;
+  final AndroidPlayerEngine androidEngine;
   final TelevisionDecoder televisionDecoder;
   final PlaybackEngine playbackEngine;
 
@@ -170,12 +252,30 @@ class PlaybackPreferences {
   final bool backgroundPlayback;
 
   /// 退出播放页后继续播放：返回主界面时保留音频，并在底部显示迷你控制条。
-  /// 电视端不生效（电视端没有「主界面」这一层）。
   final bool keepPlayingOnExit;
+
+  /// 听书模式总开关：兼容映射 guoappxp 旧版「后台播放」「退出播放页后继续播放」。
+  final bool listenMode;
+
+  /// 全局默认片头/片尾跳过秒数，0=关；播放页按剧记忆优先。
+  final int skipIntroSeconds;
+  final int skipOutroSeconds;
+  final bool volumeBoost;
+
   final VideoFit videoFit;
   final bool adBlock;
   /// 60 帧补帧：mpv 的帧插值 / 显示同步，只在 mpv 内核生效。
   final bool frameInterpolation;
+  /// 60 帧补帧（新键，兼容 [frameInterpolation]）。
+  final bool frameInterpolation60;
+  /// 画质增强（mpv 高质量缩放+去色带）。
+  final bool qualityEnhance;
+  final DesktopPlayerBindings desktopBindings;
+
+  bool get effectiveBackgroundPlayback => backgroundPlayback || listenMode;
+  bool get effectiveKeepPlayingOnExit => keepPlayingOnExit || listenMode;
+  bool get effectiveFrameInterpolation =>
+      frameInterpolation || frameInterpolation60;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -183,6 +283,8 @@ class PlaybackPreferences {
     double? speed,
     int? quality,
     bool? autoAdvance,
+    bool? reserveRecommend,
+    PlaybackFailureMode? failureMode,
     bool? danmaku,
     double? danmakuScale,
     int? danmakuColor,
@@ -192,9 +294,12 @@ class PlaybackPreferences {
     double? danmakuShadow,
     DanmakuCoverage? danmakuCoverage,
     double? danmakuSpeed,
+    DanmakuMerge? danmakuMerge,
     double? boostSpeed,
     List<String>? danmakuWords,
+    bool? danmakuBlockEnabled,
     bool? preload,
+    AndroidPlayerEngine? androidEngine,
     TelevisionDecoder? televisionDecoder,
     PlaybackEngine? playbackEngine,
     bool? preopen,
@@ -211,13 +316,22 @@ class PlaybackPreferences {
     bool? autoPictureInPicture,
     bool? backgroundPlayback,
     bool? keepPlayingOnExit,
+    bool? listenMode,
+    int? skipIntroSeconds,
+    int? skipOutroSeconds,
+    bool? volumeBoost,
     VideoFit? videoFit,
     bool? adBlock,
     bool? frameInterpolation,
+    bool? frameInterpolation60,
+    bool? qualityEnhance,
+    DesktopPlayerBindings? desktopBindings,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
     autoAdvance: autoAdvance ?? this.autoAdvance,
+    reserveRecommend: reserveRecommend ?? this.reserveRecommend,
+    failureMode: failureMode ?? this.failureMode,
     danmaku: danmaku ?? this.danmaku,
     danmakuScale: danmakuScale ?? this.danmakuScale,
     danmakuColor: danmakuColor ?? this.danmakuColor,
@@ -227,9 +341,12 @@ class PlaybackPreferences {
     danmakuShadow: danmakuShadow ?? this.danmakuShadow,
     danmakuCoverage: danmakuCoverage ?? this.danmakuCoverage,
     danmakuSpeed: danmakuSpeed ?? this.danmakuSpeed,
+    danmakuMerge: danmakuMerge ?? this.danmakuMerge,
     boostSpeed: boostSpeed ?? this.boostSpeed,
     danmakuWords: danmakuWords ?? this.danmakuWords,
+    danmakuBlockEnabled: danmakuBlockEnabled ?? this.danmakuBlockEnabled,
     preload: preload ?? this.preload,
+    androidEngine: androidEngine ?? this.androidEngine,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
     playbackEngine: playbackEngine ?? this.playbackEngine,
     preopen: preopen ?? this.preopen,
@@ -246,15 +363,31 @@ class PlaybackPreferences {
     autoPictureInPicture: autoPictureInPicture ?? this.autoPictureInPicture,
     backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
     keepPlayingOnExit: keepPlayingOnExit ?? this.keepPlayingOnExit,
+    listenMode: listenMode ?? this.listenMode,
+    skipIntroSeconds:
+        skipIntroSeconds == null
+            ? this.skipIntroSeconds
+            : clampSkipSeconds(skipIntroSeconds),
+    skipOutroSeconds:
+        skipOutroSeconds == null
+            ? this.skipOutroSeconds
+            : clampSkipSeconds(skipOutroSeconds),
+    volumeBoost: volumeBoost ?? this.volumeBoost,
     videoFit: videoFit ?? this.videoFit,
     adBlock: adBlock ?? this.adBlock,
     frameInterpolation: frameInterpolation ?? this.frameInterpolation,
+    frameInterpolation60: frameInterpolation60 ?? this.frameInterpolation60,
+    qualityEnhance: qualityEnhance ?? this.qualityEnhance,
+    desktopBindings: desktopBindings ?? this.desktopBindings,
   );
 
   Map<String, dynamic> toJson() => {
     'speed': speed,
     'quality': quality,
     'autoAdvance': autoAdvance,
+    if (!reserveRecommend) 'reserveRecommend': reserveRecommend,
+    if (failureMode != PlaybackFailureMode.auto)
+      'failureMode': failureMode.name,
     'danmaku': danmaku,
     'danmakuScale': danmakuScale,
     'danmakuColor': danmakuColor,
@@ -264,9 +397,13 @@ class PlaybackPreferences {
     'danmakuShadow': danmakuShadow,
     'danmakuCoverage': danmakuCoverage.name,
     'danmakuSpeed': danmakuSpeed,
+    'danmakuMerge': danmakuMerge.name,
     'boostSpeed': boostSpeed,
     'danmakuWords': danmakuWords,
+    'danmakuBlockEnabled': danmakuBlockEnabled,
     'preload': preload,
+    if (androidEngine != AndroidPlayerEngine.exoplayer)
+      'androidEngine': androidEngine.name,
     'televisionDecoder': televisionDecoder.name,
     'playbackEngine': playbackEngine.name,
     if (preopen != null) 'preopen': preopen,
@@ -283,82 +420,129 @@ class PlaybackPreferences {
     'autoPictureInPicture': autoPictureInPicture,
     'backgroundPlayback': backgroundPlayback,
     'keepPlayingOnExit': keepPlayingOnExit,
+    if (listenMode) 'listenMode': listenMode,
+    if (skipIntroSeconds > 0) 'skipIntroSeconds': skipIntroSeconds,
+    if (skipOutroSeconds > 0) 'skipOutroSeconds': skipOutroSeconds,
+    if (volumeBoost) 'volumeBoost': volumeBoost,
     'videoFit': videoFit.name,
     'adBlock': adBlock,
     'frameInterpolation': frameInterpolation,
+    if (frameInterpolation60) 'frameInterpolation60': frameInterpolation60,
+    if (qualityEnhance) 'qualityEnhance': qualityEnhance,
+    if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
-    final speed = (value['speed'] as num? ?? 1).toDouble();
-    final quality = value['quality'] as int? ?? 0;
-    final boostSpeed = (value['boostSpeed'] as num? ?? 2).toDouble();
-    final autoAdvance = value['autoAdvance'] as bool? ?? true;
-    final danmaku = value['danmaku'] as bool? ?? true;
-    final preload = value['preload'] as bool? ?? true;
-    final danmakuScale = (value['danmakuScale'] as num? ?? 1).toDouble();
-    final danmakuColor = value['danmakuColor'] as int? ?? 0xFFFFFFFF;
+    // 逐字段容错：一个字段损坏只回退该字段默认，
+    // 不让整表播放偏好被上层 catch 后全部重置。
+    double numOr(String key, double fallback) {
+      final raw = value[key];
+      return raw is num && raw.isFinite ? raw.toDouble() : fallback;
+    }
+
+    bool boolOr(String key, bool fallback) =>
+        value[key] is bool ? value[key] as bool : fallback;
+    final speed = numOr('speed', 1);
+    final qualityRaw = value['quality'];
+    final quality = qualityRaw is num && qualityRaw.isFinite
+        ? qualityRaw.toInt()
+        : 0;
+    final boostSpeed = numOr('boostSpeed', 2);
+    final autoAdvance = boolOr('autoAdvance', true);
+    final danmaku = boolOr('danmaku', true);
+    final preload = boolOr('preload', true);
+    final danmakuScale = numOr('danmakuScale', 1);
+    final danmakuColor = value['danmakuColor'] is int
+        ? value['danmakuColor'] as int
+        : 0xFFFFFFFF;
     if (!speed.isFinite ||
-        speed < minPlaybackSpeed ||
-        speed > maxPlaybackSpeed ||
+        speed < customSpeedMin ||
+        speed > customSpeedMax ||
         quality < 0 ||
         quality > 4320) {
       throw const FormatException('播放偏好无效');
     }
+    final backgroundPlayback = boolOr('backgroundPlayback', false);
+    final keepPlayingOnExit = boolOr('keepPlayingOnExit', false);
+    final frameInterpolation = boolOr('frameInterpolation', false);
     return PlaybackPreferences(
-      speed: speed,
+      speed: clampCustomSpeed(speed),
       boostSpeed: boostSpeeds.contains(boostSpeed) ? boostSpeed : 2,
       quality: quality,
       autoAdvance: autoAdvance,
+      reserveRecommend: boolOr('reserveRecommend', true),
+      failureMode:
+          PlaybackFailureMode.values.asNameMap()[value['failureMode']] ??
+          PlaybackFailureMode.auto,
       danmaku: danmaku,
       danmakuScale: danmakuScale.clamp(danmakuScaleMin, danmakuScaleMax),
       danmakuColor: danmakuColors.contains(danmakuColor)
           ? danmakuColor
           : 0xFFFFFFFF,
-      danmakuOpacity: (value['danmakuOpacity'] as num? ?? 1).toDouble().clamp(
-        0.1,
-        1.0,
-      ),
-      danmakuBold: value['danmakuBold'] as bool? ?? true,
-      danmakuStroke: (value['danmakuStroke'] as num? ?? 0).toDouble().clamp(
-        danmakuStrokeMin,
-        danmakuStrokeMax,
-      ),
-      danmakuShadow: (value['danmakuShadow'] as num? ?? 3).toDouble().clamp(
-        danmakuShadowMin,
-        danmakuShadowMax,
-      ),
+      danmakuOpacity: numOr('danmakuOpacity', 1).clamp(0.1, 1.0),
+      danmakuBold: boolOr('danmakuBold', true),
+      danmakuStroke: numOr(
+        'danmakuStroke',
+        0,
+      ).clamp(danmakuStrokeMin, danmakuStrokeMax),
+      danmakuShadow: numOr(
+        'danmakuShadow',
+        3,
+      ).clamp(danmakuShadowMin, danmakuShadowMax),
       danmakuCoverage:
           DanmakuCoverage.values.asNameMap()[value['danmakuCoverage']] ??
           DanmakuCoverage.half,
-      danmakuSpeed: (value['danmakuSpeed'] as num? ?? 1).toDouble().clamp(
-        danmakuSpeedMin,
-        danmakuSpeedMax,
-      ),
+      danmakuSpeed: numOr(
+        'danmakuSpeed',
+        1,
+      ).clamp(danmakuSpeedMin, danmakuSpeedMax),
+      danmakuMerge:
+          DanmakuMerge.values.asNameMap()[value['danmakuMerge']] ??
+          DanmakuMerge.ten,
       danmakuWords: normalizeDanmakuWords(value['danmakuWords']),
+      danmakuBlockEnabled: boolOr('danmakuBlockEnabled', true),
       preload: preload,
+      androidEngine:
+          AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
+          AndroidPlayerEngine.exoplayer,
       televisionDecoder:
           TelevisionDecoder.values.asNameMap()[value['televisionDecoder']] ??
           TelevisionDecoder.optimized,
       playbackEngine:
           PlaybackEngine.values.asNameMap()[value['playbackEngine']] ??
           PlaybackEngine.compat,
-      preopen: value['preopen'] as bool?,
-      doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
-      swipeLevels: value['swipeLevels'] as bool? ?? true,
-      swipeEpisodes: value['swipeEpisodes'] as bool? ?? false,
-      progressLine: value['progressLine'] as bool? ?? true,
-      showClock: value['showClock'] as bool? ?? true,
-      showNetworkSpeed: value['showNetworkSpeed'] as bool? ?? true,
-      autoHideControls: value['autoHideControls'] as bool? ?? true,
-      hideSystemBars: value['hideSystemBars'] as bool? ?? true,
-      portraitStyleForWide: value['portraitStyleForWide'] as bool? ?? false,
-      directPlay: value['directPlay'] as bool? ?? false,
-      autoPictureInPicture: value['autoPictureInPicture'] as bool? ?? false,
-      backgroundPlayback: value['backgroundPlayback'] as bool? ?? false,
-      keepPlayingOnExit: value['keepPlayingOnExit'] as bool? ?? false,
+      preopen: value['preopen'] is bool ? value['preopen'] as bool : null,
+      doubleTapSeek: boolOr('doubleTapSeek', true),
+      swipeLevels: boolOr('swipeLevels', true),
+      swipeEpisodes: boolOr('swipeEpisodes', false),
+      progressLine: boolOr('progressLine', true),
+      showClock: boolOr('showClock', true),
+      showNetworkSpeed: boolOr('showNetworkSpeed', true),
+      autoHideControls: boolOr('autoHideControls', true),
+      hideSystemBars: boolOr('hideSystemBars', true),
+      portraitStyleForWide: boolOr('portraitStyleForWide', false),
+      directPlay: boolOr('directPlay', false),
+      autoPictureInPicture: boolOr('autoPictureInPicture', false),
+      backgroundPlayback: backgroundPlayback,
+      keepPlayingOnExit: keepPlayingOnExit,
+      listenMode:
+          boolOr('listenMode', false) ||
+          backgroundPlayback ||
+          keepPlayingOnExit,
+      skipIntroSeconds: clampSkipSeconds(value['skipIntroSeconds'] is num
+          ? value['skipIntroSeconds'] as num
+          : null),
+      skipOutroSeconds: clampSkipSeconds(value['skipOutroSeconds'] is num
+          ? value['skipOutroSeconds'] as num
+          : null),
+      volumeBoost: boolOr('volumeBoost', false),
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
-      adBlock: value['adBlock'] as bool? ?? true,
-      frameInterpolation: value['frameInterpolation'] as bool? ?? false,
+      adBlock: boolOr('adBlock', true),
+      frameInterpolation: frameInterpolation,
+      frameInterpolation60:
+          boolOr('frameInterpolation60', false) || frameInterpolation,
+      qualityEnhance: boolOr('qualityEnhance', false),
+      desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
     );
   }
 }

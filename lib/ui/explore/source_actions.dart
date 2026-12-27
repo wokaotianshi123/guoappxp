@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../search/search_page.dart';
-import '../settings/source_manager_page.dart';
+import '../source_hub/source_hub_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 
@@ -38,15 +38,17 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     grid: ChoiceGrid.sources,
     // 桌面 / 电视上让「全部站源 xx个」与「分组优化」保持同一行。
     inlineActions: true,
-    // 右上角只留「分组优化」；模块 / XBPQ / JS / PY 各自的管理入口已收进
-    // 「我的」页，站源菜单不再堆一排快捷按钮。
+    // 右上角只留「源管理」；分组优化和四类源的安装入口均已收进
+    // 「我的 › 源管理」，站源菜单不再堆一排快捷按钮。
     actions: [
       if (store.profile.admin)
         (
-          label: '分组优化',
-          icon: Icons.account_tree_outlined,
-          onPressed: () =>
-              openPage<void>(anchor, (_) => SourceManagerPage(store: store)),
+          label: '源管理',
+          icon: Icons.source_outlined,
+          onPressed: () => openPage<void>(
+            anchor,
+            (_) => SourceHubPage(store: store, initialTab: 1),
+          ),
         ),
     ],
   );

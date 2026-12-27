@@ -2117,6 +2117,25 @@ class _ResetModulesDialog extends StatelessWidget {
   }
 }
 
+/// 供「源管理」复用的在线仓库管理弹窗。
+Future<ModuleRepositories?> showHubRepositoriesDialog(
+  BuildContext context,
+  ModuleRepositories config,
+) => showDialog<ModuleRepositories>(
+  context: context,
+  builder: (_) => _RepositoriesDialog(config: config),
+);
+
+/// 供「源管理」复用的模块详情 / 能力 / 账号登录弹窗。
+Future<void> showHubModuleDetailsDialog(
+  BuildContext context, {
+  required SourceModule module,
+  required bool admin,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _ModuleDialog(module: module, install: false, admin: admin),
+);
+
 class _Loading extends StatelessWidget {
   const _Loading();
   @override

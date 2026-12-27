@@ -122,6 +122,8 @@ class DanmakuSettings extends StatelessWidget {
     DanmakuCoverage? coverage,
     double? speed,
     List<String>? words,
+    DanmakuMerge? merge,
+    bool? blockEnabled,
   }) async {
     _save(
       _preferences.copyWith(
@@ -134,6 +136,8 @@ class DanmakuSettings extends StatelessWidget {
         danmakuCoverage: coverage,
         danmakuSpeed: speed,
         danmakuWords: words,
+        danmakuMerge: merge,
+        danmakuBlockEnabled: blockEnabled,
       ),
     );
   }
@@ -217,7 +221,40 @@ class DanmakuSettings extends StatelessWidget {
             ],
           ),
         ),
+        _section(context, '合并重复'),
+        Text(
+          preferences.danmakuMerge == DanmakuMerge.off
+              ? '每条弹幕单独滚动'
+              : '相近时间的相同弹幕合为一条并计数',
+          style: TextStyle(fontSize: 12, height: 1.4, color: label.color),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
+          child: Wrap(
+            spacing: 9,
+            runSpacing: 9,
+            children: [
+              for (final merge in DanmakuMerge.values)
+                ChoiceChip(
+                  label: Text(merge.label),
+                  selected: preferences.danmakuMerge == merge,
+                  showCheckmark: false,
+                  shape: const StadiumBorder(),
+                  onSelected: (_) => _apply(() => _asyncSave(merge: merge)),
+                ),
+            ],
+          ),
+        ),
         _section(context, '屏蔽词'),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('屏蔽弹幕'),
+          subtitle: const Text('隐藏含屏蔽词的弹幕，关闭后保留屏蔽词'),
+          value: preferences.danmakuBlockEnabled,
+          onChanged: (value) => _apply(
+            () => _asyncSave(blockEnabled: value),
+          ),
+        ),
         Text(
           preferences.danmakuWords.isEmpty
               ? '没有屏蔽词，含屏蔽词的弹幕会直接不显示。'

@@ -1368,3 +1368,88 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
     );
   }
 }
+
+/// 供「源管理」复用的 JS 签名参数配置。
+Future<void> showHubJsSigningDialog(
+  BuildContext context,
+  JsSourceService service,
+) async {
+  final controller = TextEditingController(
+    text: service.signing == null
+        ? ''
+        : jsonEncode({
+            'id': service.signing!.id,
+            'material': service.signing!.material,
+          }),
+  );
+  final action = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('JS 官方源签名参数'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '官方源签名已随安装包内置，通常不需要填写。若要换成自己的密钥，'
+              '把 {"id":"…","material":"…"} 粘贴进来，装载脚本时会自动替换占位符。',
+              style: TextStyle(fontSize: 12, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLines: 5,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              decoration: const InputDecoration(
+                labelText: '签名参数 JSON',
+                hintText: '{"id":"…","material":"…"}',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (service.signing != null)
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'clear'),
+            child: const Text('清除'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, 'save'),
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted || action == null) return;
+  if (action == 'clear') {
+    await service.setSigningProfile(null);
+    JsSourceGateway.instance.cancelAll();
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(const SnackBar(content: Text('已清除签名参数')));
+    return;
+  }
+  final profile = JsSigningProfile.parse(controller.text);
+  if (profile == null) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('参数无效：id 需为 9 字节、material 需为 32 字节的 base64'),
+      ),
+    );
+    return;
+  }
+  await service.setSigningProfile(profile);
+  JsSourceGateway.instance.cancelAll();
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    const SnackBar(content: Text('签名参数已保存，脚本会在下次请求时重新装载')),
+  );
+}

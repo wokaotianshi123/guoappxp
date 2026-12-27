@@ -17,6 +17,7 @@ class PlaybackHandle {
     double position = 0,
     bool autoplay = true,
     bool preopen = true,
+    PlaybackPlan? directPlan,
   }) {
     // 媒体引擎改成惰性初始化了，这里必须兜底：没起来就现场拉起，
     // 拉不起来直接抛，让上层显示「播放内核初始化失败」而不是崩溃。
@@ -35,6 +36,7 @@ class PlaybackHandle {
       index: index,
       position: position,
       autoplay: autoplay,
+      directPlan: directPlan,
     );
   }
 

@@ -26,8 +26,15 @@ import 'settings_rows.dart';
 /// 模块仍然去「自定义模块」更新卸载；这一页负责分组整理、体检，并把校验
 /// 失败的源收进「已失效」分组里批量卸载。
 class SourceManagerPage extends StatefulWidget {
-  const SourceManagerPage({super.key, required this.store});
+  const SourceManagerPage({
+    super.key,
+    required this.store,
+    this.embedded = false,
+  });
   final LocalStore store;
+
+  /// 作为「源管理」内的页签嵌入时隐藏自身的 AppBar，避免双层标题栏。
+  final bool embedded;
 
   @override
   State<SourceManagerPage> createState() => _SourceManagerPageState();
@@ -532,22 +539,24 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             site,
       ];
       return Scaffold(
-        appBar: AppBar(
-          title: const Text('分组优化'),
-          actions: [
-            BarButton(
-              icon: Icons.fact_check_outlined,
-              tooltip: _checking ? '正在校验站源' : '校验站源',
-              onPressed: _checking || sources.isEmpty ? null : _checkAll,
-            ),
-            BarButton(
-              icon: Icons.account_tree_outlined,
-              tooltip: '分组管理',
-              onPressed: _editable ? () => _manageGroups(groups) : null,
-            ),
-            const SizedBox(width: 8),
-          ],
-        ),
+        appBar: widget.embedded
+            ? null
+            : AppBar(
+                title: const Text('分组优化'),
+                actions: [
+                  BarButton(
+                    icon: Icons.fact_check_outlined,
+                    tooltip: _checking ? '正在校验站源' : '校验站源',
+                    onPressed: _checking || sources.isEmpty ? null : _checkAll,
+                  ),
+                  BarButton(
+                    icon: Icons.account_tree_outlined,
+                    tooltip: '分组管理',
+                    onPressed: _editable ? () => _manageGroups(groups) : null,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
         body: Column(
           children: [
             if (_checking)
@@ -577,6 +586,27 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
       else if (!_editable)
         _Note('站源分组和开关由管理员设置；折叠和校验所有人都能用。'),
       if (sources.isEmpty) _Note('还没有可管理的站源。'),
+      if (widget.embedded) ...[
+        const SizedBox(height: 6),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            spacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: _checking || sources.isEmpty ? null : _checkAll,
+                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                label: Text(_checking ? '正在校验' : '校验站源'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: _editable ? () => _manageGroups(groups) : null,
+                icon: const Icon(Icons.account_tree_outlined, size: 18),
+                label: const Text('分组管理'),
+              ),
+            ],
+          ),
+        ),
+      ],
       const SizedBox(height: 10),
       if (invalid.isNotEmpty) ...[
         SourceGroupHeader(

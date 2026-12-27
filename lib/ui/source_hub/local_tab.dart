@@ -1,0 +1,299 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../../core_bridge.dart';
+import '../../js_source/js_source_service.dart';
+import '../../local_store.dart';
+import '../../py_source/py_source_service.dart';
+import '../../source_hub.dart';
+import '../app_scope.dart';
+import '../settings/settings_rows.dart';
+import '../widgets/focus_ring.dart';
+import 'hub_widgets.dart';
+
+/// 「本地加载」：移植 tangguoapp 的热加载逻辑，扫描
+/// `Download/xiaoguo/{module,js,py}` 与根目录合集 zip，可直接安装或删除。
+class LocalHubTab extends StatefulWidget {
+  const LocalHubTab({super.key, required this.store});
+  final LocalStore store;
+
+  @override
+  State<LocalHubTab> createState() => _LocalHubTabState();
+}
+
+class _LocalHubTabState extends State<LocalHubTab> {
+  List<LocalSourceFile> _files = const [];
+  LocalSourceDirectories? _dirs;
+  var _busy = false;
+
+  AppRepository get _repository => AppScope.of(context).repository;
+  JsSourceService? get _js => JsSourceService.current;
+  PySourceService? get _py => PySourceService.current;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+  }
+
+  Future<void> _scan() async {
+    try {
+      final dirs = await ensureLocalSourceDirectories();
+      final files = await scanLocalSourceFiles();
+      if (mounted) setState(() {
+        _dirs = dirs;
+        _files = files;
+      });
+    } catch (failure) {
+      hubToast(context, '扫描失败：$failure');
+    }
+  }
+
+  Future<void> _run(Future<void> Function() work) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await work();
+    } catch (failure) {
+      hubToast(context, '$failure');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      await _scan();
+    }
+  }
+
+  SourceHubKind _hintOf(String path) {
+    final lower = path.toLowerCase();
+    final dir = p.basename(p.dirname(path)).toLowerCase();
+    if (dir == 'module' || lower.endsWith('.zip') || lower.endsWith('.idjplugin')) {
+      return SourceHubKind.module;
+    }
+    if (dir == 'js' || lower.endsWith('.js')) return SourceHubKind.js;
+    if (dir == 'py' || lower.endsWith('.py')) return SourceHubKind.py;
+    return SourceHubKind.xbpq;
+  }
+
+  Future<void> _installFile(LocalSourceFile file) => _run(() async {
+    final report = await importLocalSourceFile(
+      File(file.path),
+      hint: _hintOf(file.path),
+      repository: _repository,
+      store: widget.store,
+      js: _js,
+      py: _py,
+    );
+    hubToast(context, report.summary);
+  });
+
+  Future<void> _deleteFile(LocalSourceFile file) => _run(() async {
+    await File(file.path).delete();
+    hubToast(context, '已删除 ${file.name}');
+  });
+
+  Future<void> _pickFiles() => _run(() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['zip', 'js', 'py', 'json', 'idjplugin'],
+      allowMultiple: true,
+      dialogTitle: '选择本地源文件或合集 zip',
+    );
+    if (picked.isEmpty) return;
+    final reports = <HubImportReport>[];
+    final failures = <String>[];
+    for (final item in picked) {
+      final path = item.path;
+      if (path == null) {
+        failures.add('${item.name}：无法读取路径');
+        continue;
+      }
+      try {
+        reports.add(
+          await importLocalSourceFile(
+            File(path),
+            hint: _hintOf(path),
+            repository: _repository,
+            store: widget.store,
+            js: _js,
+            py: _py,
+          ),
+        );
+      } catch (failure) {
+        failures.add('${item.name}：$failure');
+      }
+    }
+    final summary = <String>[
+      for (final report in reports)
+        if (report.total > 0) report.summary,
+      ...failures,
+    ];
+    hubToast(context, summary.isEmpty ? '没有可安装的源文件' : summary.join('；'));
+  });
+
+  Future<void> _copyPath(String path) async {
+    await Clipboard.setData(ClipboardData(text: path));
+    hubToast(context, '路径已复制');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dirs = _dirs;
+    final grouped = <String, List<LocalSourceFile>>{
+      'module': [
+        for (final file in _files)
+          if (p.basename(p.dirname(file.path)).toLowerCase() == 'module') file,
+      ],
+      'js': [
+        for (final file in _files)
+          if (p.basename(p.dirname(file.path)).toLowerCase() == 'js') file,
+      ],
+      'py': [
+        for (final file in _files)
+          if (p.basename(p.dirname(file.path)).toLowerCase() == 'py') file,
+      ],
+      '合集 zip': [
+        for (final file in _files)
+          if (p.dirname(file.path) == dirs?.root) file,
+      ],
+    };
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  dirs == null
+                      ? '正在定位热加载目录…'
+                      : '热加载目录：${dirs.root}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              FocusRing(
+                radius: 20,
+                child: TextButton.icon(
+                  onPressed: _busy ? null : _scan,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重新扫描'),
+                ),
+              ),
+              FocusRing(
+                radius: 20,
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _pickFiles,
+                  icon: const Icon(Icons.folder_open_rounded, size: 18),
+                  label: const Text('选择本地文件'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 32),
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  '把小果模块 zip 放 module、JS 源放 js、PY 源放 py；'
+                  '包含三类源的总合集 zip 可直接放 xiaoguo 根目录，'
+                  '也可按 module/、js/、py/ 目录打包后导入。进入本页自动扫描。',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+              if (dirs != null) ...[
+                const SizedBox(height: 8),
+                SettingsCard(
+                  children: [
+                    for (final entry in {
+                      'module 目录': dirs.module,
+                      'js 目录': dirs.js,
+                      'py 目录': dirs.py,
+                    }.entries)
+                      SettingsTile(
+                        title: entry.key,
+                        subtitle: entry.value,
+                        trailing: TextButton(
+                          onPressed: () => _copyPath(entry.value),
+                          child: const Text('复制路径'),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              for (final MapEntry(key: label, value: files) in grouped.entries) ...[
+                if (files.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Text(
+                      '$label（${files.length}）',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  SettingsCard(
+                    children: [
+                      for (final file in files)
+                        ListTile(
+                          minTileHeight: 68,
+                          title: Text(
+                            file.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${file.sizeLabel}${file.modified == null ? '' : ' · ${file.modified}'}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              FocusRing(
+                                radius: 999,
+                                child: TextButton(
+                                  onPressed: _busy ? null : () => _installFile(file),
+                                  child: const Text('安装'),
+                                ),
+                              ),
+                              FocusRing(
+                                radius: 999,
+                                child: TextButton(
+                                  onPressed: _busy ? null : () => _deleteFile(file),
+                                  child: const Text('删除'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+              if (_files.isEmpty && !_busy)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(
+                    child: Text('还没有扫描到热加载文件，把源放进上面的目录后点「重新扫描」'),
+                  ),
+                ),
+              if (_busy)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(child: LinearProgressIndicator()),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

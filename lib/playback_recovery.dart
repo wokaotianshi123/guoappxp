@@ -1,4 +1,5 @@
 import 'models.dart';
+import 'playback_preferences.dart';
 
 enum PlaybackRecoveryAction { alternative, refresh, reopen, stop }
 
@@ -19,8 +20,11 @@ class PlaybackRecovery {
     _reopened = false;
   }
 
-  PlaybackRecoveryAction next(PlaybackPlan plan) {
-    if (_attempts >= maxAttempts) {
+  PlaybackRecoveryAction next(
+    PlaybackPlan plan, {
+    PlaybackFailureMode mode = PlaybackFailureMode.auto,
+  }) {
+    if (mode == PlaybackFailureMode.off || _attempts >= maxAttempts) {
       return PlaybackRecoveryAction.stop;
     }
     if (compat && !_reopened) {
