@@ -73,6 +73,29 @@ class HubSourceItem {
   bool get userInstalled => !builtin && kind != SourceHubKind.subscription;
 }
 
+String hubExportFileName(HubSourceItem item, String stamp) {
+  final raw = switch (item.kind) {
+    SourceHubKind.js => jsSourceScriptId(item.id),
+    SourceHubKind.py => pySourceScriptId(item.id),
+    SourceHubKind.xbpq => 'xbpq-custom',
+    _ => item.id,
+  };
+  final cleaned = raw
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+      .replaceAll(RegExp(r'[. ]+$'), '')
+      .trim();
+  final stem = cleaned.isEmpty
+      ? 'source'
+      : (RegExp(
+              r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$',
+              caseSensitive: false,
+            ).hasMatch(cleaned)
+            ? '_$cleaned'
+            : cleaned);
+  final ext = item.kind == SourceHubKind.xbpq ? 'json' : 'zip';
+  return '$stem-$stamp.$ext';
+}
+
 /// 内置订阅 / 在线仓库预设：列表展示并带「导入」按钮。
 class HubPreset {
   const HubPreset({

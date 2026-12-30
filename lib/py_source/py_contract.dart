@@ -12,6 +12,14 @@ class PyContract {
 
   static String _text(Object? value) => value?.toString().trim() ?? '';
 
+  static String categoryOf(Map<String, dynamic> vod, String fallback) {
+    final vodClass = _text(vod['vod_class']);
+    if (vodClass.isNotEmpty) return categoryNameOf(vodClass);
+    final vodCategory = _text(vod['vod_category']);
+    if (vodCategory.isNotEmpty) return categoryNameOf(vodCategory);
+    return categoryNameOf(fallback);
+  }
+
   static Drama dramaFromVod(String source, Map<String, dynamic> vod, String category) {
     final vodId = _text(vod['vod_id']);
     return Drama(
@@ -22,9 +30,7 @@ class PyContract {
       description: _text(vod['vod_remarks']),
       cover: normalizeCover(_text(vod['vod_pic'])),
       episodes: intValue(vod['vod_episodes']),
-      category: categoryNameOf(
-        _text(vod['vod_class']).isEmpty ? category : _text(vod['vod_class']),
-      ),
+      category: categoryOf(vod, category),
       vip: false,
     );
   }
@@ -68,9 +74,7 @@ class PyContract {
     if (routes.isEmpty) {
       return DramaDetail(base, const [], warning: '该源没有返回可播放的分集');
     }
-    final category = categoryNameOf(
-      _text(vod['vod_class']).isEmpty ? base.category : _text(vod['vod_class']),
-    );
+    final category = categoryOf(vod, base.category);
     // 切季时 `base.id` 形如 `py:xxx#s2`（见 `seasons()`）。这里要按季号
     // 选对应的线路，否则切到第二季仍然展开第一季的分集。
     final wantedSeason = _seasonFromDramaId(base.id);

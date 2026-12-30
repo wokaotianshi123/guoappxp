@@ -241,30 +241,26 @@ class _InstalledHubTabState extends State<InstalledHubTab> {
   /// 下载 / 导出单个源。
   Future<void> _exportOne(HubSourceItem item) => _run(() async {
     final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    String fileName;
     Uint8List bytes;
     switch (item.kind) {
       case SourceHubKind.module:
         final export = await _repository.exportModules(ids: [item.id]);
         bytes = export.bytes;
-        fileName = '${item.id}-$stamp.zip';
       case SourceHubKind.js:
         final service = _js;
         if (service == null) throw StateError('JS 沙箱未启动');
         bytes = service.exportZip(ids: [jsSourceScriptId(item.id)]);
-        fileName = '${item.id}-$stamp.zip';
       case SourceHubKind.py:
         final service = _py;
         if (service == null) throw StateError('PY 沙箱未启动');
         bytes = service.exportZip(ids: [pySourceScriptId(item.id)]);
-        fileName = '${item.id}-$stamp.zip';
       case SourceHubKind.xbpq:
         final content = await _repository.exportCustomSources();
         bytes = Uint8List.fromList(content.codeUnits);
-        fileName = 'xbpq-custom-$stamp.json';
       case SourceHubKind.subscription:
         throw StateError('订阅源由订阅地址提供，请直接保存订阅链接');
     }
+    final fileName = hubExportFileName(item, stamp);
     final saved = await FilePicker.saveFile(
       fileName: fileName,
       bytes: bytes,

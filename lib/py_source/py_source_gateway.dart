@@ -4,7 +4,7 @@ import 'dart:io';
 
 import '../core_bridge.dart';
 import '../danmaku_models.dart';
-import '../js_source/js_source_gateway.dart' show normalizeCover, categoryNameOf;
+import '../js_source/js_source_gateway.dart' show normalizeCover;
 import '../models.dart';
 import '../ranking_models.dart';
 import 'py_bridge.dart';
@@ -333,11 +333,7 @@ class PySourceGateway {
             description: (vod['vod_content']?.toString() ?? '').trim(),
             cover: normalizeCover(vod['vod_pic']?.toString() ?? ''),
             episodes: intValue(vod['vod_episodes']),
-            category: categoryNameOf(
-              (vod['vod_class']?.toString() ?? '').trim().isEmpty
-                  ? drama.category
-                  : vod['vod_class'].toString(),
-            ),
+            category: PyContract.categoryOf(vod, drama.category),
             vip: false,
           ),
         );
