@@ -43,9 +43,31 @@ class LivePlayerPage extends StatefulWidget {
   State<LivePlayerPage> createState() => _LivePlayerPageState();
 }
 
+final _arrows = {
+  LogicalKeyboardKey.arrowUp,
+  LogicalKeyboardKey.arrowDown,
+  LogicalKeyboardKey.arrowLeft,
+  LogicalKeyboardKey.arrowRight,
+};
+
+final _confirms = {
+  LogicalKeyboardKey.enter,
+  LogicalKeyboardKey.numpadEnter,
+  LogicalKeyboardKey.select,
+  LogicalKeyboardKey.gameButtonA,
+};
+
 class _LivePlayerPageState extends State<LivePlayerPage> {
   late final LivePlaybackController _playback;
   late final LiveGestureController _gestures;
+  final _surface = FocusNode(debugLabel: 'live-player');
+  final _back = FocusNode();
+  final _favourite = FocusNode();
+  final _fullscreenButton = FocusNode();
+  final _previous = FocusNode();
+  final _play = FocusNode();
+  final _next = FocusNode();
+  final _route = FocusNode();
   Timer? _hide;
   var _visible = true;
   bool _fullscreen = false;
@@ -70,6 +92,18 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
   @override
   void dispose() {
     _hide?.cancel();
+    for (final node in [
+      _surface,
+      _back,
+      _favourite,
+      _fullscreenButton,
+      _previous,
+      _play,
+      _next,
+      _route,
+    ]) {
+      node.dispose();
+    }
     _playback.removeListener(_changed);
     _gestures.dispose();
     _playback.dispose();
@@ -137,8 +171,9 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
     }
     unawaited(AppDevice.releaseOrientation());
     unawaited(
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
-          .catchError((Object _) {}),
+      SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.edgeToEdge,
+      ).catchError((Object _) {}),
     );
   }
 
@@ -149,25 +184,128 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
     _reveal();
   }
 
+  List<FocusNode> get _topRow => [_back, _favourite, _fullscreenButton];
+
+  List<FocusNode> get _bottomRow => [
+    if (_playback.channels.length > 1) _previous,
+    _play,
+    if (_playback.channels.length > 1) _next,
+    if (_playback.routeCount > 1) _route,
+  ];
+
+  List<FocusNode> get _controlNodes => [..._topRow, ..._bottomRow];
+
   void _scheduleHide() {
     _hide?.cancel();
     _hide = Timer(const Duration(seconds: 4), () {
-      if (mounted && _visible) setState(() => _visible = false);
+      if (mounted && _visible && _playback.error == null) _hideNow();
     });
   }
 
-  void _reveal() {
-    setState(() => _visible = true);
+  void _hideNow() {
+    _hide?.cancel();
+    _surface.requestFocus();
+    if (_visible) setState(() => _visible = false);
+  }
+
+  void _reveal([FocusNode? target]) {
+    final hidden = !_visible;
+    if (hidden) setState(() => _visible = true);
+    if (hidden || target != null) {
+      final node = target ?? _play;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _visible) node.requestFocus();
+      });
+    }
     _scheduleHide();
   }
 
   void _toggleControls() {
     if (_visible) {
-      _hide?.cancel();
-      setState(() => _visible = false);
+      _hideNow();
     } else {
       _reveal();
     }
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent || _playback.error != null) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      if (_visible) {
+        _hideNow();
+      } else {
+        _reveal();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaPlayPause ||
+        (key == LogicalKeyboardKey.space &&
+            (!_visible ||
+                !_controlNodes.contains(FocusManager.instance.primaryFocus)))) {
+      _playback.togglePause();
+      _reveal();
+      return KeyEventResult.handled;
+    }
+    switch (key) {
+      case LogicalKeyboardKey.mediaTrackNext:
+        _playback.switchBy(1);
+        _reveal();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.mediaTrackPrevious:
+        _playback.switchBy(-1);
+        _reveal();
+        return KeyEventResult.handled;
+    }
+    final horizontal = key == LogicalKeyboardKey.arrowLeft
+        ? -1
+        : key == LogicalKeyboardKey.arrowRight
+        ? 1
+        : 0;
+    if (!_visible) {
+      if (horizontal < 0) {
+        _reveal(_playback.channels.length > 1 ? _previous : _play);
+      } else if (horizontal > 0) {
+        _reveal(_playback.channels.length > 1 ? _next : _play);
+      } else if (_arrows.contains(key) || _confirms.contains(key)) {
+        _reveal(_play);
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    _scheduleHide();
+    final current = FocusManager.instance.primaryFocus;
+    if (horizontal != 0) {
+      final row = _topRow.contains(current)
+          ? _topRow
+          : _bottomRow.contains(current)
+          ? _bottomRow
+          : null;
+      if (row == null) {
+        (horizontal < 0 ? _previous : _next).requestFocus();
+      } else {
+        final index = row.indexOf(current!);
+        final base = index < 0 ? row.indexOf(_play) : index;
+        row[(base + horizontal).clamp(0, row.length - 1)].requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _back.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (_topRow.contains(current)) _play.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (_confirms.contains(key) && !_controlNodes.contains(current)) {
+      _play.requestFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   LiveChannel? get _channel => _playback.channel;
@@ -176,44 +314,54 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
   Widget build(BuildContext context) {
     final channel = _channel;
     // 全屏时先按返回键退出全屏，第二次返回才离开播放页。
-    return PopScope(
-      canPop: !_fullscreen,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _toggleFullscreen();
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            _video(),
-            Positioned.fill(child: _gestureLayer()),
-            if (_playback.loading)
-              const Center(
-                child: SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: CircularProgressIndicator(color: Colors.white),
+    return KeyboardControls(
+      child: Focus(
+        focusNode: _surface,
+        autofocus: true,
+        onKeyEvent: _key,
+        child: PopScope(
+          canPop: !_fullscreen,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _toggleFullscreen();
+          },
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                _video(),
+                Positioned.fill(child: _gestureLayer()),
+                if (_playback.loading)
+                  const Center(
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: CircularProgressIndicator(color: Colors.white),
+                    ),
+                  ),
+                if (_playback.error case final error? when !_playback.loading)
+                  Center(child: _errorPanel(error)),
+                // HUD 本身不接收点击，整层再包一层 IgnorePointer 保证事件穿透到手势层。
+                IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _gestures,
+                    builder: (context, _) => GestureHud(state: _gestures.hud),
+                  ),
                 ),
-              ),
-            if (_playback.error case final error? when !_playback.loading)
-              Center(child: _errorPanel(error)),
-            // HUD 本身不接收点击，整层再包一层 IgnorePointer 保证事件穿透到手势层。
-            IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _gestures,
-                builder: (context, _) => GestureHud(state: _gestures.hud),
-              ),
+                ExcludeFocus(
+                  excluding: !_visible,
+                  child: AnimatedOpacity(
+                    opacity: _visible ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: IgnorePointer(
+                      ignoring: !_visible,
+                      child: _controls(channel),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            AnimatedOpacity(
-              opacity: _visible ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
-              child: IgnorePointer(
-                ignoring: !_visible,
-                child: _controls(channel),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -320,6 +468,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
             spacing: 8,
             children: [
               _round(
+                _back,
                 Icons.arrow_back_rounded,
                 '返回',
                 () => Navigator.of(context).maybePop(),
@@ -360,6 +509,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
                 ),
               ),
               _round(
+                _favourite,
                 favourite ? Icons.star_rounded : Icons.star_border_rounded,
                 favourite ? '取消收藏' : '收藏',
                 channel == null
@@ -368,6 +518,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
               ),
               // 全屏按钮的目标方向由当前视频比例决定，比例变化时 tooltip 同步更新。
               _round(
+                _fullscreenButton,
                 _fullscreen
                     ? Icons.fullscreen_exit_rounded
                     : Icons.fullscreen_rounded,
@@ -385,6 +536,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
             spacing: 10,
             children: [
               _round(
+                _previous,
                 Icons.skip_previous_rounded,
                 '上一台',
                 _playback.channels.length < 2
@@ -395,6 +547,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
                       },
               ),
               _round(
+                _play,
                 _playback.paused
                     ? Icons.play_arrow_rounded
                     : Icons.pause_rounded,
@@ -406,6 +559,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
                 strong: true,
               ),
               _round(
+                _next,
                 Icons.skip_next_rounded,
                 '下一台',
                 _playback.channels.length < 2
@@ -423,6 +577,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
                 ),
               if (multi)
                 _pill(
+                  _route,
                   '线路 ${_playback.route + 1}/${_playback.routeCount}',
                   '切换线路',
                   () {
@@ -439,6 +594,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
   }
 
   Widget _round(
+    FocusNode node,
     IconData icon,
     String tooltip,
     VoidCallback? onPressed, {
@@ -446,6 +602,7 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
   }) => FocusRing(
     radius: 999,
     child: IconButton(
+      focusNode: node,
       tooltip: tooltip,
       onPressed: onPressed,
       style: IconButton.styleFrom(
@@ -460,20 +617,25 @@ class _LivePlayerPageState extends State<LivePlayerPage> {
     ),
   );
 
-  Widget _pill(String text, String tooltip, VoidCallback onPressed) =>
-      FocusRing(
-        radius: 999,
-        child: TextButton(
-          onPressed: onPressed,
-          style: TextButton.styleFrom(
-            backgroundColor: Colors.black.withValues(alpha: .42),
-            foregroundColor: Colors.white,
-            shape: const StadiumBorder(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-          ),
-          child: Text(text),
-        ),
-      );
+  Widget _pill(
+    FocusNode node,
+    String text,
+    String tooltip,
+    VoidCallback onPressed,
+  ) => FocusRing(
+    radius: 999,
+    child: TextButton(
+      focusNode: node,
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        backgroundColor: Colors.black.withValues(alpha: .42),
+        foregroundColor: Colors.white,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
+      child: Text(text),
+    ),
+  );
 }
 
 class _Shade extends StatelessWidget {

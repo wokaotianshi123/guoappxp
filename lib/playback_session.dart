@@ -131,13 +131,25 @@ class PlaybackSession extends ChangeNotifier {
     unawaited(play(index, position: position, playWhenReady: autoplay));
   }
 
+  void _resetVideoInfo() {
+    _videoResolution = null;
+    _videoFps = null;
+    _videoFrameNumber = null;
+    _videoFrameCount = null;
+    _frameAt = null;
+  }
+
   void _bind() {
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
     _subscriptions.clear();
+    _resetVideoInfo();
     final size = videoDisplaySize(player.state.videoParams);
-    if (size != null) _videoSize = size;
+    if (size != null) {
+      _videoSize = size;
+      _videoResolution = '${size.width.round()}×${size.height.round()}';
+    }
     if (audioOnly(player.state.tracks)) {
       _audioDetected = true;
     }
@@ -151,6 +163,12 @@ class PlaybackSession extends ChangeNotifier {
           _resumePosition = position.inMilliseconds / 1000;
           if (position >= const Duration(seconds: 2)) {
             unawaited(_logVideoOutput(player.state.videoParams));
+          }
+          final now = DateTime.now();
+          if (_frameAt == null ||
+              now.difference(_frameAt!).inMilliseconds >= 1000) {
+            _frameAt = now;
+            unawaited(_refreshFrameNumber());
           }
         }
         // 跳过片头片尾（#344）：在进度回调里判断，避免额外定时器。
@@ -182,10 +200,58 @@ class PlaybackSession extends ChangeNotifier {
         final size = videoDisplaySize(parameters);
         if (size == null || _closed) return;
         _videoSize = size;
+        _videoResolution = parameters.w != null && parameters.h != null
+            ? '${parameters.w}×${parameters.h}'
+            : '${size.width.round()}×${size.height.round()}';
+        unawaited(_refreshVideoMeta());
         _notify();
         unawaited(_logVideoOutput(parameters));
       }),
     ]);
+  }
+
+  Future<void> _refreshVideoMeta() async {
+    final platform = player.platform;
+    if (platform is! NativePlayer || _closed) return;
+    try {
+      final values = await Future.wait<String>([
+        platform.getProperty('container-fps').catchError((Object _) => ''),
+        platform.getProperty('estimated-vf-fps').catchError((Object _) => ''),
+        platform
+            .getProperty('estimated-frame-count')
+            .catchError((Object _) => ''),
+      ]);
+      if (_closed) return;
+      final fps = double.tryParse(values[0]) ?? double.tryParse(values[1]);
+      final count = int.tryParse(values[2]);
+      final nextFps = fps != null && fps.isFinite && fps > 0 ? fps : null;
+      final nextCount = count != null && count > 0 ? count : null;
+      if (nextFps != _videoFps || nextCount != _videoFrameCount) {
+        _videoFps = nextFps;
+        _videoFrameCount = nextCount;
+        _notify();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _refreshFrameNumber() async {
+    if (_closed) return;
+    final platform = player.platform;
+    String? value;
+    if (platform is NativePlayer) {
+      try {
+        value = await platform.getProperty('estimated-frame-number');
+      } catch (_) {}
+    }
+    if (_closed) return;
+    final frame = int.tryParse(value ?? '') ??
+        (_videoFps != null
+            ? (player.state.position.inSeconds * _videoFps!).round()
+            : null);
+    if (frame != null && frame > 0 && frame != _videoFrameNumber) {
+      _videoFrameNumber = frame;
+      _notify();
+    }
   }
 
   int? _networkSpeed;
@@ -326,6 +392,11 @@ class PlaybackSession extends ChangeNotifier {
   int? _routeRequest;
   bool _danmakuEnabled = true;
   Size? _videoSize;
+  String? _videoResolution;
+  double? _videoFps;
+  int? _videoFrameNumber;
+  int? _videoFrameCount;
+  DateTime? _frameAt;
   VideoFit _videoFit = VideoFit.auto;
   double _resumePosition = 0;
   double _unmutedVolume = 100;
@@ -399,6 +470,16 @@ class PlaybackSession extends ChangeNotifier {
     null => 9 / 16,
   };
   bool get aspectKnown => _videoSize != null;
+
+  String? get videoInfo {
+    final parts = <String>[
+      if (_videoResolution case final resolution?) resolution,
+      if (_videoFps case final fps? when fps > 0)
+        '${fps.toStringAsFixed(fps % 1 == 0 ? 0 : 1)} fps',
+      if (_videoFrameNumber case final frame? when frame > 0) '第 $frame 帧',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
   bool get audio => episode.audio || _audioDetected;
   VideoFit get videoFit => _videoFit;
 
@@ -1099,26 +1180,23 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> _configure(Player target, PlaybackPlan plan) async {
-    final platform = target.platform;
-    if (platform is! NativePlayer) return;
-    await applyMpvPlaybackSettings(target, store.playbackPreferences);
-    await platform.setProperty(
-      'demuxer-lavf-o',
-      [
-        'seg_max_retry=3',
-        'strict=experimental',
-        'allowed_extensions=ALL',
-        plan.local
-            ? 'protocol_whitelist=[file,crypto,data]'
-            : 'protocol_whitelist=[http,https,tcp,tls,crypto,data,file]',
-        if (plan.decryptionKey.isNotEmpty)
-          'decryption_key=${plan.decryptionKey}',
-      ].join(','),
+    await applyMpvPlaybackSettings(
+      target,
+      store.playbackPreferences,
+      extra: {
+        'demuxer-lavf-o': [
+          'seg_max_retry=3',
+          'strict=experimental',
+          'allowed_extensions=ALL',
+          plan.local
+              ? 'protocol_whitelist=[file,crypto,data]'
+              : 'protocol_whitelist=[http,https,tcp,tls,crypto,data,file]',
+          if (plan.decryptionKey.isNotEmpty)
+            'decryption_key=${plan.decryptionKey}',
+        ].join(','),
+        if (Platform.isIOS) 'vid': _videoHidden ? 'no' : 'auto',
+      },
     );
-    await platform.setProperty('network-timeout', '20');
-    if (Platform.isIOS) {
-      await platform.setProperty('vid', _videoHidden ? 'no' : 'auto');
-    }
   }
 
   Future<void> play(
@@ -1131,7 +1209,10 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     _staleAudio = false;
     _cancelResumeWatchdog();
-    if (index != _index) _online = false;
+    if (index != _index || recovery != null) {
+      _online = index == _index && _online;
+      _resetVideoInfo();
+    }
     if (recovery == null && position == 0 && !_online) {
       final slot = _slotFor(index);
       if (slot != null) {

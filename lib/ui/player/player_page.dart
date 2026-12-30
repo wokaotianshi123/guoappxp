@@ -15,6 +15,7 @@ import '../widgets/follow_button.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
+import 'player_status.dart';
 import 'player_surface.dart';
 import '../../wide_window.dart';
 import 'window_fullscreen.dart';
@@ -362,14 +363,29 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               style: IconButton.styleFrom(fixedSize: const Size.square(44)),
             ),
             Expanded(
-              child: Text(
-                '${_drama.title} · ${_playback.episode.label}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: Row(
+                spacing: 10,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${_drama.title} · ${_playback.episode.label}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  VideoInfoText(
+                    session: _playback,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
               ),
             ),
             if (_selecting) ...[

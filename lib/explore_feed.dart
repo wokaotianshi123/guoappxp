@@ -32,6 +32,10 @@ class ExploreFeed extends ChangeNotifier {
   final _rankings = <String, Map<String, int>>{};
   bool _disposed = false;
   int _recommendRound = 1;
+  static const maxConcurrentCategoryLoads = 3;
+  final List<DramaFeed> _queued = [];
+  int _activeLoads = 0;
+  int _loadEpoch = 0;
 
   SourceSite? get source => _catalog?.source;
   DramaFeed? get feed => _feed;
@@ -56,6 +60,48 @@ class ExploreFeed extends ChangeNotifier {
   List<Drama> get items => itemsIn(_tab);
 
   DramaFeed feedOf(CatalogCategory tab) => _feeds[tab.id] ?? _create(tab);
+
+  Future<void> reloadFeeds(Iterable<DramaFeed> feeds) async {
+    final epoch = _loadEpoch;
+    for (final feed in feeds) {
+      _queue(feed, force: true, immediate: false, epoch: epoch);
+    }
+    await Future<void>.value();
+  }
+
+  void _queue(
+    DramaFeed feed, {
+    required bool force,
+    required bool immediate,
+    required int epoch,
+  }) {
+    if (_disposed || epoch != _loadEpoch) return;
+    if (!immediate && (_activeLoads >= maxConcurrentCategoryLoads || _queued.isNotEmpty)) {
+      if (!_queued.contains(feed)) _queued.add(feed);
+      return;
+    }
+    _startLoad(feed, force: force, epoch: epoch);
+  }
+
+  void _startLoad(DramaFeed feed, {required bool force, required int epoch}) {
+    _activeLoads++;
+    unawaited(
+      feed.reload(force: force).whenComplete(() {
+        _activeLoads--;
+        if (!_disposed && epoch == _loadEpoch) _pump(epoch);
+      }),
+    );
+  }
+
+  void _pump(int epoch) {
+    while (!_disposed && epoch == _loadEpoch &&
+        _activeLoads < maxConcurrentCategoryLoads &&
+        _queued.isNotEmpty) {
+      final feed = _queued.removeAt(0);
+      if (!_feeds.values.contains(feed)) continue;
+      _startLoad(feed, force: false, epoch: epoch);
+    }
+  }
 
   int? rankIn(CatalogCategory tab, Drama drama) => _rankings[tab.id]?[drama.id];
 
@@ -180,7 +226,12 @@ class ExploreFeed extends ChangeNotifier {
               catalog.fetch(tab, page: page, lane: _lane(tab), force: force),
             ),
           );
-    unawaited(feed.reload());
+    _queue(
+      feed,
+      force: false,
+      immediate: tab.id == _tab.id || tab.id == recommendTab.id,
+      epoch: _loadEpoch,
+    );
     feed.addListener(_feedChanged);
     return feed;
   }
@@ -274,6 +325,9 @@ class ExploreFeed extends ChangeNotifier {
   }
 
   void _dropFeeds() {
+    _loadEpoch++;
+    _queued.clear();
+    _activeLoads = 0;
     for (final feed in _feeds.values) {
       feed.dispose();
     }

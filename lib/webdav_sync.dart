@@ -317,6 +317,32 @@ class WebDavSyncController extends ChangeNotifier {
     if (!_config.configured) throw StateError('请先配置 WebDAV 服务器');
   }
 
+  Future<String?> uploadBackup(
+    String fileName,
+    String content, {
+    int maxBytes = backupSizeLimit,
+  }) async {
+    _requireReady();
+    return _runExclusive(
+      () => _clientFactory(_config).upload(
+        fileName,
+        content,
+        maxBytes: maxBytes,
+      ),
+    );
+  }
+
+  Future<String?> downloadBackup(
+    String fileName, {
+    int maxBytes = backupSizeLimit,
+  }) async {
+    _requireReady();
+    final result = await _runExclusive(
+      () => _clientFactory(_config).download(fileName, maxBytes: maxBytes),
+    );
+    return result.notFound ? null : result.content;
+  }
+
   Future<T> _runExclusive<T>(Future<T> Function() action) async {
     while (_active != null) {
       await _active;

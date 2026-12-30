@@ -8,6 +8,7 @@ import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+import 'backup_actions.dart';
 import 'lan_webdav_dialog.dart';
 import 'settings_rows.dart';
 import 'settings_sections.dart';
@@ -15,8 +16,9 @@ import 'settings_sections.dart';
 /// 设置 › 存储 里的 WebDAV 云同步入口。
 ///
 /// 同步当前用户的追剧、更新状态、观看记录、搜索历史，以及听歌歌单和最近
-/// 播放；音源、音质与切源设置随同步文件一起走。模块、脚本源、站源分组等
-/// 本机配置仍走「导出 / 恢复备份」。配置文件存本机偏好，密码不进入普通备份。
+/// 播放；音源、音质与切源设置随同步文件一起走。全量备份（含模块、脚本源、
+/// 站源分组等本机配置）可通过此卡片直接导出到 WebDAV 或从云端恢复。
+/// 配置文件存本机偏好，密码不进入普通备份。
 class WebDavCard extends StatelessWidget {
   const WebDavCard({super.key, required this.store});
 
@@ -153,6 +155,25 @@ class WebDavCard extends StatelessWidget {
     }
   }
 
+  Future<void> _runBackup(
+    BuildContext context, {
+    required bool export,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final message = export
+          ? await exportBackupWebDav(context, store)
+          : await restoreBackupWebDav(context, store);
+      if (message != null && context.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (failure) {
+      if (context.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('$failure')));
+      }
+    }
+  }
+
   String _syncSubtitle(WebDavSyncController controller) {
     if (controller.syncing) return '正在双向合并同步…';
     if (controller.lastError case final error?) {
@@ -248,6 +269,20 @@ class WebDavCard extends StatelessWidget {
                   if (choice == null || !context.mounted) return;
                   await _overwrite(context, controller, push: choice == 'push');
                 },
+              ),
+              SettingsTile(
+                title: '全量备份到云端',
+                subtitle: admin
+                    ? '导出所有用户、追剧、记录、设置、模块与脚本源'
+                    : adminOnly,
+                enabled: admin && !busy,
+                onTap: () => _runBackup(context, export: true),
+              ),
+              SettingsTile(
+                title: '从云端恢复全量备份',
+                subtitle: admin ? '用云端全量备份替换本机全部内容' : adminOnly,
+                enabled: admin && !busy,
+                onTap: () => _runBackup(context, export: false),
               ),
             ],
           ],

@@ -63,8 +63,9 @@ const qualityEnhanceResetMpvProperties = <String, String>{
 /// 点播与直播都走这个函数，避免直播永远停在 mpv 默认值上。
 Future<void> applyMpvPlaybackSettings(
   Player target,
-  PlaybackPreferences preferences,
-) async {
+  PlaybackPreferences preferences, {
+  Map<String, String> extra = const {},
+}) async {
   final platform = target.platform;
   if (platform is! NativePlayer) return;
   final decoder = preferences.televisionDecoder;
@@ -88,40 +89,31 @@ Future<void> applyMpvPlaybackSettings(
     _ when Platform.isLinux => 'auto-safe',
     _ => null,
   };
-  if (hwdec != null) await platform.setProperty('hwdec', hwdec);
-  if (Platform.isAndroid) {
-    await platform.setProperty('hwdec-codecs', 'all');
-    await platform.setProperty('vd-lavc-skiploopfilter', 'nonkey');
-    await platform.setProperty('vd-lavc-threads', '4');
-    await platform.setProperty('vd-lavc-fast', 'yes');
-    await platform.setProperty('framedrop', 'vo');
-    // 「硬解（修正偏蓝）」已移除，不再挂色度交换着色器（#144、#240、#244）。
-    await platform.setProperty('glsl-shaders', '');
-  }
-  // 开/关都整表写：关时逐项复位到 mpv 默认，不留上一集
-  // 或上次开启的缩放/tscale/display-fps 残留。
-  final interpolationProperties = preferences.effectiveFrameInterpolation
-      ? interpolationMpvProperties
-      : interpolationResetMpvProperties;
-  for (final property in interpolationProperties.entries) {
-    await platform.setProperty(property.key, property.value);
-  }
-  final enhanceProperties = preferences.qualityEnhance
-      ? qualityEnhanceMpvProperties
-      : qualityEnhanceResetMpvProperties;
-  for (final property in enhanceProperties.entries) {
-    await platform.setProperty(property.key, property.value);
-  }
-  // 音量增强：开启时把 mpv volume-max 提到 200（约 +6dB），关闭复位到 100。
-  await platform.setProperty(
-    'volume-max',
-    '${volumeCap(boost: preferences.volumeBoost).round()}',
-  );
-  // 起播参数：不等初始缓存攒满就出画，弱网下靠换线兜底。
-  await platform.setProperty('cache-pause-initial', 'no');
-  await platform.setProperty('cache-pause-wait', '0.5');
-  await platform.setProperty('network-timeout', '20');
-  if (Platform.isLinux) {
-    await platform.setProperty('audio-stream-silence', 'yes');
-  }
+  final properties = <String, String>{
+    if (hwdec != null) 'hwdec': hwdec,
+    if (Platform.isAndroid) ...{
+      'hwdec-codecs': 'all',
+      'vd-lavc-skiploopfilter': 'nonkey',
+      'vd-lavc-threads': '4',
+      'vd-lavc-fast': 'yes',
+      'framedrop': 'vo',
+      'glsl-shaders': '',
+    },
+    ...(preferences.effectiveFrameInterpolation
+        ? interpolationMpvProperties
+        : interpolationResetMpvProperties),
+    ...(preferences.qualityEnhance
+        ? qualityEnhanceMpvProperties
+        : qualityEnhanceResetMpvProperties),
+    'volume-max': '${volumeCap(boost: preferences.volumeBoost).round()}',
+    'cache-pause-initial': 'no',
+    'cache-pause-wait': '0.15',
+    'network-timeout': '20',
+    if (Platform.isLinux) 'audio-stream-silence': 'yes',
+    ...extra,
+  };
+  await Future.wait([
+    for (final entry in properties.entries)
+      platform.setProperty(entry.key, entry.value),
+  ]);
 }

@@ -35,19 +35,11 @@ class _CandyHomeState extends State<CandyHome> {
   final Map<String, DramaFeed> _feeds = {};
   int _heroIndex = 0;
   Timer? _heroTimer;
-  String _signature = '';
   String _heroKey = '';
 
   @override
   void initState() {
     super.initState();
-    _scheduleHero();
-  }
-
-  @override
-  void didUpdateWidget(covariant CandyHome oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _warmFeeds();
     _scheduleHero();
   }
 
@@ -82,33 +74,26 @@ class _CandyHomeState extends State<CandyHome> {
     return result;
   }
 
-  void _warmFeeds() {
-    final genres = _genres;
-    final signature =
-        '${_explore.source?.id ?? ''}|${genres.map((tab) => tab.id).join('|')}';
-    if (signature == _signature) return;
-    _signature = signature;
-    _feeds.clear();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      for (final tab in genres.take(12)) {
-        _feeds[tab.id] ??= _explore.feedOf(tab);
-      }
-      if (mounted) setState(() {});
-    });
-  }
-
   Future<void> _refresh() async {
     await _explore.refresh();
-    final feeds = _feeds.values.toSet().toList();
-    await Future.wait([for (final feed in feeds) feed.reload(force: true)]);
+    await _explore.reloadFeeds(_feeds.values);
     if (mounted) setState(() {});
+  }
+
+  bool get _focusInside {
+    final context = FocusManager.instance.primaryFocus?.context;
+    return context != null &&
+        context.findAncestorStateOfType<_CandyHomeState>() == this;
   }
 
   void _scheduleHero([Duration delay = const Duration(seconds: 5)]) {
     _heroTimer?.cancel();
     _heroTimer = Timer(delay, () {
       if (!mounted) return;
+      if (_focusInside) {
+        _scheduleHero(const Duration(seconds: 3));
+        return;
+      }
       final count = _heroItems.length;
       final pager = _pager;
       if (count > 1 && pager.hasClients) {
@@ -143,7 +128,6 @@ class _CandyHomeState extends State<CandyHome> {
 
   @override
   Widget build(BuildContext context) {
-    _warmFeeds();
     final explore = _explore;
     final source = explore.source;
     if (source == null) return const SizedBox.shrink();
@@ -363,9 +347,9 @@ class _CandyHomeState extends State<CandyHome> {
   }
 
   Widget _sectionRail(CatalogCategory tab, double cardWidth, double inset) {
-    final feed = _feeds[tab.id];
-    final items = (feed?.items ?? const <Drama>[]).take(10).toList();
-    if (items.isEmpty && feed != null && feed.error.isNotEmpty) {
+    final feed = _feeds[tab.id] ??= _explore.feedOf(tab);
+    final items = feed.items.take(10).toList();
+    if (items.isEmpty && feed.error.isNotEmpty) {
       return _CandyRailError(
         title: tab.name,
         inset: inset,
@@ -511,71 +495,74 @@ class _CandyHero extends StatelessWidget {
                     ),
                   ),
           )
-        : Stack(
-            fit: StackFit.expand,
-            children: [
-              NotificationListener<ScrollStartNotification>(
-                onNotification: (notification) {
-                  if (notification.dragDetails != null) onUserDrag();
-                  return false;
-                },
-                child: PageView.builder(
-                  controller: pager,
-                  itemCount: items.length,
-                  onPageChanged: onPageChanged,
-                  itemBuilder: (context, i) => wide
-                      ? _CandyHeroWide(
-                          drama: items[i],
-                          inset: inset,
-                          height: height,
-                          onTap: () => onOpen(items[i]),
-                        )
-                      : _CandyHeroPage(
-                          drama: items[i],
-                          inset: inset,
-                          onTap: () => onOpen(items[i]),
-                        ),
-                ),
-              ),
-              if (items.length > 1)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 13,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      for (var i = 0; i < items.length; i++)
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => pager.animateToPage(
-                            i,
-                            duration: V3.long,
-                            curve: V3.ease,
+        : ExcludeFocus(
+            excluding: true,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                NotificationListener<ScrollStartNotification>(
+                  onNotification: (notification) {
+                    if (notification.dragDetails != null) onUserDrag();
+                    return false;
+                  },
+                  child: PageView.builder(
+                    controller: pager,
+                    itemCount: items.length,
+                    onPageChanged: onPageChanged,
+                    itemBuilder: (context, i) => wide
+                        ? _CandyHeroWide(
+                            drama: items[i],
+                            inset: inset,
+                            height: height,
+                            onTap: () => onOpen(items[i]),
+                          )
+                        : _CandyHeroPage(
+                            drama: items[i],
+                            inset: inset,
+                            onTap: () => onOpen(items[i]),
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4.5,
-                              vertical: 6,
-                            ),
-                            child: AnimatedContainer(
-                              duration: V3.medium,
+                  ),
+                ),
+                if (items.length > 1)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 13,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < items.length; i++)
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => pager.animateToPage(
+                              i,
+                              duration: V3.long,
                               curve: V3.ease,
-                              width: i == index ? 16 : 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: i == index
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.38),
-                                borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4.5,
+                                vertical: 6,
+                              ),
+                              child: AnimatedContainer(
+                                duration: V3.medium,
+                                curve: V3.ease,
+                                width: i == index ? 16 : 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: i == index
+                                      ? Colors.white
+                                      : Colors.white.withValues(alpha: 0.38),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           );
     return SizedBox(height: height, child: card);
   }

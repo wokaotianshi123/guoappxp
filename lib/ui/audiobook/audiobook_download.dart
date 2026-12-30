@@ -117,6 +117,7 @@ Future<AudiobookDownloadProgress> downloadAudiobookChapters({
         await keyFile.parent.create(recursive: true);
         await keyFile.writeAsString(key);
       }
+      await store.noteChapterTitle(book.id, chapter.id, chapter.title);
       final duration = (plan['duration'] as num?)?.toDouble() ?? 0;
       if (duration > 0) {
         await store.noteDuration(book.id, chapter.id, duration);

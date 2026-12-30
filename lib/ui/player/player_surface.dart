@@ -684,6 +684,14 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 _toolbar(context, position, constraints.maxWidth),
           ),
         ),
+        if (widget.fullscreen)
+          Positioned(
+            top: 12,
+            left: 20,
+            child: IgnorePointer(
+              child: VideoInfoText(session: _session, style: _statusStyle),
+            ),
+          ),
         if (widget.fullscreen &&
             (_session.preferences.showClock ||
                 _session.preferences.showNetworkSpeed))

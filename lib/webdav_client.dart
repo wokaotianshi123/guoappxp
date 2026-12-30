@@ -16,11 +16,14 @@ class WebDavException implements Exception {
 }
 
 class _SyncBuffer implements Sink<List<int>> {
+  _SyncBuffer({this.limit = webDavMaxSyncBytes});
+
+  final int limit;
   final _bytes = BytesBuilder(copy: false);
 
   @override
   void add(List<int> chunk) {
-    if (_bytes.length + chunk.length > webDavMaxSyncBytes) {
+    if (_bytes.length + chunk.length > limit) {
       throw WebDavException('云端同步文件过大');
     }
     _bytes.add(chunk);
@@ -29,8 +32,8 @@ class _SyncBuffer implements Sink<List<int>> {
   @override
   void close() {}
 
-  static List<int> decompress(List<int> bytes) {
-    final output = _SyncBuffer();
+  static List<int> decompress(List<int> bytes, {int limit = webDavMaxSyncBytes}) {
+    final output = _SyncBuffer(limit: limit);
     gzip.decoder.startChunkedConversion(output)
       ..add(bytes)
       ..close();
@@ -100,6 +103,7 @@ class WebDavClient {
   Future<WebDavDownload> download(
     String fileName, {
     String? ifNoneMatch,
+    int maxBytes = webDavMaxSyncBytes,
   }) async {
     config.validate();
     return _withClient((client) async {
@@ -113,7 +117,7 @@ class WebDavClient {
           if (ifNoneMatch != null && ifNoneMatch.isNotEmpty)
             HttpHeaders.ifNoneMatchHeader: ifNoneMatch,
         },
-        readLimit: webDavMaxSyncBytes,
+        readLimit: maxBytes,
       );
       if (response.status == HttpStatus.notModified) {
         return WebDavDownload(
@@ -128,12 +132,14 @@ class WebDavClient {
       _expectStatus(response.status, const {200});
       final bytes = response.body;
       if (bytes == null) {
-        throw WebDavException('云端同步文件过大');
+        throw WebDavException('云端文件超过 $maxBytes 字节上限');
       }
       try {
         final compressed =
             bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-        final data = compressed ? _SyncBuffer.decompress(bytes) : bytes;
+        final data = compressed
+            ? _SyncBuffer.decompress(bytes, limit: maxBytes)
+            : bytes;
         return WebDavDownload(content: utf8.decode(data), etag: response.etag);
       } on FormatException {
         throw WebDavException('云端同步文件编码无效');
@@ -146,11 +152,12 @@ class WebDavClient {
     String content, {
     String? ifMatch,
     bool createOnly = false,
+    int maxBytes = webDavMaxSyncBytes,
   }) async {
     config.validate();
     final raw = utf8.encode(content);
-    if (raw.length > webDavMaxSyncBytes) {
-      throw WebDavException('同步数据超过 8 MiB 上限，请先整理记录');
+    if (raw.length > maxBytes) {
+      throw WebDavException('云端文件超过 $maxBytes 字节上限，请先整理记录');
     }
     final compressed = gzip.encode(raw);
     final useGzip = compressed.length < raw.length;

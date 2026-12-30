@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph, ScrollDirection;
 import 'package:flutter/services.dart';
 
 import 'audiobook_download.dart';
+import 'audiobook_downloads_page.dart';
 import 'audiobook_fanqie.dart';
 import 'audiobook_session.dart';
 import 'audiobook_store.dart';
@@ -22,7 +23,7 @@ const fanqieSearchWords = ['评书', '玄幻', '都市', '悬疑', '武侠'];
 /// 每页固定条数：列数随页宽变化，但每页条数不变，翻页页码才不会乱跳。
 const _pageSize = 10;
 
-enum _AudiobookPane { search, shelf, history }
+enum _AudiobookPane { search, shelf, history, downloads }
 
 class AudiobookScreen extends StatefulWidget {
   const AudiobookScreen({
@@ -461,6 +462,10 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
               ButtonSegment(value: _AudiobookPane.search, label: Text('找书')),
               ButtonSegment(value: _AudiobookPane.shelf, label: Text('书架')),
               ButtonSegment(value: _AudiobookPane.history, label: Text('历史')),
+              ButtonSegment(
+                value: _AudiobookPane.downloads,
+                label: Text('下载'),
+              ),
             ],
             selected: {_pane},
             onSelectionChanged: (value) => setState(() => _pane = value.first),
@@ -596,6 +601,11 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
               onTap: () => _open(entry.book, resume: true),
             );
           },
+        );
+      case _AudiobookPane.downloads:
+        return AudiobookDownloadsView(
+          store: store,
+          repository: widget.repository,
         );
       case _AudiobookPane.search:
         break;
@@ -1067,6 +1077,15 @@ class _AudiobookCatalogScreenState extends State<AudiobookCatalogScreen> {
                   _download('all');
                 case 'missing':
                   _download('missing');
+                case 'manage':
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AudiobookDownloadsPage(
+                        store: widget.store,
+                        repository: widget.repository,
+                      ),
+                    ),
+                  );
               }
             },
             itemBuilder: (_) => [
@@ -1078,6 +1097,7 @@ class _AudiobookCatalogScreenState extends State<AudiobookCatalogScreen> {
                 enabled: missing.isNotEmpty,
                 child: const Text('补齐缺章'),
               ),
+              const PopupMenuItem(value: 'manage', child: Text('下载管理 / 目录')),
             ],
           ),
         ],

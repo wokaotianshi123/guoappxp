@@ -96,7 +96,7 @@ class PlaybackStreamProxy {
   /// 取前 1KB 判断是不是 m3u8 清单。
   Future<bool> _probeHls(Uri uri, Map<String, String> headers) async {
     final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8)
+      ..connectionTimeout = const Duration(milliseconds: 1500)
       ..autoUncompress = false;
     try {
       final request = await client.getUrl(uri);
@@ -105,15 +105,16 @@ class PlaybackStreamProxy {
         if (value.isNotEmpty) request.headers.set(key, value);
       });
       final response = await request.close().timeout(
-        const Duration(seconds: 8),
+        const Duration(seconds: 2),
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>();
         return false;
       }
       final bytes = <int>[];
-      await for (final chunk in response.timeout(const Duration(seconds: 8))) {
-        bytes.addAll(chunk.take(1024 - bytes.length));
-        if (bytes.length >= 1024) break;
+      await for (final chunk in response.timeout(const Duration(seconds: 2))) {
+        bytes.addAll(chunk.take(512 - bytes.length));
+        return _looksLikePlaylist(utf8.decode(bytes, allowMalformed: true));
       }
       return _looksLikePlaylist(utf8.decode(bytes, allowMalformed: true));
     } catch (_) {

@@ -398,11 +398,25 @@ class FanqieAudiobookApi {
   }
 
   Future<List<String>> chapterText(String itemId) async {
-    final url =
-        'https://fanqienovel.com/api/reader/full?itemId=${Uri.encodeQueryComponent(itemId)}';
-    final body = (await _fetch(url, headers: const {'ismobile': '0'})).trim();
-    if (body.isEmpty) return const [];
-    return fanqieChapterTexts(jsonDecode(body));
+    final id = Uri.encodeQueryComponent(itemId);
+    for (final (url, headers) in [
+      (
+        'https://fanqienovel.com/api/reader/full?itemId=$id',
+        const {'ismobile': '0'},
+      ),
+      (
+        'https://fanqienovel.com/api/reader/full?itemId=$id&aid=13',
+        const {'ismobile': '0', 'referer': 'https://fanqienovel.com/'},
+      ),
+    ]) {
+      try {
+        final body = (await _fetch(url, headers: headers)).trim();
+        if (body.isEmpty) continue;
+        final texts = fanqieChapterTexts(jsonDecode(body));
+        if (texts.isNotEmpty) return texts;
+      } catch (_) {}
+    }
+    return const [];
   }
 
   Future<FanqieSearchPage> search(String query, {int page = 1}) async {
@@ -559,28 +573,61 @@ FanqieSearchPage fanqieRankPage(Object? decoded) {
 }
 
 List<String> fanqieChapterTexts(Object? decoded) {
-  final root = decoded is Map ? decoded : const {};
-  final data = root['data'];
-  final chapter = data is Map ? data['chapterData'] : null;
-  final source = chapter is Map ? chapter : (data is Map ? data : const {});
-  final raw = source['content'];
-  if (raw is List) {
+  String? content;
+  Object? paragraphs;
+  void visit(Object? node, int depth) {
+    if (depth > 6 || content != null || paragraphs != null) return;
+    if (node is Map) {
+      for (final entry in node.entries) {
+        final key = '${entry.key}'.toLowerCase();
+        if ((key == 'content' ||
+                key == 'chaptercontent' ||
+                key == 'chapter_content') &&
+            entry.value is String &&
+            '${entry.value}'.trim().isNotEmpty) {
+          content = '${entry.value}';
+          return;
+        }
+        if ((key == 'paragraphs' || key == 'paragraph_list') &&
+            entry.value is List &&
+            (entry.value as List).isNotEmpty) {
+          paragraphs = entry.value;
+          return;
+        }
+      }
+      for (final value in node.values) {
+        visit(value, depth + 1);
+        if (content != null || paragraphs != null) return;
+      }
+    } else if (node is List) {
+      for (final value in node) {
+        visit(value, depth + 1);
+        if (content != null || paragraphs != null) return;
+      }
+    }
+  }
+
+  visit(decoded, 0);
+  if (paragraphs is List) {
     return [
-      for (final item in raw)
-        if (fanqiePlainText('$item').isNotEmpty) fanqiePlainText('$item'),
+      for (final item in paragraphs as List)
+        if (fanqieInlineText('$item').isNotEmpty) fanqieInlineText('$item'),
     ];
   }
-  return fanqieParagraphs('$raw');
+  return fanqieParagraphs(content ?? '');
 }
 
 List<String> fanqieParagraphs(String html) {
+  final clean = html
+      .replaceAll(RegExp(r'\{!--.*?--\}', dotAll: true), '')
+      .replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
   final matches = RegExp(
     r'<p\b[^>]*>(.*?)</p>',
     caseSensitive: false,
     dotAll: true,
-  ).allMatches(html);
+  ).allMatches(clean);
   if (matches.isEmpty) {
-    final plain = fanqieInlineText(html);
+    final plain = fanqieInlineText(clean);
     return plain.isEmpty ? const [] : [plain];
   }
   return [

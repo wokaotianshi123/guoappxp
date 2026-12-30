@@ -47,16 +47,42 @@ class AudiobookHistoryEntry {
   final int updatedAt;
 }
 
-class AudiobookStore extends ChangeNotifier {
-  AudiobookStore(this.directory);
+class AudiobookDownloadFile {
+  const AudiobookDownloadFile({
+    required this.bookId,
+    required this.chapterId,
+    required this.title,
+    required this.bytes,
+    required this.modified,
+  });
 
-  final Directory directory;
+  final String bookId;
+  final String chapterId;
+  final String title;
+  final int bytes;
+  final DateTime modified;
+}
+
+class AudiobookStore extends ChangeNotifier {
+  AudiobookStore(this._directory, {Directory? defaultDirectory})
+    : _defaultDirectory = defaultDirectory ?? _directory;
+
+  Directory _directory;
+  final Directory _defaultDirectory;
+
+  Directory get directory => _directory;
+
+  bool get usingCustomDirectory => _defaultDirectory.path != _directory.path;
+
+  File get _pointerFile => File('${_defaultDirectory.path}/download_dir.txt');
+
   final List<FanqieBook> _shelf = [];
   final List<AudiobookHistoryEntry> _history = [];
   final Map<String, Map<String, double>> _heard = {};
   final Map<String, Map<String, double>> _durations = {};
   final Map<String, List<AudiobookBookmark>> _bookmarks = {};
   final Map<String, Map<String, String>> _missing = {};
+  final Map<String, Map<String, String>> _titles = {};
   Future<void> _pending = Future.value();
   // guoappxp 支持多用户切换：书架 / 进度 / 下载按当前用户分目录存放，
   // 每个用户保留同一份会话，切回来时仍然接着上次听。
@@ -76,18 +102,152 @@ class AudiobookStore extends ChangeNotifier {
       final safe = profileId.isEmpty
           ? 'default'
           : profileId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-      return await openDirectory(Directory('${support.path}/audiobooks/$safe'));
+      final defaultDir = Directory('${support.path}/audiobooks/$safe');
+      final store = await openDirectory(defaultDir);
+      await store._restoreCustomDirectory();
+      return store;
     } catch (error) {
       _sharedByProfile.remove(profileId);
       rethrow;
     }
   }
 
-  static Future<AudiobookStore> openDirectory(Directory directory) async {
+  static Future<AudiobookStore> openDirectory(
+    Directory directory, {
+    Directory? defaultDirectory,
+  }) async {
     await directory.create(recursive: true);
-    final store = AudiobookStore(directory);
+    final store = AudiobookStore(directory, defaultDirectory: defaultDirectory);
     await store._load();
     return store;
+  }
+
+  Future<void> _restoreCustomDirectory() async {
+    final pointer = _pointerFile;
+    if (!pointer.existsSync()) return;
+    final path = (await pointer.readAsString()).trim();
+    if (path.isEmpty) return;
+    final target = Directory(path);
+    try {
+      if (!target.existsSync()) await target.create(recursive: true);
+      if (target.path == _directory.path) return;
+      _directory = target;
+      await _load();
+      notifyListeners();
+    } catch (_) {
+      if (pointer.existsSync()) await pointer.delete();
+    }
+  }
+
+  Future<void> setDownloadDirectory(Directory target) async {
+    final resolved = target.absolute;
+    final current = _directory.absolute.path;
+    if (resolved.path != current &&
+        resolved.path.startsWith('$current${Platform.pathSeparator}')) {
+      throw StateError('目标目录不能在当前下载目录内部');
+    }
+    await resolved.create(recursive: true);
+    if (resolved.path == current) return;
+    await _moveDirectory(_directory, resolved);
+    _directory = resolved;
+    await _defaultDirectory.create(recursive: true);
+    await _pointerFile.writeAsString(resolved.path);
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> resetDownloadDirectory() =>
+      setDownloadDirectory(_defaultDirectory);
+
+  static Future<void> _moveDirectory(Directory from, Directory to) async {
+    if (from.path == to.path) return;
+    await to.create(recursive: true);
+    if (!from.existsSync()) return;
+    await for (final entity in from.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final relative = entity.path.substring(from.path.length + 1);
+      final destination = File('${to.path}/$relative');
+      await destination.parent.create(recursive: true);
+      await entity.copy(destination.path);
+    }
+    await for (final entity in from.list(
+      recursive: false,
+      followLinks: false,
+    )) {
+      if (entity is Directory) {
+        await entity.delete(recursive: true);
+      } else if (entity is File) {
+        await entity.delete();
+      }
+    }
+  }
+
+  String chapterTitle(String bookId, String chapterId) {
+    final title = _titles[bookId]?[chapterId];
+    if (title != null && title.isNotEmpty) return title;
+    for (final entry in _history) {
+      if (entry.book.id == bookId && entry.chapterId == chapterId) {
+        return entry.chapterTitle;
+      }
+    }
+    return '章节 $chapterId';
+  }
+
+  Future<void> noteChapterTitle(
+    String bookId,
+    String chapterId,
+    String title,
+  ) async {
+    if (title.trim().isEmpty) return;
+    _titles.putIfAbsent(bookId, () => {})[chapterId] = title.trim();
+    notifyListeners();
+    await _save();
+  }
+
+  List<AudiobookDownloadFile> downloadedFiles() {
+    final root = _directory;
+    if (!root.existsSync()) return const [];
+    final files = <AudiobookDownloadFile>[];
+    for (final entity in root.listSync(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final bookId = entity.path.split(Platform.pathSeparator).last;
+      for (final child in entity.listSync(followLinks: false)) {
+        if (child is! File || !child.path.endsWith('.m4a')) continue;
+        final name = child.path.split(Platform.pathSeparator).last;
+        final chapterId = name.substring(0, name.length - 4);
+        final stat = child.statSync();
+        if (stat.size <= 0) continue;
+        files.add(
+          AudiobookDownloadFile(
+            bookId: bookId,
+            chapterId: chapterId,
+            title: chapterTitle(bookId, chapterId),
+            bytes: stat.size,
+            modified: stat.modified,
+          ),
+        );
+      }
+    }
+    files.sort((a, b) => b.modified.compareTo(a.modified));
+    return files;
+  }
+
+  Future<void> deleteDownload(String bookId, String chapterId) async {
+    final audio = audioFile(bookId, chapterId);
+    final key = keyFile(bookId, chapterId);
+    if (audio.existsSync()) await audio.delete();
+    if (key.existsSync()) await key.delete();
+    _titles[bookId]?.remove(chapterId);
+    await clearMissing(bookId, chapterId);
+    notifyListeners();
+  }
+
+  Future<void> deleteBookDownloads(String bookId) async {
+    final folder = Directory('${directory.path}/${_safeSegment(bookId)}');
+    if (folder.existsSync()) await folder.delete(recursive: true);
+    _titles.remove(bookId);
+    await _save();
+    notifyListeners();
   }
 
   List<FanqieBook> get shelf => List.unmodifiable(_shelf);
@@ -117,11 +277,13 @@ class AudiobookStore extends ChangeNotifier {
     return null;
   }
 
-  File audioFile(String bookId, String chapterId) =>
-      File('${directory.path}/${_safeSegment(bookId)}/${_safeSegment(chapterId)}.m4a');
+  File audioFile(String bookId, String chapterId) => File(
+    '${directory.path}/${_safeSegment(bookId)}/${_safeSegment(chapterId)}.m4a',
+  );
 
-  File keyFile(String bookId, String chapterId) =>
-      File('${directory.path}/${_safeSegment(bookId)}/${_safeSegment(chapterId)}.key');
+  File keyFile(String bookId, String chapterId) => File(
+    '${directory.path}/${_safeSegment(bookId)}/${_safeSegment(chapterId)}.key',
+  );
 
   /// 把书籍 / 章节 ID 转成能当路径用的名字。
   ///
@@ -306,6 +468,16 @@ class AudiobookStore extends ChangeNotifier {
         };
       }
     }
+    final titles = decoded['titles'];
+    if (titles is Map) {
+      for (final entry in titles.entries) {
+        final rows = entry.value;
+        if (rows is! Map) continue;
+        _titles['${entry.key}'] = {
+          for (final item in rows.entries) '${item.key}': '${item.value}',
+        };
+      }
+    }
   }
 
   Future<void> _save() {
@@ -336,6 +508,8 @@ class AudiobookStore extends ChangeNotifier {
             entry.key: [for (final mark in entry.value) mark.toJson()],
         },
         'missing': _missing,
+        'titles': _titles,
+        'downloadDirectory': _directory.path,
       }),
     );
   }

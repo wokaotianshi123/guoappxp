@@ -229,21 +229,20 @@ func (downloader *Downloader) fetchAudiobookText(ctx context.Context, itemID str
 
 var (
 	audiobookParagraphPattern = regexp.MustCompile(`(?s)<p\b[^>]*>(.*?)</p>`)
-	audiobookSpanPattern      = regexp.MustCompile(`(?s)<span\b[^>]*?start_time="(\d+)"[^>]*>(.*?)</span>`)
+	audiobookSpanPattern      = regexp.MustCompile(`(?s)<span\b[^>]*?start_time=["']?(\d+)["']?[^>]*>(.*?)</span>`)
 	audiobookTagPattern       = regexp.MustCompile(`(?s)<[^>]+>`)
+	audiobookCommentPattern   = regexp.MustCompile(`(?s)\{!--.*?--\}|<!--.*?-->`)
 )
 
 func audiobookPlain(raw string) string {
-	return strings.TrimSpace(html.UnescapeString(audiobookTagPattern.ReplaceAllString(raw, "")))
+	clean := audiobookCommentPattern.ReplaceAllString(raw, "")
+	return strings.TrimSpace(html.UnescapeString(audiobookTagPattern.ReplaceAllString(clean, "")))
 }
 
 func parseAudiobookText(document string) []AudiobookParagraph {
 	var paragraphs []AudiobookParagraph
 	for _, match := range audiobookParagraphPattern.FindAllStringSubmatch(document, -1) {
-		inner := match[1]
-		if strings.Contains(inner, "{!--") {
-			continue // PGC_VOICE 等元数据
-		}
+		inner := audiobookCommentPattern.ReplaceAllString(match[1], "")
 		paragraph := AudiobookParagraph{Start: -1}
 		for _, span := range audiobookSpanPattern.FindAllStringSubmatch(inner, -1) {
 			text := audiobookPlain(span[2])

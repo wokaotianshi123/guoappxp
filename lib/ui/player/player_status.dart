@@ -50,6 +50,27 @@ class _NetworkSpeedTextState extends State<NetworkSpeedText> {
   }
 }
 
+class VideoInfoText extends StatelessWidget {
+  const VideoInfoText({super.key, required this.session, this.style});
+  final PlaybackSession session;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: session,
+        builder: (context, _) {
+          final info = session.videoInfo;
+          if (info == null || info.isEmpty) return const SizedBox.shrink();
+          return Text(
+            info,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+        },
+      );
+}
+
 class ClockText extends StatefulWidget {
   const ClockText({super.key, this.style});
   final TextStyle? style;

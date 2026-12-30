@@ -584,17 +584,38 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             spacing: 24,
             children: [
               Expanded(
-                child: Text(
-                  '${_session.detail.drama.title} 第 ${_session.episode.number} 集',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    height: 1.3,
-                    shadows: [Shadow(color: Color(0x66000000), blurRadius: 3)],
-                  ),
+                child: Row(
+                  spacing: 16,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '${_session.detail.drama.title} 第 ${_session.episode.number} 集',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          height: 1.3,
+                          shadows: [
+                            Shadow(color: Color(0x66000000), blurRadius: 3),
+                          ],
+                        ),
+                      ),
+                    ),
+                    VideoInfoText(
+                      session: _session,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        shadows: [
+                          Shadow(color: Color(0x66000000), blurRadius: 3),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (_visible &&

@@ -496,6 +496,28 @@ void main() {
     );
   });
 
+  test('full backup exceeds sync limit but uploads and downloads with backup limit', () async {
+    final server = await _FakeWebDavServer.start();
+    addTearDown(server.close);
+    final client = WebDavClient(server.config);
+
+    final large = '{"data":"${'a' * (9 << 20)}"}';
+    await expectLater(
+      client.upload('guoapp-full-backup.json', large),
+      throwsA(isA<WebDavException>()),
+    );
+    await client.upload(
+      'guoapp-full-backup.json',
+      large,
+      maxBytes: backupSizeLimit,
+    );
+    final downloaded = await client.download(
+      'guoapp-full-backup.json',
+      maxBytes: backupSizeLimit,
+    );
+    expect(downloaded.content, large);
+  });
+
   test('two devices bidirectionally merge follows, unfollows, states and watch history', () async {
     final server = await _FakeWebDavServer.start();
     addTearDown(server.close);

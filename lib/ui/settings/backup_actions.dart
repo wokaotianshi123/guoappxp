@@ -13,7 +13,12 @@ import '../app_scope.dart';
 import '../users/password_dialog.dart';
 import '../widgets/focus_ring.dart';
 
-Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
+const webDavBackupFileName = '$appSlug-full-backup.json';
+
+Future<String> _fullBackupContent(
+  BuildContext context,
+  LocalStore store,
+) async {
   final repository = AppScope.of(context).repository;
   final List<String> modules;
   try {
@@ -23,7 +28,11 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
   }
   // 自定义XBPQ / JS / PY / 模块包都塞进同一个文件，换设备时不用再逐个导。
   final extras = await collectBackupExtras(repository);
-  final content = await store.exportBackup(modules: modules, extras: extras);
+  return store.exportBackup(modules: modules, extras: extras);
+}
+
+Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
+  final content = await _fullBackupContent(context, store);
   final saved = await FilePicker.saveFile(
     fileName:
         '$appSlug-backup-${DateTime.now().toIso8601String().substring(0, 10)}.json',
@@ -31,6 +40,19 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
     mimeType: 'application/json',
   );
   return saved == null ? null : '备份已保存';
+}
+
+Future<String?> exportBackupWebDav(
+  BuildContext context,
+  LocalStore store,
+) async {
+  final controller = AppScope.of(context).webDavSync;
+  if (controller == null || !controller.configured) {
+    throw const FormatException('请先在 WebDAV 云同步里配置服务器');
+  }
+  final content = await _fullBackupContent(context, store);
+  await controller.uploadBackup(webDavBackupFileName, content);
+  return '全量备份已上传到 WebDAV';
 }
 
 Future<String?> _pickBackup() async {
@@ -46,14 +68,7 @@ Future<String?> _pickBackup() async {
   return utf8.decode(await file.readAsBytes());
 }
 
-Future<String?> restoreBackupFile(
-  BuildContext context,
-  LocalStore store,
-) async {
-  final content = await _pickBackup();
-  if (content == null || !context.mounted) return null;
-  final data = store.validateBackup(content);
-  if (!context.mounted) return null;
+String _backupSummary(Map<String, dynamic> data) {
   final modules = (data['modules'] as List?)?.length ?? 0;
   final extras = <String>[
     if (data['customSources'] is String) '自定义XBPQ',
@@ -62,16 +77,29 @@ Future<String?> restoreBackupFile(
     if (data['moduleArchive'] is String) '模块包',
     if (data['music'] is Map) '听歌音源与记录',
   ];
+  return [
+    '包含 ${(data['profiles'] as List).length} 个用户${modules > 0 ? '、$modules 个模块' : ''}'
+        '${extras.isEmpty ? '' : '、${extras.join('、')}'}。',
+    '将替换本机的用户、追剧、观看记录、设置、自定义XBPQ、脚本源与听歌音源/歌单/最近播放；已下载视频保留。',
+    '恢复后使用备份内的管理员密码登录${modules > 0 ? '，模块已随备份保存可直接安装' : ''}。',
+  ].join();
+}
+
+Future<String?> _applyRestoredContent(
+  BuildContext context,
+  LocalStore store,
+  String content, {
+  required String title,
+  required String message,
+  String action = '恢复',
+}) async {
+  final data = store.validateBackup(content);
+  if (!context.mounted) return null;
   final accepted = await _confirm(
     context,
-    title: '恢复备份？',
-    message: [
-      '包含 ${(data['profiles'] as List).length} 个用户${modules > 0 ? '、$modules 个模块' : ''}'
-          '${extras.isEmpty ? '' : '、${extras.join('、')}'}。',
-      '将替换本机的用户、追剧、观看记录、设置、自定义XBPQ、脚本源与听歌音源/歌单/最近播放；已下载视频保留。',
-      '恢复后使用备份内的管理员密码登录${modules > 0 ? '，模块已随备份保存可直接安装' : ''}。',
-    ].join(),
-    action: '恢复',
+    title: title,
+    message: message,
+    action: action,
   );
   if (accepted != true || !context.mounted) return null;
   final repository = AppScope.of(context).repository;
@@ -89,6 +117,48 @@ Future<String?> restoreBackupFile(
   navigator.popUntil((route) => route.isFirst);
   _notifyRestored(messenger, report);
   return null;
+}
+
+Future<String?> restoreBackupFile(
+  BuildContext context,
+  LocalStore store,
+) async {
+  final content = await _pickBackup();
+  if (content == null || !context.mounted) return null;
+  final data = store.validateBackup(content);
+  if (!context.mounted) return null;
+  return _applyRestoredContent(
+    context,
+    store,
+    content,
+    title: '恢复备份？',
+    message: _backupSummary(data),
+    action: '恢复',
+  );
+}
+
+Future<String?> restoreBackupWebDav(
+  BuildContext context,
+  LocalStore store,
+) async {
+  final controller = AppScope.of(context).webDavSync;
+  if (controller == null || !controller.configured) {
+    throw const FormatException('请先在 WebDAV 云同步里配置服务器');
+  }
+  final content = await controller.downloadBackup(webDavBackupFileName);
+  if (content == null || !context.mounted) {
+    return 'WebDAV 上还没有全量备份文件，请先导出';
+  }
+  final data = store.validateBackup(content);
+  if (!context.mounted) return null;
+  return _applyRestoredContent(
+    context,
+    store,
+    content,
+    title: '从 WebDAV 恢复全量备份？',
+    message: _backupSummary(data),
+    action: '恢复',
+  );
 }
 
 Future<String?> recoverBackupFile(
