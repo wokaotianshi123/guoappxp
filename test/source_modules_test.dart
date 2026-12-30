@@ -128,4 +128,53 @@ void main() {
       expect(export.bytes.length, 3);
     });
   });
+
+  group('latestModuleIndexEntries', () {
+    const bundledOld = ModuleIndexEntry(
+      id: 'hongguo',
+      name: '红果',
+      version: '1.0.0',
+      bundled: true,
+    );
+    const remoteNew = ModuleIndexEntry(
+      id: 'hongguo',
+      name: '红果',
+      version: '1.2.0',
+    );
+
+    test('内置旧条目在前时优先取远程新版本条目', () {
+      final latest = latestModuleIndexEntries([bundledOld, remoteNew]);
+      expect(latest['hongguo']!.version, '1.2.0');
+      expect(latest['hongguo']!.bundled, isFalse);
+    });
+
+    test('远程新条目在前时不会被后面的内置旧条目覆盖', () {
+      final latest = latestModuleIndexEntries([remoteNew, bundledOld]);
+      expect(latest['hongguo']!.version, '1.2.0');
+      expect(latest['hongguo']!.bundled, isFalse);
+    });
+
+    test('版本相同时优先取非内置条目以便从仓库拉取', () {
+      final latest = latestModuleIndexEntries([
+        const ModuleIndexEntry(
+          id: 'hongguo',
+          name: '红果',
+          version: '1.2.0',
+          bundled: true,
+        ),
+        remoteNew,
+      ]);
+      expect(latest['hongguo']!.bundled, isFalse);
+    });
+
+    test('保留其它模块并忽略空标识', () {
+      final latest = latestModuleIndexEntries([
+        bundledOld,
+        remoteNew,
+        const ModuleIndexEntry(id: '', name: '空', version: '9.0.0'),
+        const ModuleIndexEntry(id: 'other', name: '其它', version: '0.1.0'),
+      ]);
+      expect(latest.keys.toSet(), {'hongguo', 'other'});
+    });
+  });
 }

@@ -9,6 +9,7 @@ import '../../js_source/js_source_models.dart';
 import '../../js_source/js_source_service.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../py_source/py_bridge.dart';
 import '../../py_source/py_source_gateway.dart';
 import '../../py_source/py_source_models.dart';
 import '../../py_source/py_source_service.dart';
@@ -91,9 +92,7 @@ class _InstalledHubTabState extends State<InstalledHubTab> {
     });
     try {
       await _loadIndex();
-      final moduleIndex = {
-        for (final entry in _indexEntries) entry.id: entry,
-      };
+      final moduleIndex = latestModuleIndexEntries(_indexEntries);
       final js = _js;
       final py = _py;
       await Future.wait([
@@ -151,10 +150,7 @@ class _InstalledHubTabState extends State<InstalledHubTab> {
     switch (item.kind) {
       case SourceHubKind.module:
         await _loadIndex();
-        final entry = [
-          for (final row in _indexEntries)
-            if (row.id == item.id) row,
-        ].firstOrNull;
+        final entry = latestModuleIndexEntries(_indexEntries)[item.id];
         if (entry == null) {
           _updates.remove(item.id);
           hubToast(context, '在线仓库里没有这个模块的更新信息');
@@ -206,17 +202,33 @@ class _InstalledHubTabState extends State<InstalledHubTab> {
   Future<void> _applyUpdate(HubSourceItem item) => _run(() async {
     switch (item.kind) {
       case SourceHubKind.module:
-        final entry = [
-          for (final row in _indexEntries)
-            if (row.id == item.id) row,
-        ].firstOrNull;
+        final entry = latestModuleIndexEntries(_indexEntries)[item.id];
         if (entry == null) throw StateError('找不到仓库条目');
         final module = await _repository.prepareModule(
           indexed: entry.id,
           bundled: entry.bundled,
         );
+        if (module.version.isNotEmpty &&
+            isNewerModuleVersion(entry.version, module.version)) {
+          throw AppFailure(
+            '仓库目标版本为 ${entry.version}，下载到的安装包却是 ${module.version}，已取消更新',
+          );
+        }
         await _repository.installModule(module.token);
         widget.store.sourcesChanged();
+        final installed = [
+          for (final row in await _repository.modules())
+            if (row.id == item.id) row,
+        ].firstOrNull;
+        if (installed == null ||
+            isNewerModuleVersion(entry.version, installed.version)) {
+          throw AppFailure(
+            '安装后版本仍为 ${installed?.version ?? '未知'}，未能更新到 ${entry.version}',
+          );
+        }
+        _updates.remove(item.id);
+        hubToast(context, '${item.name} 已更新到 ${installed.version}');
+        return;
       case SourceHubKind.js:
         final service = _js;
         if (service == null) throw StateError('JS 沙箱未启动');
@@ -227,8 +239,11 @@ class _InstalledHubTabState extends State<InstalledHubTab> {
       case SourceHubKind.py:
         final service = _py;
         if (service == null) throw StateError('PY 沙箱未启动');
-        final result = await service.applyUpdate(pySourceScriptId(item.id));
+        final scriptId = pySourceScriptId(item.id);
+        final path = service.pathOf(scriptId) ?? '';
+        final result = await service.applyUpdate(scriptId);
         if (!result.success) throw AppFailure(result.error);
+        if (path.isNotEmpty) await PyBridge.dispose(path);
         PySourceGateway.instance.refreshSources();
         widget.store.sourcesChanged();
       default:

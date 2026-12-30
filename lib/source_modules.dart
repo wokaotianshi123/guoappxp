@@ -280,6 +280,24 @@ bool isNewerModuleVersion(String latest, String installed) {
   return false;
 }
 
+Map<String, ModuleIndexEntry> latestModuleIndexEntries(
+  Iterable<ModuleIndexEntry> entries,
+) {
+  final latest = <String, ModuleIndexEntry>{};
+  for (final entry in entries) {
+    if (entry.id.isEmpty) continue;
+    final current = latest[entry.id];
+    if (current == null ||
+        isNewerModuleVersion(entry.version, current.version) ||
+        (entry.version == current.version &&
+            current.bundled &&
+            !entry.bundled)) {
+      latest[entry.id] = entry;
+    }
+  }
+  return latest;
+}
+
 /// 基础三件套的能力名（目录 / 详情 / 播放）。guoappcheng 商店的清单会显式写
 /// 这三个，界面统一用「目录、详情和播放」一行表示，不重复列出。
 const moduleBaseCapabilityNames = {'catalog', 'detail', 'media'};

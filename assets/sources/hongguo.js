@@ -7,7 +7,7 @@
 const meta = {
   id: "hongguo",
   name: "官方免费短剧",
-  version: "1.1.0-dev.32",
+  version: "1.1.0-dev.33",
   description: "官方首发短剧源，包含海量都市爽文、战神回归、现代甜宠等优质短剧",
   author: "社区开发者",
   type: "video",
@@ -1125,7 +1125,7 @@ async function detail(id) {
   }
 
   const epUrls = [];
-  const totalEpisodes = Math.min(500, Math.max(epTotalCount || 0, vidList.length));
+  const totalEpisodes = Math.max(epTotalCount || 0, vidList.length);
   if (totalEpisodes > 0) {
     for (let i = 0; i < totalEpisodes; i++) {
       const exact = i < vidList.length ? vidList[i] : '';

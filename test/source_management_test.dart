@@ -73,7 +73,7 @@ void main() {
         SourceClass.jsSandbox,
         'group:2',
       ]),
-      ['group:2', SourceClass.module, SourceClass.jsSandbox],
+      ['group:2', SourceClass.jsSandbox, SourceClass.module],
     );
   });
 
