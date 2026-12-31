@@ -174,6 +174,14 @@ class WebDavCard extends StatelessWidget {
     }
   }
 
+  String _autoSyncSubtitle(WebDavSyncController controller) {
+    final minutes = controller.config.progressSyncMinutes;
+    if (minutes > 0) {
+      return '编辑后自动同步，连续播放时每 $minutes 分钟同步进度，切到后台时同步未上传的记录';
+    }
+    return '编辑后自动同步，切到后台时同步未上传的记录（连续播放定时同步已关闭）';
+  }
+
   String _syncSubtitle(WebDavSyncController controller) {
     if (controller.syncing) return '正在双向合并同步…';
     if (controller.lastError case final error?) {
@@ -234,12 +242,34 @@ class WebDavCard extends StatelessWidget {
             if (configured) ...[
               SwitchTile(
                 title: '自动同步',
-                subtitle: admin ? '连续播放时每 5 分钟同步进度，切到后台时同步未上传的记录' : adminOnly,
+                subtitle: admin ? _autoSyncSubtitle(controller) : adminOnly,
                 value: controller.config.autoSync,
                 onChanged: admin
                     ? (value) => saveSetting(
                         context,
                         () => controller.setAutoSync(value),
+                      )
+                    : null,
+              ),
+              ValueTile<int>(
+                title: '连续播放同步间隔',
+                subtitle: !admin
+                    ? adminOnly
+                    : controller.config.progressSyncEnabled
+                    ? '连续播放时按此间隔同步观看进度'
+                    : '已关闭连续播放定时同步，暂停或切到后台时仍会补传',
+                options: const {
+                  10: '10 分钟',
+                  20: '20 分钟',
+                  40: '40 分钟',
+                  60: '60 分钟',
+                  0: '关闭',
+                },
+                value: controller.config.progressSyncMinutes,
+                onChanged: admin
+                    ? (value) => saveSetting(
+                        context,
+                        () => controller.setProgressSyncMinutes(value),
                       )
                     : null,
               ),
@@ -344,6 +374,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
     username: _username.text.trim(),
     password: _password.text,
     autoSync: widget.initial.autoSync,
+    progressSyncMinutes: widget.initial.progressSyncMinutes,
   );
 
   Future<void> _test() async {

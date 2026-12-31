@@ -455,6 +455,46 @@ void main() {
     },
   );
 
+  test(
+    'progress sync interval defaults to 20 minutes and can be turned off',
+    () async {
+      final server = await _server();
+      final device = await _device(server, autoSync: true);
+      expect(device.config.progressSyncMinutes, 20);
+      await device.setProgressSyncMinutes(0);
+      expect(device.config.progressSyncMinutes, 0);
+      await expectLater(device.setProgressSyncMinutes(15), throwsArgumentError);
+      final item = drama('1');
+      await device.store.saveWatch(watching(item, episode: 3), quiet: true);
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(server.getRequests, 0);
+      expect(server.putRequests, 0);
+      final pause = _nextSync(device);
+      await device.onPaused();
+      await pause;
+      expect(server.snapshot.history.single.episode, 3);
+    },
+  );
+
+  test(
+    'changing the progress interval persists and reschedules pending sync',
+    () async {
+      final server = await _server();
+      final device = await _device(server, autoSync: true);
+      final item = drama('1');
+      await device.store.saveWatch(watching(item, episode: 1), quiet: true);
+      await device.setProgressSyncMinutes(40);
+      expect(device.config.progressSyncMinutes, 40);
+      expect(
+        device.store.preferences.getString('webdav.config'),
+        contains('"progressSyncMinutes":40'),
+      );
+      await _nextSync(device);
+      expect(server.snapshot.history.single.episode, 1);
+      expect(server.putRequests, 1);
+    },
+  );
+
   test('WebDavClient tests connection, creates nested folder, uploads and handles 304', () async {
     final server = await _FakeWebDavServer.start();
     addTearDown(server.close);

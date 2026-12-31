@@ -171,6 +171,7 @@ class LanWebDavServer {
       username: username,
       password: password,
       autoSync: _initial.autoSync,
+      progressSyncMinutes: _initial.progressSyncMinutes,
     );
     try {
       config.validate();

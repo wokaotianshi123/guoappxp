@@ -41,6 +41,39 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('progress sync interval defaults to 20 and normalizes JSON', () {
+      const config = WebDavConfig(url: 'https://example.com/dav');
+      expect(config.progressSyncMinutes, 20);
+      expect(config.progressSyncEnabled, isTrue);
+      expect(
+        WebDavConfig.fromJson({
+          'url': 'https://example.com/dav',
+        }).progressSyncMinutes,
+        20,
+      );
+      expect(
+        WebDavConfig.fromJson({
+          'url': 'https://example.com/dav',
+          'progressSyncMinutes': 0,
+        }).progressSyncMinutes,
+        0,
+      );
+      expect(
+        WebDavConfig.fromJson({
+          'url': 'https://example.com/dav',
+          'progressSyncMinutes': 15,
+        }).progressSyncMinutes,
+        20,
+      );
+      expect(
+        const WebDavConfig(
+          url: 'https://example.com/dav',
+          progressSyncMinutes: 60,
+        ).toJson()['progressSyncMinutes'],
+        60,
+      );
+    });
   });
 
   group('mergeSyncSnapshots', () {

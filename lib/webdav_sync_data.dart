@@ -14,6 +14,9 @@ const webDavMaxHistory = 300;
 const webDavMaxFavorites = 20000;
 const webDavMaxRecentSearches = 100;
 const webDavMaxSearchRunes = 80;
+/// 连续播放时自动同步观看进度的可选间隔（分钟），0 表示关闭定时同步。
+const webDavProgressSyncMinuteOptions = <int>[10, 20, 40, 60];
+const webDavProgressSyncDefaultMinutes = 20;
 const _maxTombstones = 2000;
 const _tombstoneMaxAgeMs = 90 * 24 * 60 * 60 * 1000;
 const _syncSchema = 1;
@@ -31,6 +34,7 @@ class WebDavConfig {
     this.username = '',
     this.password = '',
     this.autoSync = true,
+    this.progressSyncMinutes = webDavProgressSyncDefaultMinutes,
   });
 
   final String url;
@@ -39,7 +43,20 @@ class WebDavConfig {
   final String password;
   final bool autoSync;
 
+  /// 连续播放时自动同步观看进度的间隔（分钟）；0 表示关闭。
+  final int progressSyncMinutes;
+
   bool get configured => url.trim().isNotEmpty;
+
+  bool get progressSyncEnabled => progressSyncMinutes > 0;
+
+  static int normalizeProgressSyncMinutes(Object? raw) {
+    if (raw is int &&
+        (raw == 0 || webDavProgressSyncMinuteOptions.contains(raw))) {
+      return raw;
+    }
+    return webDavProgressSyncDefaultMinutes;
+  }
 
   WebDavConfig copyWith({
     String? url,
@@ -47,12 +64,14 @@ class WebDavConfig {
     String? username,
     String? password,
     bool? autoSync,
+    int? progressSyncMinutes,
   }) => WebDavConfig(
     url: url ?? this.url,
     directory: directory ?? this.directory,
     username: username ?? this.username,
     password: password ?? this.password,
     autoSync: autoSync ?? this.autoSync,
+    progressSyncMinutes: progressSyncMinutes ?? this.progressSyncMinutes,
   );
 
   Uri baseUri() {
@@ -151,6 +170,7 @@ class WebDavConfig {
     'username': username,
     'password': password,
     'autoSync': autoSync,
+    'progressSyncMinutes': progressSyncMinutes,
   };
 
   factory WebDavConfig.fromJson(Map<String, dynamic> json) => WebDavConfig(
@@ -161,6 +181,9 @@ class WebDavConfig {
     username: json['username'] is String ? json['username'] as String : '',
     password: json['password'] is String ? json['password'] as String : '',
     autoSync: json['autoSync'] is bool ? json['autoSync'] as bool : true,
+    progressSyncMinutes: normalizeProgressSyncMinutes(
+      json['progressSyncMinutes'],
+    ),
   );
 
   @override
@@ -170,10 +193,18 @@ class WebDavConfig {
       directory == other.directory &&
       username == other.username &&
       password == other.password &&
-      autoSync == other.autoSync;
+      autoSync == other.autoSync &&
+      progressSyncMinutes == other.progressSyncMinutes;
 
   @override
-  int get hashCode => Object.hash(url, directory, username, password, autoSync);
+  int get hashCode => Object.hash(
+    url,
+    directory,
+    username,
+    password,
+    autoSync,
+    progressSyncMinutes,
+  );
 }
 
 class SyncMeta {

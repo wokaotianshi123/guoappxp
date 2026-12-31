@@ -39,7 +39,7 @@ class WebDavSyncController extends ChangeNotifier {
     DateTime Function()? clock,
     this.startDelay = const Duration(seconds: 2),
     this.debounceDelay = const Duration(seconds: 8),
-    this.progressDelay = const Duration(minutes: 5),
+    this.progressDelay,
     this.resumeCooldown = const Duration(seconds: 60),
   }) : _clientFactory = clientFactory ?? WebDavClient.new,
        _clock = clock ?? DateTime.now,
@@ -55,7 +55,9 @@ class WebDavSyncController extends ChangeNotifier {
   final DateTime Function() _clock;
   final Duration startDelay;
   final Duration debounceDelay;
-  final Duration progressDelay;
+
+  /// 测试用：覆盖配置里的连续播放进度同步间隔；为空时按用户设置（默认 20 分钟）。
+  final Duration? progressDelay;
   final Duration resumeCooldown;
 
   WebDavConfig _config = const WebDavConfig();
@@ -63,6 +65,8 @@ class WebDavSyncController extends ChangeNotifier {
   String? _lastError;
   bool _syncing = false;
   bool _dirty = false;
+  bool _editDirty = false;
+  bool _progressDirty = false;
   bool _disposed = false;
   int _knownEpoch;
   int _localMutationSeq = 0;
@@ -79,6 +83,12 @@ class WebDavSyncController extends ChangeNotifier {
   bool get configured => _config.configured;
   bool get _canAutoSync =>
       !_disposed && !store.locked && _config.configured && _config.autoSync;
+
+  /// 连续播放时进度同步的间隔；返回 null 表示关闭该定时同步。
+  Duration? get _progressInterval {
+    if (!_config.progressSyncEnabled) return null;
+    return progressDelay ?? Duration(minutes: _config.progressSyncMinutes);
+  }
 
   void _loadConfig() {
     final raw = store.preferences.getString(_configKey);
@@ -108,6 +118,8 @@ class WebDavSyncController extends ChangeNotifier {
     _knownEpoch = store.profileEpoch;
     _baseline = null;
     _dirty = false;
+    _editDirty = false;
+    _progressDirty = false;
     _cancelTimers();
     if (_canAutoSync) _schedule(startDelay);
     _notify();
@@ -127,13 +139,22 @@ class WebDavSyncController extends ChangeNotifier {
     _dirty = true;
     if (!_canAutoSync) return;
     if (change == SyncChange.edit) {
+      _editDirty = true;
       _schedule(debounceDelay);
     } else if (change == SyncChange.progress) {
-      _progressTimer ??= Timer(progressDelay, () {
-        _progressTimer = null;
-        if (_dirty && _canAutoSync) unawaited(_autoSync());
-      });
+      _progressDirty = true;
+      _scheduleProgress();
     }
+  }
+
+  void _scheduleProgress() {
+    if (_progressTimer != null) return;
+    final delay = _progressInterval;
+    if (delay == null) return;
+    _progressTimer = Timer(delay, () {
+      _progressTimer = null;
+      if (_dirty && _canAutoSync) unawaited(_autoSync());
+    });
   }
 
   void _schedule(Duration delay) {
@@ -196,6 +217,22 @@ class WebDavSyncController extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> setProgressSyncMinutes(int minutes) async {
+    if (store.locked || !store.profile.admin) {
+      throw StateError('仅管理员可以修改 WebDAV 设置');
+    }
+    if (minutes != 0 && !webDavProgressSyncMinuteOptions.contains(minutes)) {
+      throw ArgumentError.value(minutes, 'minutes', '不支持的同步间隔');
+    }
+    final next = _config.copyWith(progressSyncMinutes: minutes);
+    await store.preferences.setString(_configKey, jsonEncode(next.toJson()));
+    _config = next;
+    _progressTimer?.cancel();
+    _progressTimer = null;
+    if (_canAutoSync && _dirty) _scheduleProgress();
+    _notify();
+  }
+
   Future<void> clearConfig() async {
     if (store.locked || !store.profile.admin) {
       throw StateError('仅管理员可以修改 WebDAV 设置');
@@ -209,6 +246,8 @@ class WebDavSyncController extends ChangeNotifier {
     _lastSyncAt = null;
     _lastError = null;
     _dirty = false;
+    _editDirty = false;
+    _progressDirty = false;
     _notify();
   }
 
@@ -370,7 +409,10 @@ class WebDavSyncController extends ChangeNotifier {
       if (_canAutoSync && _lastError == null) {
         if (flush) {
           unawaited(_autoSync());
-        } else if (_dirty && _timer == null && _progressTimer == null) {
+        } else if (_dirty &&
+            _timer == null &&
+            _progressTimer == null &&
+            (_editDirty || (_progressDirty && _progressInterval != null))) {
           _schedule(debounceDelay);
         }
       }
@@ -471,6 +513,8 @@ class WebDavSyncController extends ChangeNotifier {
   ) async {
     if (seq == _localMutationSeq) {
       _dirty = false;
+      _editDirty = false;
+      _progressDirty = false;
       _cancelTimers();
     }
     final cache = _rememberRemote(etag, remote);
