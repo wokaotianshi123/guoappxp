@@ -78,11 +78,22 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _wideVideoInitialized = false;
 
   /// 画面比例迟迟拿不到时的兜底计时：最多等这么久就先按竖屏显示。
-  bool _aspectTimedOut = false;
+  ///
+  /// 一旦确认过比例（或兜底超时）就把 [_aspectSettled] 锁死为 true，
+  /// 之后即使会话状态回退也绝不再切回占位页——否则会出现整页黑屏只有
+  /// 转圈、声音却已经在播的卡死状态。
+  bool _aspectSettled = false;
   Timer? _aspectTimer;
 
   bool get _aspectResolved =>
       _session.audio || _session.aspectKnown || _session.error != null;
+
+  void _settleAspect() {
+    if (_aspectSettled) return;
+    _aspectTimer?.cancel();
+    _aspectTimer = null;
+    _aspectSettled = true;
+  }
 
   bool get _television => _televisionCached;
 
@@ -94,11 +105,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
     _bind();
-    _aspectTimer = Timer(const Duration(milliseconds: 1200), () {
-      _aspectTimer = null;
-      if (!mounted || _aspectResolved) return;
-      setState(() => _aspectTimedOut = true);
-    });
+    if (_aspectResolved) {
+      _aspectSettled = true;
+    } else {
+      _aspectTimer = Timer(const Duration(milliseconds: 900), () {
+        _aspectTimer = null;
+        if (!mounted || _aspectSettled || _aspectResolved) return;
+        setState(() => _aspectSettled = true);
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -145,13 +160,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _changed() {
     _bind();
     _sync();
-    if (_aspectResolved) {
-      _aspectTimer?.cancel();
-      _aspectTimer = null;
-    }
     final wide = _measure();
     final audio = _session.audio;
-    if (wide != _wideVideo || audio != _audio) {
+    // 比例到手后立刻落页；已经落页过就不再回头，避免占位页把播放页顶掉。
+    final settle = _aspectResolved && !_aspectSettled;
+    if (settle) _settleAspect();
+    if (wide != _wideVideo || audio != _audio || settle) {
       setState(() {
         _wideVideo = wide;
         _audio = audio;
@@ -363,10 +377,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
   Widget _page(BuildContext context) {
     // 刚进播放页、画面比例还没确定时先不选竖屏/横屏页：放一块纯黑过渡，
     // 等 videoParams 到手后直接落到正确的页面并淡入，避免先竖屏再横跳。
-    final pending = !widget.feed &&
-        !_aspectResolved &&
-        !_aspectTimedOut &&
-        _layoutDependsOnAspect(context);
+    // _aspectSettled 是单向锁：最多只占位到超时/比例确认，绝不会卡死。
+    final pending =
+        !widget.feed && !_aspectSettled && _layoutDependsOnAspect(context);
     final Widget child;
     if (pending) {
       child = const _AspectPlaceholder(key: ValueKey('aspect-pending'));
