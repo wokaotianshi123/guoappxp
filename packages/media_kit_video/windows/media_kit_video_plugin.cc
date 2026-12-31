@@ -168,18 +168,18 @@ void MediaKitVideoPlugin::HandleMethodCall(
                 nullptr);
           });
         },
-        [this, handle = handle_value](auto id) {
+        [this](auto frame_handle, auto texture_id) {
           RunOnMainThread([=]() {
             channel_->InvokeMethod(
                 "VideoOutput.FrameAvailable",
                 std::make_unique<flutter::EncodableValue>(flutter::EncodableMap{
                     {
                         flutter::EncodableValue("handle"),
-                        flutter::EncodableValue(handle),
+                        flutter::EncodableValue(frame_handle),
                     },
                     {
                         flutter::EncodableValue("id"),
-                        flutter::EncodableValue(id),
+                        flutter::EncodableValue(texture_id),
                     },
                 }),
                 nullptr);
