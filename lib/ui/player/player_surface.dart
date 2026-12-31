@@ -484,7 +484,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             if (_session.saveWarning case final warning?) _saveWarning(warning),
             FadePresence(
               duration: Motion.medium,
-              child: _session.loading
+              child: _session.starting
                   ? PlaybackLoading(session: _session)
                   : _session.ready && _session.stalled
                   ? const IgnorePointer(

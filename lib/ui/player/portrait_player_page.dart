@@ -183,7 +183,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           _dragging ||
           _session.paused ||
           _session.error != null ||
-          _session.loading && !_quietSwitch);
+          _session.starting && !_quietSwitch);
 
   void _lock() {
     if (_holding) _pressEnd();
@@ -568,7 +568,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final session = _session;
     final current = index == session.index;
     final player = current ? session.player : session.playerFor(index);
-    final waiting = player == null || current && session.loading;
+    final waiting = player == null || current && session.starting;
     return Listener(
       onPointerSignal: _wheel,
       child: Stack(
@@ -593,7 +593,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           FadePresence(
             duration: Motion.medium,
             child: current
-                ? session.loading
+                ? session.starting
                       ? PlaybackLoading(session: session)
                       : session.ready && session.stalled
                       ? const IgnorePointer(

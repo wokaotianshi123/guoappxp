@@ -352,19 +352,6 @@ class SettingsSection extends StatelessWidget {
             onChanged: (value) =>
                 savePreferences((p) => p.copyWith(preload: value)),
           ),
-          SwitchTile(
-            title: '预开下一集',
-            subtitle: preferences.preload
-                ? '提前就绪下一集，切集更快'
-                : '需先开启预加载接下来 5 集',
-            value:
-                preferences.preload &&
-                preferences.preopens(television: television),
-            onChanged: preferences.preload
-                ? (value) =>
-                      savePreferences((p) => p.copyWith(preopen: value))
-                : null,
-          ),
         ],
       ),
       if ((Platform.isAndroid || Platform.isIOS) && !television)

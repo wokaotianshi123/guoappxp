@@ -64,15 +64,17 @@ class VideoOutput {
     return height_.value_or(1);
   }
 
+  // Callbacks are injected before the render loop starts so the very first
+  // frame can't be rendered before Dart has been told about it.
   VideoOutput(int64_t handle,
               VideoOutputConfiguration configuration,
               flutter::PluginRegistrarWindows* registrar,
-              ThreadPool* thread_pool_ref);
+              ThreadPool* thread_pool_ref,
+              std::function<void(int64_t, int64_t, int64_t)>
+                  texture_update_callback,
+              std::function<void(int64_t, int64_t)> frame_update_callback);
 
   ~VideoOutput();
-
-  void SetTextureUpdateCallback(
-      std::function<void(int64_t, int64_t, int64_t)> callback);
 
   void SetSize(std::optional<int64_t> width, std::optional<int64_t> height);
 
@@ -125,6 +127,11 @@ class VideoOutput {
   // ID is changed. Only happens when video output resolution changes.
   std::function<void(int64_t, int64_t, int64_t)> texture_update_callback_ =
       [](int64_t, int64_t, int64_t) {};
+
+  // Public notifier. Called once per texture after a frame has been rendered.
+  std::function<void(int64_t, int64_t)> frame_update_callback_ =
+      [](int64_t, int64_t) {};
+  int64_t rendered_texture_id_ = 0;
 };
 
 #endif  // VIDEO_OUTPUT_H_

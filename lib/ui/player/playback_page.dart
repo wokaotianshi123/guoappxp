@@ -77,6 +77,13 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   bool _wideVideoInitialized = false;
 
+  /// 画面比例迟迟拿不到时的兜底计时：最多等这么久就先按竖屏显示。
+  bool _aspectTimedOut = false;
+  Timer? _aspectTimer;
+
+  bool get _aspectResolved =>
+      _session.audio || _session.aspectKnown || _session.error != null;
+
   bool get _television => _televisionCached;
 
   @override
@@ -87,6 +94,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
     _bind();
+    _aspectTimer = Timer(const Duration(milliseconds: 1200), () {
+      _aspectTimer = null;
+      if (!mounted || _aspectResolved) return;
+      setState(() => _aspectTimedOut = true);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -103,6 +115,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void dispose() {
     _session.removeListener(_changed);
     _pip.removeListener(_pipChanged);
+    _aspectTimer?.cancel();
+    _aspectTimer = null;
     if (_pip.onAction == _action) _pip.onAction = null;
     _pip.clear();
     if (_pip.window) unawaited(_restore());
@@ -131,6 +145,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _changed() {
     _bind();
     _sync();
+    if (_aspectResolved) {
+      _aspectTimer?.cancel();
+      _aspectTimer = null;
+    }
     final wide = _measure();
     final audio = _session.audio;
     if (wide != _wideVideo || audio != _audio) {
@@ -317,7 +335,64 @@ class _PlaybackPageState extends State<PlaybackPage> {
     );
   }
 
+  /// 当前布局是否取决于画面比例（竖屏 / 横屏页二选一）。
+  bool _layoutDependsOnAspect(BuildContext context) {
+    final form = AppScope.formFactorOf(context);
+    if (form == FormFactor.phone) return true;
+    if (form == FormFactor.television) return false;
+    final size = MediaQuery.sizeOf(context);
+    if (form == FormFactor.window && _windowFullscreen) return false;
+    return !(_padFullscreen.value || size.width > size.height);
+  }
+
+  /// 选页用的稳定 key：只有真正换了页面类型才做过渡动画。
+  String _layoutKey(BuildContext context) {
+    if (widget.feed) return 'feed';
+    final form = AppScope.formFactorOf(context);
+    final size = MediaQuery.sizeOf(context);
+    if (_audio) return 'audio';
+    if (form == FormFactor.phone) return _wideVideo ? 'landscape' : 'portrait';
+    if (form == FormFactor.television) return 'television';
+    if (form == FormFactor.pad || form == FormFactor.window) {
+      if (_padFullscreen.value || size.width > size.height) return 'pad-wide';
+      return _wideVideo ? 'pad-landscape' : 'pad-portrait';
+    }
+    return 'page';
+  }
+
   Widget _page(BuildContext context) {
+    // 刚进播放页、画面比例还没确定时先不选竖屏/横屏页：放一块纯黑过渡，
+    // 等 videoParams 到手后直接落到正确的页面并淡入，避免先竖屏再横跳。
+    final pending = !widget.feed &&
+        !_aspectResolved &&
+        !_aspectTimedOut &&
+        _layoutDependsOnAspect(context);
+    final Widget child;
+    if (pending) {
+      child = const _AspectPlaceholder(key: ValueKey('aspect-pending'));
+    } else {
+      child = KeyedSubtree(
+        key: ValueKey(_layoutKey(context)),
+        child: _pageBody(context),
+      );
+    }
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 200),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: .985, end: 1).animate(animation),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _pageBody(BuildContext context) {
     if (widget.feed) {
       return FeedPlayerPage(
         store: widget.store,
@@ -413,4 +488,23 @@ class _PlaybackPageState extends State<PlaybackPage> {
             onMiniWindow: mini,
           );
   }
+}
+
+/// 画面比例未定前的纯黑占位：只显示一个小加载圈，不提前搭竖屏/横屏页。
+class _AspectPlaceholder extends StatelessWidget {
+  const _AspectPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+    color: Colors.black,
+    child: Center(
+      child: SizedBox.square(
+        dimension: 16,
+        child: CircularProgressIndicator(
+          strokeWidth: 1.4,
+          color: Colors.white70,
+        ),
+      ),
+    ),
+  );
 }

@@ -18,23 +18,29 @@
 #define SW_RENDERING_PIXEL_BUFFER_SIZE \
   (SW_RENDERING_MAX_WIDTH) * (SW_RENDERING_MAX_HEIGHT) * (4)
 
-VideoOutput::VideoOutput(int64_t handle,
-                         VideoOutputConfiguration configuration,
-                         flutter::PluginRegistrarWindows* registrar,
-                         ThreadPool* thread_pool_ref)
+VideoOutput::VideoOutput(
+    int64_t handle,
+    VideoOutputConfiguration configuration,
+    flutter::PluginRegistrarWindows* registrar,
+    ThreadPool* thread_pool_ref,
+    std::function<void(int64_t, int64_t, int64_t)> texture_update_callback,
+    std::function<void(int64_t, int64_t)> frame_update_callback)
     : handle_(reinterpret_cast<mpv_handle*>(handle)),
       width_(configuration.width),
       height_(configuration.height),
       configuration_(configuration),
       registrar_(registrar),
-      thread_pool_ref_(thread_pool_ref) {
+      thread_pool_ref_(thread_pool_ref),
+      texture_update_callback_(std::move(texture_update_callback)),
+      frame_update_callback_(std::move(frame_update_callback)) {
   // The constructor must be invoked through the thread pool, because
   // |D3D11SurfaceManager| & libmpv render context creation can conflict with
   // the existing |Render| or |Resize| calls from another |VideoOutput|
   // instances (which will result in access violation).
   auto future = thread_pool_ref_->Post([&]() {
-    mpv_set_option_string(handle_, "video-sync", "audio");
-    mpv_set_option_string(handle_, "video-timing-offset", "0");
+    // video-sync / video-timing-offset 由 Dart 侧 applyMpvPlaybackSettings 统一
+    // 下发（60 帧补帧需要 display-resample + video-timing-offset=0.05）。这里
+    // 不再强行写死，避免构造时机晚于设置下发时把插帧配置覆盖回 audio。
     // First try to initialize video playback with hardware acceleration &
     // |D3D11SurfaceManager|, use S/W API as fallback.
     auto is_hardware_acceleration_enabled = false;
@@ -242,12 +248,12 @@ void VideoOutput::Render() {
   } catch (...) {
     // Prevent any redundant exceptions if the texture is unregistered etc.
   }
-}
-
-void VideoOutput::SetTextureUpdateCallback(
-    std::function<void(int64_t, int64_t, int64_t)> callback) {
-  texture_update_callback_ = callback;
-  texture_update_callback_(texture_id_, GetVideoWidth(), GetVideoHeight());
+  // 通知 Dart：当前纹理里已经有真实画面了。每个新纹理只通知一次，
+  // 避免 Flutter 在首帧渲染前采样到未初始化的共享纹理（花屏/色块）。
+  if (texture_id_ && rendered_texture_id_ != texture_id_) {
+    rendered_texture_id_ = texture_id_;
+    frame_update_callback_(reinterpret_cast<int64_t>(handle_), texture_id_);
+  }
 }
 
 void VideoOutput::SetSize(std::optional<int64_t> width,
@@ -347,6 +353,7 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
           }
         });
     texture_id_ = 0;
+    rendered_texture_id_ = 0;
   }
   // H/W
   if (surface_manager_ != nullptr) {

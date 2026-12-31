@@ -107,7 +107,7 @@ class PlaybackWarmCache {
   }) {
     final out = <Uri>[];
     var total = 0.0;
-    var pending = 0.0;
+    double? pending;
     for (final raw in const LineSplitter().convert(text)) {
       final line = raw.trim();
       if (line.isEmpty) continue;
@@ -117,9 +117,12 @@ class PlaybackWarmCache {
         continue;
       }
       if (line.startsWith('#')) continue;
+      // 只有跟在 #EXTINF 后面的裸 URI 才是分片；变体清单 URI 不能当分片预热，
+      // 否则会把 m3u8 正文塞进分片缓存。
+      if (pending == null) continue;
       out.add(base.resolve(line));
       total += pending;
-      pending = 0;
+      pending = null;
       if (total >= seconds || out.length >= limit) break;
     }
     return out;

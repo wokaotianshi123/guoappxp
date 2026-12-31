@@ -397,49 +397,61 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
                           : ValueListenableBuilder<int?>(
                               valueListenable: notifier.id,
                               builder: (context, id, _) {
-                                return ValueListenableBuilder<Rect?>(
-                                  valueListenable: notifier.rect,
-                                  builder: (context, rect, _) {
-                                    if (id != null &&
-                                        rect != null &&
-                                        _visible) {
-                                      return SizedBox(
-                                        // Apply aspect ratio if provided.
-                                        width:
-                                            videoViewParameters.aspectRatio ==
-                                                    null
-                                                ? rect.width
-                                                : rect.height *
-                                                    videoViewParameters
-                                                        .aspectRatio!,
-                                        height: rect.height,
-                                        child: Stack(
-                                          children: [
-                                            const SizedBox(),
-                                            Positioned.fill(
-                                              child: Texture(
-                                                textureId: id,
-                                                filterQuality:
-                                                    videoViewParameters
-                                                        .filterQuality,
-                                              ),
-                                            ),
-                                            // Keep the |Texture| hidden before the first frame renders. In native implementation, if no default frame size is passed (through VideoController), a starting 1 pixel sized texture/surface is created to initialize the render context & check for H/W support.
-                                            // This is then resized based on the video dimensions & accordingly texture ID, texture, EGLDisplay, EGLSurface etc. (depending upon platform) are also changed. Just don't show that 1 pixel texture to the UI.
-                                            // NOTE: Unmounting |Texture| causes the |MarkTextureFrameAvailable| to not do anything on GNU/Linux.
-                                            if (rect.width <= 1.0 &&
-                                                rect.height <= 1.0)
-                                              Positioned.fill(
-                                                child: Container(
-                                                  color:
-                                                      videoViewParameters.fill,
+                                return ValueListenableBuilder<int?>(
+                                  valueListenable: notifier.frameId,
+                                  builder: (context, frameId, _) {
+                                    return ValueListenableBuilder<Rect?>(
+                                      valueListenable: notifier.rect,
+                                      builder: (context, rect, _) {
+                                        // 纹理必须先有一帧真实画面才显示：
+                                        // 刚注册/刚换尺寸的共享纹理是未初始化
+                                        // 显存，提前采样会出现花屏色块。
+                                        final framed = !notifier.reportsFrames ||
+                                            (id != null && frameId == id);
+                                        if (id != null &&
+                                            rect != null &&
+                                            _visible &&
+                                            framed) {
+                                          return SizedBox(
+                                            // Apply aspect ratio if provided.
+                                            width:
+                                                videoViewParameters.aspectRatio ==
+                                                        null
+                                                    ? rect.width
+                                                    : rect.height *
+                                                        videoViewParameters
+                                                            .aspectRatio!,
+                                            height: rect.height,
+                                            child: Stack(
+                                              children: [
+                                                const SizedBox(),
+                                                Positioned.fill(
+                                                  child: Texture(
+                                                    textureId: id,
+                                                    filterQuality:
+                                                        videoViewParameters
+                                                            .filterQuality,
+                                                  ),
                                                 ),
-                                              ),
-                                          ],
-                                        ),
-                                      );
-                                    }
-                                    return const SizedBox.shrink();
+                                                // Keep the |Texture| hidden before the first frame renders. In native implementation, if no default frame size is passed (through VideoController), a starting 1 pixel sized texture/surface is created to initialize the render context & check for H/W support.
+                                                // This is then resized based on the video dimensions & accordingly texture ID, texture, EGLDisplay, EGLSurface etc. (depending upon platform) are also changed. Just don't show that 1 pixel texture to the UI.
+                                                // NOTE: Unmounting |Texture| causes the |MarkTextureFrameAvailable| to not do anything on GNU/Linux.
+                                                if (rect.width <= 1.0 &&
+                                                    rect.height <= 1.0)
+                                                  Positioned.fill(
+                                                    child: Container(
+                                                      color:
+                                                          videoViewParameters
+                                                              .fill,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          );
+                                        }
+                                        return const SizedBox.shrink();
+                                      },
+                                    );
                                   },
                                 );
                               },

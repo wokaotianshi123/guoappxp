@@ -222,7 +222,12 @@ class PlaybackStreamProxy {
         ? target
         : target.replace(fragment: '');
 
-    final cached = byteRange == null
+    // 清单本身绝不走预热缓存：缓存里是原始地址的正文，直接返回会绕过代理
+    // 改写，播放器拿到未改写的相对分片地址就会加载失败。
+    final lowerPath = fetchTarget.path.toLowerCase();
+    final cached = byteRange == null &&
+            !lowerPath.endsWith('.m3u8') &&
+            !lowerPath.endsWith('.m3u')
         ? PlaybackWarmCache.instance.take(fetchTarget.toString())
         : null;
     if (cached != null) {

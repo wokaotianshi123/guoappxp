@@ -134,9 +134,35 @@ class PlaybackSession extends ChangeNotifier {
   void _resetVideoInfo() {
     _videoResolution = null;
     _videoFps = null;
-    _videoFrameNumber = null;
-    _videoFrameCount = null;
-    _frameAt = null;
+  }
+
+  /// 视频参数到手（首帧就绪）后收起首帧遮罩。
+  void _clearFirstFrameWait({bool notify = false}) {
+    _firstFrameTimer?.cancel();
+    _firstFrameTimer = null;
+    if (!_waitingFirstFrame) return;
+    _waitingFirstFrame = false;
+    if (notify) _notify();
+  }
+
+  /// 画面还没出首帧：盖住加载遮罩，避免先听到声音、画面却是黑屏/花屏。
+  void _beginFirstFrameWait(bool enabled) {
+    _firstFrameTimer?.cancel();
+    _firstFrameTimer = null;
+    // 已经拿到画面参数 / 识别为纯音频，不用再等首帧。
+    final ready =
+        videoDisplaySize(player.state.videoParams) != null ||
+        audioOnly(player.state.tracks) ||
+        _audioDetected;
+    if (!enabled || ready) {
+      _clearFirstFrameWait();
+      return;
+    }
+    _waitingFirstFrame = true;
+    _firstFrameTimer = Timer(const Duration(seconds: 4), () {
+      _firstFrameTimer = null;
+      if (_waitingFirstFrame) _clearFirstFrameWait(notify: true);
+    });
   }
 
   void _bind() {
@@ -153,6 +179,9 @@ class PlaybackSession extends ChangeNotifier {
     if (audioOnly(player.state.tracks)) {
       _audioDetected = true;
     }
+    if (_waitingFirstFrame && (size != null || _audioDetected)) {
+      _clearFirstFrameWait();
+    }
     _buffering(player.state.buffering);
     final stream = player.stream;
     _subscriptions.addAll([
@@ -164,11 +193,9 @@ class PlaybackSession extends ChangeNotifier {
           if (position >= const Duration(seconds: 2)) {
             unawaited(_logVideoOutput(player.state.videoParams));
           }
-          final now = DateTime.now();
-          if (_frameAt == null ||
-              now.difference(_frameAt!).inMilliseconds >= 1000) {
-            _frameAt = now;
-            unawaited(_refreshFrameNumber());
+          if (_waitingFirstFrame &&
+              position >= const Duration(milliseconds: 350)) {
+            _clearFirstFrameWait(notify: true);
           }
         }
         // 跳过片头片尾（#344）：在进度回调里判断，避免额外定时器。
@@ -194,6 +221,7 @@ class PlaybackSession extends ChangeNotifier {
           return;
         }
         _audioDetected = true;
+        _clearFirstFrameWait();
         _notify();
       }),
       stream.videoParams.listen((parameters) {
@@ -204,6 +232,8 @@ class PlaybackSession extends ChangeNotifier {
             ? '${parameters.w}×${parameters.h}'
             : '${size.width.round()}×${size.height.round()}';
         unawaited(_refreshVideoMeta());
+        // 画面尺寸已确定，首帧解码/渲染完成，收起首帧遮罩。
+        _clearFirstFrameWait();
         _notify();
         unawaited(_logVideoOutput(parameters));
       }),
@@ -217,41 +247,15 @@ class PlaybackSession extends ChangeNotifier {
       final values = await Future.wait<String>([
         platform.getProperty('container-fps').catchError((Object _) => ''),
         platform.getProperty('estimated-vf-fps').catchError((Object _) => ''),
-        platform
-            .getProperty('estimated-frame-count')
-            .catchError((Object _) => ''),
       ]);
       if (_closed) return;
       final fps = double.tryParse(values[0]) ?? double.tryParse(values[1]);
-      final count = int.tryParse(values[2]);
       final nextFps = fps != null && fps.isFinite && fps > 0 ? fps : null;
-      final nextCount = count != null && count > 0 ? count : null;
-      if (nextFps != _videoFps || nextCount != _videoFrameCount) {
+      if (nextFps != _videoFps) {
         _videoFps = nextFps;
-        _videoFrameCount = nextCount;
         _notify();
       }
     } catch (_) {}
-  }
-
-  Future<void> _refreshFrameNumber() async {
-    if (_closed) return;
-    final platform = player.platform;
-    String? value;
-    if (platform is NativePlayer) {
-      try {
-        value = await platform.getProperty('estimated-frame-number');
-      } catch (_) {}
-    }
-    if (_closed) return;
-    final frame = int.tryParse(value ?? '') ??
-        (_videoFps != null
-            ? (player.state.position.inSeconds * _videoFps!).round()
-            : null);
-    if (frame != null && frame > 0 && frame != _videoFrameNumber) {
-      _videoFrameNumber = frame;
-      _notify();
-    }
   }
 
   int? _networkSpeed;
@@ -394,9 +398,8 @@ class PlaybackSession extends ChangeNotifier {
   Size? _videoSize;
   String? _videoResolution;
   double? _videoFps;
-  int? _videoFrameNumber;
-  int? _videoFrameCount;
-  DateTime? _frameAt;
+  bool _waitingFirstFrame = false;
+  Timer? _firstFrameTimer;
   VideoFit _videoFit = VideoFit.auto;
   double _resumePosition = 0;
   double _unmutedVolume = 100;
@@ -434,6 +437,12 @@ class PlaybackSession extends ChangeNotifier {
   Episode get episode => detail.episodes[_index];
   bool get loading => _loading;
   String get loadingMessage => _loadingMessage;
+
+  /// 画面还在等首帧：加载遮罩继续盖着，别让用户先听到声音、画面却黑屏/花屏。
+  bool get waitingForVideo => _waitingFirstFrame;
+
+  /// 加载遮罩是否显示：拉起播放地址中，或者地址就绪但首帧画面还没出来。
+  bool get starting => _loading || _waitingFirstFrame;
 
   /// 线路切换 / 刷新的临时提示（几秒后自动消失）。
   String? get routeNotice => _routeNotice;
@@ -474,11 +483,18 @@ class PlaybackSession extends ChangeNotifier {
   String? get videoInfo {
     final parts = <String>[
       if (_videoResolution case final resolution?) resolution,
-      if (_videoFps case final fps? when fps > 0)
-        '${fps.toStringAsFixed(fps % 1 == 0 ? 0 : 1)} fps',
-      if (_videoFrameNumber case final frame? when frame > 0) '第 $frame 帧',
+      if (_videoFps case final fps? when fps > 0) _formatVideoFps(fps),
     ];
     return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// 顶部帧率标注：开启 60 帧补帧时标出源帧率到 60 帧的区间（如 24fps-60fps）。
+  String _formatVideoFps(double fps) {
+    final label = fps.toStringAsFixed(fps % 1 == 0 ? 0 : 1);
+    if (store.playbackPreferences.effectiveFrameInterpolation && fps < 59.5) {
+      return '${label}fps-60fps';
+    }
+    return '$label fps';
   }
   bool get audio => episode.audio || _audioDetected;
   VideoFit get videoFit => _videoFit;
@@ -1036,18 +1052,41 @@ class PlaybackSession extends ChangeNotifier {
     if (!_foreground || (_errorTimer?.isActive ?? false)) return;
     final ticket = _generation;
     final position = player.state.position;
-    _errorTimer = Timer(const Duration(milliseconds: 900), () {
-      if (!_current(ticket) || !_foreground || !_acceptErrors) return;
-      _pendingError = false;
+    var checks = 0;
+
+    // mpv 的 error 事件不全是致命错误：网络抖动、单个分片重连、音轨探测失败
+    // 都可能报一条错但播放照常推进。这里先观察播放是否真的停住：
+    // 位置还在走就当作无害报错忽略；位置没走但仍在播放/缓冲，再宽容一次复查。
+    bool healthy() {
       final state = player.state;
-      if (state.playing &&
+      return state.playing &&
           !state.buffering &&
-          (state.width ?? 0) > 0 &&
-          state.position > position + const Duration(milliseconds: 300)) {
+          ((state.width ?? 0) > 0 || _audioDetected) &&
+          state.position > position + const Duration(milliseconds: 150);
+    }
+
+    void check() {
+      if (!_current(ticket) || !_foreground || !_acceptErrors) return;
+      // 用户自己暂停了：不要再自动重连打扰。
+      if (!_playIntent) {
+        _pendingError = false;
         return;
       }
+      if (healthy()) {
+        _pendingError = false;
+        return;
+      }
+      final state = player.state;
+      // 还在缓冲/加载时位置本来就不动，多等一轮再判定；其余情况直接恢复。
+      if (++checks < 2 && (state.buffering || _loading)) {
+        _errorTimer = Timer(const Duration(milliseconds: 1200), check);
+        return;
+      }
+      _pendingError = false;
       unawaited(_recover(reason));
-    });
+    }
+
+    _errorTimer = Timer(const Duration(milliseconds: 900), check);
   }
 
   Future<void> _recover(String reason) async {
@@ -1075,7 +1114,7 @@ class PlaybackSession extends ChangeNotifier {
     );
     if (action != PlaybackRecoveryAction.stop) {
       if (action == PlaybackRecoveryAction.reopen) {
-        _setRouteNotice('画面异常，正在重试当前地址…');
+        _setRouteNotice('画面卡住，正在重新连接当前线路…');
         await _retryCurrentPlan(position);
         return;
       }
@@ -1106,6 +1145,7 @@ class PlaybackSession extends ChangeNotifier {
     } catch (_) {}
     if (!_current(ticket)) return;
     _loading = false;
+    _clearFirstFrameWait();
     _localFailure = current.local;
     _loginRequired = false;
     final symptom = switch (reason) {
@@ -1135,7 +1175,8 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer?.cancel();
     _loading = true;
     _error = null;
-    _loadingMessage = '正在重试当前地址';
+    _loadingMessage = '正在重新连接当前线路';
+    _clearFirstFrameWait();
     _notify();
     try {
       await _serialize(() async {
@@ -1156,6 +1197,7 @@ class PlaybackSession extends ChangeNotifier {
         _health.reset();
         _acceptErrors = true;
         _loading = false;
+        _beginFirstFrameWait(!_audioOnlyPlan(plan));
         await _setRate(_rate);
         _notify();
       });
@@ -1163,10 +1205,14 @@ class PlaybackSession extends ChangeNotifier {
       if (!_current(ticket)) return;
       DiaryService.add('[Play] 重开当前地址失败：${_diagnostic(error)}');
       _loading = false;
+      _clearFirstFrameWait();
       _acceptErrors = true;
       _queueRecovery('open_exception');
     }
   }
+
+  bool _audioOnlyPlan(PlaybackPlan plan) =>
+      episode.audio || _audioDetected;
 
   Future<void> _release(String session) async {
     if (session.isEmpty) return;
@@ -1179,10 +1225,16 @@ class PlaybackSession extends ChangeNotifier {
     return next;
   }
 
-  Future<void> _configure(Player target, PlaybackPlan plan) async {
+  Future<void> _configure(
+    Player target,
+    PlaybackPlan plan, {
+    bool standby = false,
+  }) async {
     await applyMpvPlaybackSettings(
       target,
       store.playbackPreferences,
+      // 待机预开的播放器只停在首帧，不开 60 帧补帧。
+      interpolate: !standby,
       extra: {
         'demuxer-lavf-o': [
           'seg_max_retry=3',
@@ -1343,6 +1395,7 @@ class PlaybackSession extends ChangeNotifier {
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
+        _beginFirstFrameWait(!_audioOnlyPlan(plan));
         _notify();
         danmaku.setPlan(plan);
         _syncDanmaku();
@@ -1359,6 +1412,7 @@ class PlaybackSession extends ChangeNotifier {
           if (_current(ticket)) {
             DiaryService.add('[Play] 无法播放：${_diagnostic(error)}');
             _loading = false;
+            _clearFirstFrameWait();
             _localFailure = error is AppFailure && error.code == 'local_media';
             _loginRequired =
                 error is AppFailure && error.code == 'source_login';
@@ -1398,6 +1452,7 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = false;
     _loginRequired = false;
     _loading = false;
+    _clearFirstFrameWait();
     // 切走的当前播放器留在原槽位里当空槽，等下一轮预开复用。
     slot
       ..player = previous
@@ -1416,6 +1471,8 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
     _syncDanmaku();
     try {
+      // 待机期间没开 60 帧补帧，换机后按当前设置重新下发再播放。
+      await _configure(next, plan);
       await _limitCache(next, false);
       await next.setVolume(volume);
       await _setRate(_rate);
@@ -1481,7 +1538,7 @@ class PlaybackSession extends ChangeNotifier {
     final player = slot.player;
     if (player == null) return;
     try {
-      await _configure(player, plan);
+      await _configure(player, plan, standby: true);
       await _limitCache(player, true);
       await _selectAudio(player, false);
       await player.open(await _mediaOf(plan), play: false);
@@ -2187,6 +2244,7 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer?.cancel();
     _boostTimer?.cancel();
     _stallTimer?.cancel();
+    _firstFrameTimer?.cancel();
     _seekWatchdog?.cancel();
     _volumeTimer?.cancel();
     _sleepTimer?.cancel();

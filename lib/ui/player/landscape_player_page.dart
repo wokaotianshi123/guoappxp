@@ -517,7 +517,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         FadePresence(
           duration: Motion.medium,
-          child: session.loading
+          child: session.starting
               ? PlaybackLoading(session: session)
               : session.ready && session.stalled
               ? const IgnorePointer(

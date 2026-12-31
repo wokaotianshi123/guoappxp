@@ -34,6 +34,16 @@ abstract class PlatformVideoController {
   /// [Rect] of the video output, received from the native implementation.
   final ValueNotifier<Rect?> rect = ValueNotifier<Rect?>(null);
 
+  /// 已经真正渲染出画面（至少一帧）的纹理 ID。
+  ///
+  /// 原生端在纹理尺寸变化后会先注册一张全新的共享纹理，里面是未初始化的
+  /// 显存；Flutter 在首帧画进去之前采样它就会出现花屏/色块。原生端把
+  /// 首帧画完后通过 frameId 通知，UI 只显示 frameId 与 id 一致的纹理。
+  final ValueNotifier<int?> frameId = ValueNotifier<int?>(null);
+
+  /// 原生端是否会上报 [frameId]。目前仅 Windows（D3D11 共享纹理）实现。
+  bool get reportsFrames => false;
+
   /// {@macro platform_video_controller}
   PlatformVideoController(
     this.player,
@@ -63,6 +73,7 @@ abstract class PlatformVideoController {
   void dispose() {
     id.dispose();
     rect.dispose();
+    frameId.dispose();
   }
 }
 

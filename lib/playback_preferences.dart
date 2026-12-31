@@ -277,7 +277,10 @@ class PlaybackPreferences {
   bool get effectiveFrameInterpolation =>
       frameInterpolation || frameInterpolation60;
 
-  bool preopens({required bool television}) => preopen ?? !television;
+  /// 设置里只保留「预加载接下来 5 集」；预开下一集/预开 3 集不再作为选项，
+  /// 统一按平台默认（手机、平板、电脑预开，电视不预开）。旧的 preopen 存档
+  /// 字段仍保留读写，仅用于兼容。
+  bool preopens({required bool television}) => !television;
 
   PlaybackPreferences copyWith({
     double? speed,

@@ -522,7 +522,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     ),
                     FadePresence(
                       duration: Motion.medium,
-                      child: _session.loading
+                      child: _session.starting
                           ? PlaybackLoading(session: _session)
                           : _session.ready && _session.stalled
                           ? const Center(child: PlaybackBufferingIndicator())

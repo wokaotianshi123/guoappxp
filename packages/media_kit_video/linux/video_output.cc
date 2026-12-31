@@ -135,7 +135,8 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
   }
   self->configuration.enable_hardware_acceleration = TRUE;
 #endif
-  mpv_set_option_string(self->handle, "video-sync", "audio");
+  // video-sync 由 Dart 侧 applyMpvPlaybackSettings 统一下发（60 帧补帧需要
+  // display-resample），这里不再写死成 audio，否则会覆盖补帧设置。
   // Causes frame drops with `pulse` audio output. (SlotSun/dart_simple_live#42)
   // mpv_set_option_string(self->handle, "video-timing-offset", "0");
   gboolean hardware_acceleration_supported = FALSE;

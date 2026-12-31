@@ -25,7 +25,12 @@ class PlaybackHandle {
     final main = _newMpvPlayer();
     final standby = preopen ? _newMpvPlayer() : null;
     // 第二台待机播放器：当前集之后预开两集，切集时直接换机播放。
-    final standbyFactory = preopen ? _newMpvPlayer : null;
+    // 开启 60 帧补帧时不再扩到第三台：插值渲染吃 GPU/显存，多一台播放器
+    // 就多一套 D3D/GL 上下文，容易闪退；保留一台待机仍能无感切下一集。
+    final interpolationEnabled =
+        store.playbackPreferences.effectiveFrameInterpolation;
+    final standbyFactory =
+        preopen && !interpolationEnabled ? _newMpvPlayer : null;
     session = PlaybackSession(
       repository: repository,
       store: store,
