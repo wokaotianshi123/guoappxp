@@ -243,10 +243,14 @@ func handleAudiobookText(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, map[string]any{"ok": false, "error": "缺少章节编号"})
 		return
 	}
-	data, err := coreCall(map[string]any{
+	payload := map[string]any{
 		"action":   "audiobookText",
 		"category": chapterID,
-	})
+	}
+	if bookID := strings.TrimSpace(request.URL.Query().Get("book")); bookID != "" {
+		payload["query"] = bookID
+	}
+	data, err := coreCall(payload)
 	if err != nil {
 		writeJSON(writer, map[string]any{"ok": false, "error": err.Error()})
 		return

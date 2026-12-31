@@ -1370,16 +1370,25 @@ class _AudiobookPlayerScreenState extends State<AudiobookPlayerScreen> {
     try {
       // 先取带逐句时间轴的听书正文；失败再退回网页正文，按字数比例对齐。
       Object? timedText;
+      Object? timedError;
       try {
-        timedText = await widget.repository.audiobookText(itemId);
-      } catch (_) {
+        timedText = await widget.repository.audiobookText(
+          itemId,
+          bookId: widget.book.id,
+        );
+      } catch (error) {
+        timedError = error;
         timedText = null;
       }
       if (!mounted || generation != _textGeneration) return;
       var texts = const <String>[];
       if (audiobookTimedLines(timedText, 1).isEmpty) {
         timedText = null;
-        texts = await widget.api.chapterText(itemId);
+        try {
+          texts = await widget.api.chapterText(itemId);
+        } catch (_) {
+          texts = const [];
+        }
       }
       if (!mounted || generation != _textGeneration) return;
       setState(() {
@@ -1387,7 +1396,9 @@ class _AudiobookPlayerScreenState extends State<AudiobookPlayerScreen> {
         _timed = timedText is Map && timedText['timed'] == true;
         _texts = texts;
         _textLoading = false;
-        _textError = timedText == null && texts.isEmpty ? '这一章暂时没有原文' : null;
+        _textError = timedText == null && texts.isEmpty
+            ? (timedError != null ? '$timedError' : '这一章暂时没有原文')
+            : null;
         _refreshLines();
       });
       _followLine(_position, force: true);

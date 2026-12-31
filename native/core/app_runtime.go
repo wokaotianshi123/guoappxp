@@ -613,7 +613,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 		}
 		return map[string]any{"body": body}, nil
 	case "audiobookText":
-		paragraphs, err := engine.downloader.fetchAudiobookText(ctx, input.Category)
+		paragraphs, err := engine.downloader.fetchAudiobookText(ctx, input.Query, input.Category)
 		if err != nil {
 			return nil, err
 		}

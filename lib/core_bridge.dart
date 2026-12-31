@@ -377,8 +377,10 @@ abstract class AppRepository {
   ) async => throw AppFailure('当前环境不支持听书播放');
 
   /// 章节正文：`paragraphs` 每项含 `text`、`start`（秒，无时间戳为 -1）和逐句 `segments`。
-  Future<Map<String, dynamic>> audiobookText(String chapterId) async =>
-      throw AppFailure('当前环境不支持听书原文');
+  Future<Map<String, dynamic>> audiobookText(
+    String chapterId, {
+    String bookId = '',
+  }) async => throw AppFailure('当前环境不支持听书原文');
 
   /// 榜单 / 搜索 / 目录 / 网页正文的原始 JSON；Go 核心按域名白名单代发。
   Future<String> audiobookFetch(
@@ -2181,8 +2183,14 @@ class NativeRepository extends AppRepository {
   });
 
   @override
-  Future<Map<String, dynamic>> audiobookText(String chapterId) =>
-      _call({'action': 'audiobookText', 'category': chapterId});
+  Future<Map<String, dynamic>> audiobookText(
+    String chapterId, {
+    String bookId = '',
+  }) => _call({
+    'action': 'audiobookText',
+    'category': chapterId,
+    if (bookId.isNotEmpty) 'query': bookId,
+  });
 
   @override
   Future<String> audiobookFetch(

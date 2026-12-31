@@ -870,22 +870,6 @@ class _BackupCardState extends State<_BackupCard> {
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
         ),
-        SettingsTile(
-          title: '导出到 WebDAV',
-          subtitle: admin
-              ? '将全量备份（用户、追剧、观看记录、设置、模块与脚本源等）上传到 WebDAV'
-              : adminOnly,
-          enabled: admin && !_busy,
-          onTap: () => _run(() => exportBackupWebDav(context, widget.store)),
-        ),
-        SettingsTile(
-          title: '从 WebDAV 恢复',
-          subtitle: admin
-              ? '读取 WebDAV 上的全量备份并恢复全部内容，已下载视频保留'
-              : adminOnly,
-          enabled: admin && !_busy,
-          onTap: () => _run(() => restoreBackupWebDav(context, widget.store)),
-        ),
       ],
     );
   }
