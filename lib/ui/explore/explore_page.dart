@@ -18,7 +18,6 @@ import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/drama_grid.dart';
-import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
@@ -26,15 +25,15 @@ import '../widgets/pull_refresh.dart';
 import '../widgets/self_heal.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
-import '../widgets/swipe_switch.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
 import 'candy_home.dart';
 import '../music/music_page.dart';
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key, required this.store});
+  const ExplorePage({super.key, required this.store, this.onExitUp});
   final LocalStore store;
+  final VoidCallback? onExitUp;
 
   @override
   State<ExplorePage> createState() => ExplorePageState();
@@ -42,6 +41,7 @@ class ExplorePage extends StatefulWidget {
 
 class ExplorePageState extends State<ExplorePage> {
   ExploreFeed? _explore;
+  final _candyHome = GlobalKey<CandyHomeState>();
   final _scroll = ScrollController();
   final _search = TextEditingController();
   final _tabsKey = GlobalKey();
@@ -80,6 +80,8 @@ class ExplorePageState extends State<ExplorePage> {
     if (scroll != null && scroll.hasClients) scroll.jumpTo(0);
     await _explore?.refresh();
   }
+
+  bool focusBanner() => _candyHome.currentState?.focusBanner() ?? false;
 
   void reselect() {
     final scroll = _activeScroll;
@@ -166,18 +168,18 @@ class ExplorePageState extends State<ExplorePage> {
                 if (!television) const PageHeader(title: '发现'),
                 Expanded(
                   child: SourceSite.values.isEmpty
-                          ? StatusView(
-                              title: '还没有安装站源',
-                              message: widget.store.profile.admin
-                                  ? '站源以模块的形式提供，请在 我的 › 源管理 安装。'
-                                  : '请联系管理员安装站源模块。',
-                              icon: Icons.extension_off_rounded,
-                              action: '前往源管理',
-                              onAction: () => openPage<void>(
-                                context,
-                                (_) => SourceHubPage(store: widget.store),
-                              ),
-                            )
+                      ? StatusView(
+                          title: '还没有安装站源',
+                          message: widget.store.profile.admin
+                              ? '站源以模块的形式提供，请在 我的 › 源管理 安装。'
+                              : '请联系管理员安装站源模块。',
+                          icon: Icons.extension_off_rounded,
+                          action: '前往源管理',
+                          onAction: () => openPage<void>(
+                            context,
+                            (_) => SourceHubPage(store: widget.store),
+                          ),
+                        )
                       : StatusView(
                           title: '暂无可用站源',
                           message: '请在 我的 › 源管理 › 已安装 中开启站源，或联系管理员开放权限。',
@@ -185,8 +187,10 @@ class ExplorePageState extends State<ExplorePage> {
                           action: '前往源管理',
                           onAction: () => openPage<void>(
                             context,
-                            (_) =>
-                                SourceHubPage(store: widget.store, initialTab: 1),
+                            (_) => SourceHubPage(
+                              store: widget.store,
+                              initialTab: 1,
+                            ),
                           ),
                         ),
                 ),
@@ -201,7 +205,12 @@ class ExplorePageState extends State<ExplorePage> {
         FormFactor.television => televisionInset,
       };
       if (widget.store.candyLayout) {
-        return CandyHome(explore: explore, store: widget.store);
+        return CandyHome(
+          key: _candyHome,
+          explore: explore,
+          store: widget.store,
+          onExitUp: widget.onExitUp,
+        );
       }
       final tabs = Padding(
         padding: EdgeInsets.symmetric(

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../drama_feed.dart';
 import '../../explore_feed.dart';
@@ -16,23 +17,34 @@ import '../v3/v3_tokens.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
+import '../widgets/focus_ring.dart';
 import 'source_actions.dart';
 
 /// 糖果布局首页：全幅 Hero 轮播海报 → 分类胶囊横项 → 继续观看 →
 /// 各分类竖式分项横滑带（每类取前 10 项）。
 class CandyHome extends StatefulWidget {
-  const CandyHome({super.key, required this.explore, required this.store});
+  const CandyHome({
+    super.key,
+    required this.explore,
+    required this.store,
+    this.onExitUp,
+  });
   final ExploreFeed explore;
   final LocalStore store;
+  final VoidCallback? onExitUp;
 
   @override
-  State<CandyHome> createState() => _CandyHomeState();
+  State<CandyHome> createState() => CandyHomeState();
 }
 
-class _CandyHomeState extends State<CandyHome> {
+class CandyHomeState extends State<CandyHome> {
   final _pager = PageController();
   final _scroll = ScrollController();
+  final _heroFocus = FocusNode();
+  final Map<String, FocusNode> _categoryFocus = {};
   final Map<String, DramaFeed> _feeds = {};
+  var _lastCategory = 0;
+  var _heroFocused = false;
   int _heroIndex = 0;
   Timer? _heroTimer;
   String _heroKey = '';
@@ -46,9 +58,86 @@ class _CandyHomeState extends State<CandyHome> {
   @override
   void dispose() {
     _heroTimer?.cancel();
+    _heroFocus.dispose();
+    for (final node in _categoryFocus.values) {
+      node.dispose();
+    }
     _pager.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  bool focusBanner() {
+    if (_heroFocus.context == null) return false;
+    if (_scroll.hasClients && _scroll.offset > 0) {
+      unawaited(_scroll.animateTo(0, duration: V3.medium, curve: V3.ease));
+    }
+    _heroFocus.requestFocus();
+    _scheduleHero();
+    return true;
+  }
+
+  void _focusCategory() {
+    final tabs = _explore.tabs;
+    if (tabs.isEmpty) return;
+    final index = _lastCategory.clamp(0, tabs.length - 1);
+    final node = _categoryFocus[tabs[index].id];
+    node?.requestFocus();
+  }
+
+  void _stepHero(int delta) {
+    final count = _heroItems.length;
+    if (count <= 1 || !_pager.hasClients) return;
+    final next = (_heroIndex + delta) % count;
+    unawaited(_pager.animateToPage(next, duration: V3.long, curve: V3.ease));
+    _scheduleHero(const Duration(seconds: 8));
+  }
+
+  KeyEventResult _onHeroKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final television = AppScope.formFactorOf(context) == FormFactor.television;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _stepHero(-1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _stepHero(1);
+      return KeyEventResult.handled;
+    }
+    if (television && key == LogicalKeyboardKey.arrowUp) {
+      final onExitUp = widget.onExitUp;
+      if (onExitUp != null) {
+        onExitUp();
+        return KeyEventResult.handled;
+      }
+    }
+    if (television && key == LogicalKeyboardKey.arrowDown) {
+      _focusCategory();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.select ||
+            key == LogicalKeyboardKey.gameButtonA ||
+            key == LogicalKeyboardKey.space)) {
+      final items = _heroItems;
+      if (items.isNotEmpty) {
+        _open(items[_heroIndex.clamp(0, items.length - 1)]);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onCategoryRowKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowUp ||
+        AppScope.formFactorOf(context) != FormFactor.television) {
+      return KeyEventResult.ignored;
+    }
+    return focusBanner() ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 
   ExploreFeed get _explore => widget.explore;
@@ -83,7 +172,7 @@ class _CandyHomeState extends State<CandyHome> {
   bool get _focusInside {
     final context = FocusManager.instance.primaryFocus?.context;
     return context != null &&
-        context.findAncestorStateOfType<_CandyHomeState>() == this;
+        context.findAncestorStateOfType<CandyHomeState>() == this;
   }
 
   void _scheduleHero([Duration delay = const Duration(seconds: 5)]) {
@@ -155,8 +244,8 @@ class _CandyHomeState extends State<CandyHome> {
       FormFactor.pad => (screenWidth / 7.2).clamp(132.0, 152.0),
       // 电视模式也可能运行在手机 / 高 DPI 设备上：按可用宽度排 5 张左右，
       // 同时保留大屏电视上的 300 上限，避免继续观看和分类横滑带只剩一两张。
-      FormFactor.television => ((screenWidth - inset * 2 - V3.cardGap * 4) / 5.2)
-          .clamp(120.0, 300.0),
+      FormFactor.television =>
+        ((screenWidth - inset * 2 - V3.cardGap * 4) / 5.2).clamp(120.0, 300.0),
       FormFactor.window => (screenWidth / 9.6).clamp(138.0, 164.0),
     };
     final heroItems = _heroItems;
@@ -181,32 +270,62 @@ class _CandyHomeState extends State<CandyHome> {
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 SliverToBoxAdapter(
-                  child: _CandyHero(
-                    form: form,
-                    items: heroItems,
-                    loading: feed?.loading ?? false,
-                    error: feed?.error ?? '',
-                    onRetry: feed == null
-                        ? null
-                        : () => unawaited(feed.reload(force: true)),
-                    pager: _pager,
-                    index: _heroIndex,
-                    inset: inset,
-                    onPageChanged: (i) {
-                      setState(() => _heroIndex = i);
-                      _scheduleHero();
-                    },
-                    onUserDrag: () => _scheduleHero(const Duration(seconds: 8)),
-                    onOpen: (drama) => _open(drama),
+                  child: Focus(
+                    focusNode: _heroFocus,
+                    onFocusChange: (focused) =>
+                        setState(() => _heroFocused = focused),
+                    onKeyEvent: _onHeroKey,
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        border: focusVisible(_heroFocused)
+                            ? Border.all(
+                                color: palette.focusRing.withValues(
+                                  alpha: 0.85,
+                                ),
+                                width: 3,
+                              )
+                            : null,
+                      ),
+                      child: _CandyHero(
+                        form: form,
+                        items: heroItems,
+                        loading: feed?.loading ?? false,
+                        error: feed?.error ?? '',
+                        onRetry: feed == null
+                            ? null
+                            : () => unawaited(feed.reload(force: true)),
+                        pager: _pager,
+                        index: _heroIndex,
+                        inset: inset,
+                        onPageChanged: (i) {
+                          setState(() => _heroIndex = i);
+                          _scheduleHero();
+                        },
+                        onUserDrag: () =>
+                            _scheduleHero(const Duration(seconds: 8)),
+                        onOpen: (drama) => _open(drama),
+                      ),
+                    ),
                   ),
                 ),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(inset, 14, 0, 0),
-                    child: _CandyCategoryRow(
-                      tabs: explore.tabs,
-                      inset: inset,
-                      onTap: _openCategory,
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _onCategoryRowKey,
+                      child: _CandyCategoryRow(
+                        tabs: explore.tabs,
+                        inset: inset,
+                        onTap: _openCategory,
+                        focusNodeFor: (i) => _categoryFocus.putIfAbsent(
+                          explore.tabs[i].id,
+                          FocusNode.new,
+                        ),
+                        onChipFocus: (i) => _lastCategory = i,
+                      ),
                     ),
                   ),
                 ),
@@ -865,10 +984,14 @@ class _CandyCategoryRow extends StatelessWidget {
     required this.tabs,
     required this.inset,
     required this.onTap,
+    required this.focusNodeFor,
+    required this.onChipFocus,
   });
   final List<CatalogCategory> tabs;
   final double inset;
   final ValueChanged<CatalogCategory> onTap;
+  final FocusNode Function(int index) focusNodeFor;
+  final ValueChanged<int> onChipFocus;
 
   @override
   Widget build(BuildContext context) {
@@ -882,6 +1005,10 @@ class _CandyCategoryRow extends StatelessWidget {
         separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
         itemBuilder: (context, i) => V3Pressable(
           focusRadius: 999,
+          focusNode: focusNodeFor(i),
+          onFocusChanged: (focused) {
+            if (focused) onChipFocus(i);
+          },
           onTap: () => onTap(tabs[i]),
           child: DecoratedBox(
             decoration: BoxDecoration(

@@ -427,7 +427,11 @@ class _AppShellState extends State<AppShell> {
   }
 
   Widget _root(AppTab tab) => switch (tab) {
-    AppTab.explore => ExplorePage(key: _explore, store: widget.store),
+    AppTab.explore => ExplorePage(
+      key: _explore,
+      store: widget.store,
+      onExitUp: _tabFocus[AppTab.explore.index].requestFocus,
+    ),
     AppTab.recommend => RecommendPage(
       store: widget.store,
       onExitUp: _tabFocus[AppTab.recommend.index].requestFocus,
@@ -632,8 +636,15 @@ class _AppShellState extends State<AppShell> {
         AppTab.explore || AppTab.recommend => null,
       };
       if (event is KeyUpEvent ||
-          event.logicalKey != LogicalKeyboardKey.arrowDown ||
-          entry?.context == null) {
+          event.logicalKey != LogicalKeyboardKey.arrowDown) {
+        return KeyEventResult.ignored;
+      }
+      if (_tab == AppTab.explore && widget.store.candyLayout) {
+        return (_explore.currentState?.focusBanner() ?? false)
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      if (entry?.context == null) {
         return KeyEventResult.ignored;
       }
       revealFocus(entry!);
